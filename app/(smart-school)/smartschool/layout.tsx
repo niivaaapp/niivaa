@@ -26,9 +26,9 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
 
     // รายการเมนูหลัก
     const navItems = [
-        { name: 'แดชบอร์ด', href: '/smartschool', icon: LayoutDashboard },
+        { name: 'แดชบอร์ดรวมระบบ', href: '/smartschool', icon: LayoutDashboard },
+        { name: 'แผนปฏิบัติการ', href: '/smartschool/planning/tracking', icon: Briefcase },
         { name: 'บุคลากร (HR)', href: '/smartschool/hr', icon: Users },
-        { name: 'แผนปฏิบัติการ', href: '/smartschool/budget/projects', icon: Briefcase },
         { name: 'ตั้งค่าโรงเรียน', href: '/smartschool/settings', icon: Settings },
     ]
 

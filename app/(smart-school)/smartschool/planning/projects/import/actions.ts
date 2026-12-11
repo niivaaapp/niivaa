@@ -15,7 +15,6 @@ const parseBudget = (val: unknown): number => {
     return Number.isFinite(num) ? num : 0
 }
 
-// แปลงวันที่จาก Excel (Serial Number, YYYY-MM-DD, DD/MM/YYYY ทั้ง ค.ศ. และ พ.ศ.) เป็น YYYY-MM-DD
 const parseDate = (val: unknown): string | null => {
     if (val === undefined || val === null || val === '') return null
 
@@ -28,24 +27,18 @@ const parseDate = (val: unknown): string | null => {
     const s = cleanStr(val)
     if (!s) return null
 
-    // รูปแบบ YYYY-MM-DD หรือ YYYY/MM/DD (รองรับ พ.ศ. เช่น 2569-11-19)
     const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
     if (isoMatch) {
         let year = Number(isoMatch[1])
         if (year > 2400) year -= 543
-        const month = String(Number(isoMatch[2])).padStart(2, '0')
-        const day = String(Number(isoMatch[3])).padStart(2, '0')
-        return `${year}-${month}-${day}`
+        return `${year}-${String(Number(isoMatch[2])).padStart(2, '0')}-${String(Number(isoMatch[3])).padStart(2, '0')}`
     }
 
-    // รูปแบบ DD/MM/YYYY หรือ DD-MM-YYYY (รองรับ พ.ศ. เช่น 19/11/2569)
     const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/)
     if (dmyMatch) {
         let year = Number(dmyMatch[3])
         if (year > 2400) year -= 543
-        const month = String(Number(dmyMatch[2])).padStart(2, '0')
-        const day = String(Number(dmyMatch[1])).padStart(2, '0')
-        return `${year}-${month}-${day}`
+        return `${year}-${String(Number(dmyMatch[2])).padStart(2, '0')}-${String(Number(dmyMatch[1])).padStart(2, '0')}`
     }
 
     return null
@@ -55,16 +48,38 @@ export async function importPlanData(jsonData: any[]) {
     const supabase = await createClient()
 
     try {
-        // 1. ตรวจสอบ School ID
-        const { data: schools, error: schoolError } = await supabase
+        // 1. ระบุ school_id ของผู้ใช้งานที่ล็อกอินอยู่
+        const { data: authData } = await supabase.auth.getUser()
+        const user = authData?.user
+        if (!user) throw new Error('กรุณาเข้าสู่ระบบก่อนนำเข้าข้อมูล')
+
+        let school_id: string | null = null
+
+        const { data: ownedSchool } = await supabase
             .schema('core')
             .from('schools')
             .select('id')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
             .limit(1)
-        if (schoolError) throw schoolError
+            .maybeSingle()
 
-        const school_id = schools?.[0]?.id
-        if (!school_id) throw new Error('ไม่พบข้อมูลสถานศึกษา กรุณาตั้งค่าโรงเรียนก่อน')
+        if (ownedSchool?.id) {
+            school_id = ownedSchool.id
+        } else {
+            const { data: emp } = await supabase
+                .schema('core')
+                .from('employees')
+                .select('school_id')
+                .eq('user_id', user.id)
+                .limit(1)
+                .maybeSingle()
+            school_id = emp?.school_id || null
+        }
+
+        if (!school_id) {
+            throw new Error('ไม่พบข้อมูลสถานศึกษาของบัญชีนี้ กรุณาบันทึกตั้งค่าโรงเรียนก่อน')
+        }
 
         if (!jsonData || jsonData.length === 0) {
             throw new Error('ไม่พบข้อมูลที่ถูกต้องในไฟล์ Excel')
@@ -72,19 +87,28 @@ export async function importPlanData(jsonData: any[]) {
 
         const defaultFiscalYear = new Date().getFullYear() + 543
 
-        // 2. สกัดข้อมูลโครงการแบบไม่ซ้ำกัน (Unique Projects)
+        // 2. สกัดข้อมูลโครงการแบบไม่ซ้ำ (department_id เป็น NOT NULL ต้องมีค่า)
         const uniqueProjectsMap = new Map<string, any>()
+        let lastDepartmentId = ''
 
-        for (const row of jsonData) {
+        for (let i = 0; i < jsonData.length; i++) {
+            const row = jsonData[i]
             const projectCode = cleanStr(row['projects.id'] ?? row['project_code'])
             if (!projectCode) continue
 
+            const rawDept = cleanStr(row['department_id'])
+            if (rawDept) lastDepartmentId = rawDept
+
             if (!uniqueProjectsMap.has(projectCode)) {
+                const deptId = rawDept || lastDepartmentId
+                if (!deptId) {
+                    throw new Error(`แถวข้อมูลลำดับที่ ${i + 1} (รหัสโครงการ ${projectCode}) ไม่ได้ระบุ department_id`)
+                }
                 const fiscalYearRaw = parseInt(cleanStr(row['fiscal_year']), 10)
                 uniqueProjectsMap.set(projectCode, {
                     school_id,
                     fiscal_year: Number.isFinite(fiscalYearRaw) ? fiscalYearRaw : defaultFiscalYear,
-                    department_id: cleanStr(row['department_id']) || null,
+                    department_id: deptId,
                     project_code: projectCode,
                     project_name: cleanStr(row['projects.name'] ?? row['project_name']) || projectCode,
                     status: 'DRAFT'
@@ -97,7 +121,7 @@ export async function importPlanData(jsonData: any[]) {
             throw new Error('ไม่พบรหัสโครงการ (projects.id) ในไฟล์')
         }
 
-        // 3. บันทึกข้อมูลโครงการ (Upsert)
+        // 3. บันทึกข้อมูลโครงการ
         const { data: insertedProjects, error: projectInsertError } = await supabase
             .schema('core')
             .from('projects')
@@ -111,7 +135,19 @@ export async function importPlanData(jsonData: any[]) {
         const projectUuidMap = new Map<string, string>()
         ;(insertedProjects || []).forEach((p: any) => projectUuidMap.set(p.project_code, p.id))
 
-        // 4. เตรียมข้อมูลกิจกรรม (ตัดซ้ำด้วย Map ป้องกัน Error กรณี activity_code ซ้ำในไฟล์เดียว)
+        // ดึง used_budget เดิมของกิจกรรมที่มีอยู่แล้ว เพื่อไม่ให้การ re-import ไปรีเซ็ตยอดใช้จ่ายเป็น 0
+        const { data: existingActivities } = await supabase
+            .schema('core')
+            .from('activities')
+            .select('activity_code, used_budget')
+            .eq('school_id', school_id)
+
+        const existingUsedBudgetMap = new Map<string, number>()
+        ;(existingActivities || []).forEach((a: any) => {
+            existingUsedBudgetMap.set(a.activity_code, Number(a.used_budget) || 0)
+        })
+
+        // 4. เตรียมข้อมูลกิจกรรม (ใช้ subdepartment_id และใส่ used_budget เพราะ NOT NULL)
         const uniqueActivitiesMap = new Map<string, any>()
 
         for (const row of jsonData) {
@@ -133,6 +169,7 @@ export async function importPlanData(jsonData: any[]) {
                 emp_code: empCode || null,
                 objective: cleanStr(row['objective']) || null,
                 budget_allocated: parseBudget(row['budget_allocated']),
+                used_budget: existingUsedBudgetMap.get(activityCode) ?? 0,
                 fund_type: cleanStr(row['fund_type']) || null,
                 start_date: parseDate(row['start_date']),
                 end_date: parseDate(row['end_date']),
@@ -145,7 +182,7 @@ export async function importPlanData(jsonData: any[]) {
             throw new Error('ไม่พบข้อมูลกิจกรรม (activity.id) ที่สมบูรณ์ในไฟล์')
         }
 
-        // 5. บันทึกข้อมูลกิจกรรม (Upsert)
+        // 5. บันทึกข้อมูลกิจกรรม
         const { error: activityInsertError } = await supabase
             .schema('core')
             .from('activities')
