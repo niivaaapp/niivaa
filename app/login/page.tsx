@@ -1,17 +1,17 @@
 // app/login/page.tsx
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Mail, Lock, Eye, EyeOff, Loader2, LogIn, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, Loader2, LogIn, AlertCircle, CheckCircle2, ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 
-// 🌟 ปรับปรุง redirectUrl และธีมสี
+// 🌟 ปรับปรุง redirectUrl ให้ทุกแอปวิ่งผ่าน /welcome เพื่อเช็กสิทธิ์/เปิดทดลองใช้ฟรีอัตโนมัติ
 const APP_CONFIGS = {
   media: {
     title: 'NiiVaa SmartMedia',
-    redirectUrl: '/welcome?status=returning_user&app=media',
+    redirectUrl: '/welcome?app=media',
     gradientText: 'from-cyan-400 to-blue-500',
     buttonBg: 'from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500',
     glowBg: 'bg-cyan-600/20',
@@ -20,18 +20,26 @@ const APP_CONFIGS = {
   },
   event: {
     title: 'NiiVaa SmartEvent',
-    redirectUrl: '/welcome?status=returning_user&app=event',
+    redirectUrl: '/welcome?app=event',
     gradientText: 'from-purple-400 to-indigo-400',
     buttonBg: 'from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500',
     glowBg: 'bg-purple-600/20',
     shadow: 'shadow-[0_0_20px_rgba(147,51,234,0.4)]',
     linkColor: 'text-purple-400 hover:text-purple-300',
   },
+  school: {
+    title: 'NiiVaa SmartSchool',
+    redirectUrl: '/welcome?app=school',
+    gradientText: 'from-emerald-400 to-teal-400',
+    buttonBg: 'from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500',
+    glowBg: 'bg-emerald-500/20',
+    shadow: 'shadow-[0_0_20px_rgba(16,185,129,0.4)]',
+    linkColor: 'text-emerald-400 hover:text-emerald-300',
+  },
   exam: {
     title: 'NiiVaa SmartExam',
-    redirectUrl: '/welcome?status=returning_user&app=exam',
-    // 🌟 เปลี่ยนสีตามความต้องการ: Dark Navy (slate-900) ไล่ไป Amber (amber-500)
-    gradientText: 'from-slate-900 to-amber-500', 
+    redirectUrl: '/welcome?app=exam',
+    gradientText: 'from-slate-900 to-amber-500',
     buttonBg: 'from-slate-900 to-amber-500 hover:from-slate-800 hover:to-amber-400',
     glowBg: 'bg-amber-500/20',
     shadow: 'shadow-[0_0_20px_rgba(245,158,11,0.4)]',
@@ -51,7 +59,7 @@ const APP_CONFIGS = {
 function LoginForm() {
   const searchParams = useSearchParams();
   const appParam = searchParams.get('app') as keyof typeof APP_CONFIGS;
-  const nextUrl = searchParams.get('next'); 
+  const nextUrl = searchParams.get('next');
 
   const currentApp = APP_CONFIGS[appParam] || APP_CONFIGS.default;
 
@@ -60,6 +68,7 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState({ text: '', type: '' });
+  const [isLineBrowser, setIsLineBrowser] = useState(false);
 
   const router = useRouter();
   const supabase = createBrowserClient(
@@ -67,12 +76,27 @@ function LoginForm() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   );
 
+  // 🌟 ตรวจจับ LINE In-App Browser
+  useEffect(() => {
+    const ua = navigator.userAgent || '';
+    if (/Line/i.test(ua)) {
+      setIsLineBrowser(true);
+    }
+  }, []);
+
+  // 🌟 บังคับเปิดในเบราว์เซอร์ภายนอก (Chrome / Safari) โดยเก็บ Query เดิมไว้ครบ
+  const handleOpenExternalBrowser = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('openExternalBrowser', '1');
+    window.location.href = url.toString();
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setMessage({ text: '', type: '' });
 
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
@@ -85,12 +109,18 @@ function LoginForm() {
 
       setTimeout(() => {
         router.push(nextUrl || currentApp.redirectUrl);
-        router.refresh(); 
+        router.refresh();
       }, 1500);
     }
   };
 
   const handleGoogleLogin = async () => {
+    // 🌟 ถ้าเปิดใน LINE ให้เด้งออกเบราว์เซอร์ภายนอกก่อน ป้องกัน Error 403
+    if (isLineBrowser) {
+      handleOpenExternalBrowser();
+      return;
+    }
+
     setLoading(true);
 
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextUrl || currentApp.redirectUrl)}`;
@@ -115,22 +145,41 @@ function LoginForm() {
       <div className="w-full max-w-md p-8 sm:p-10 bg-zinc-950/80 backdrop-blur-2xl border border-white/10 rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.5)] z-10 relative animate-in fade-in zoom-in duration-500">
 
         <div className="text-center mb-8">
-            {/* 🌟 แสดงรูปโลโก้ที่ถูกต้องจากโฟลเดอร์ public */}
-            {appParam === 'exam' ? (
-              <img 
-                src="/niivaa_smartexam_logo.png" 
-                alt="NiiVaa SmartExam" 
-                className="h-14 mx-auto object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.1)]" 
-              />
-            ) : (
-              <h2 className={`text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r ${currentApp.gradientText} tracking-tight`}>
-                {currentApp.title}
-              </h2>
-            )}
+          {appParam === 'exam' ? (
+            <img
+              src="/niivaa_smartexam_logo.png"
+              alt="NiiVaa SmartExam"
+              className="h-14 mx-auto object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.1)]"
+            />
+          ) : (
+            <h2 className={`text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r ${currentApp.gradientText} tracking-tight`}>
+              {currentApp.title}
+            </h2>
+          )}
           <p className="text-sm text-zinc-400 font-medium mt-3">
             ยินดีต้อนรับกลับเข้าสู่ระบบครับ
           </p>
         </div>
+
+        {/* 🌟 แถบแจ้งเตือนเมื่อเปิดผ่าน LINE In-App Browser */}
+        {isLineBrowser && (
+          <div className="mb-6 p-4 rounded-2xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs space-y-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle size={18} className="text-amber-400 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                คุณกำลังเปิดหน้านี้ผ่านแอป <strong>LINE</strong> ซึ่งระบบของ Google ไม่อนุญาตให้ล็อกอินผ่านเบราว์เซอร์ในแอป กรุณาเปิดใน Chrome หรือ Safari เพื่อใช้งาน
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenExternalBrowser}
+              className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl flex items-center justify-center gap-2 transition-all"
+            >
+              <ExternalLink size={16} />
+              เปิดในเบราว์เซอร์ภายนอก (Chrome / Safari)
+            </button>
+          </div>
+        )}
 
         {message.text && (
           <div className={`flex items-center gap-2 p-3 rounded-xl mb-6 text-xs font-bold ${message.type === 'success'

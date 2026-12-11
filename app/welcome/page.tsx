@@ -10,6 +10,8 @@ import { createBrowserClient } from '@supabase/ssr';
 import { executeSilentOnboardingServer } from '@/app/actions/onboarding-actions';
 
 // 🌟 Configuration สำหรับทุกแอปพลิเคชันในระบบ NiiVaa
+// แทนที่เฉพาะส่วน APP_CONFIGS, checkAccessAndRedirect, executeSilentOnboarding และส่วน UI หน้าสำเร็จ
+
 const APP_CONFIGS = {
   media: {
     appId: 'a1111111-1111-1111-1111-111111111111',
@@ -18,6 +20,7 @@ const APP_CONFIGS = {
     title: 'NiiVaa SmartMedia&Karaoke',
     dashboardUrl: '/smart-media-dashboard',
     themeColor: 'from-cyan-600 to-blue-600',
+    trialDays: 30,
   },
   event: {
     appId: 'b2222222-2222-2222-2222-222222222222',
@@ -25,7 +28,8 @@ const APP_CONFIGS = {
     workspaceName: 'SmartEvent Manager',
     title: 'NiiVaa SmartEvent',
     dashboardUrl: '/eventhub',
-    themeColor: 'from-blue-600 to-indigo-600',
+    themeColor: 'from-purple-600 to-indigo-600',
+    trialDays: 30,
   },
   exam: {
     appId: 'c3333333-3333-3333-3333-333333333333',
@@ -33,8 +37,18 @@ const APP_CONFIGS = {
     workspaceName: 'SmartExam Center',
     title: 'NiiVaa SmartExam',
     dashboardUrl: '/smart-exam-dashboard',
-    themeColor: 'from-purple-600 to-fuchsia-600',
-  }
+    themeColor: 'from-amber-500 to-orange-600',
+    trialDays: 30,
+  },
+  school: {
+    appId: 'd4444444-4444-4444-4444-444444444444',
+    serviceCode: 'SMART_SCHOOL',
+    workspaceName: 'SmartSchool Workspace',
+    title: 'NiiVaa SmartSchool',
+    dashboardUrl: '/smartschool',
+    themeColor: 'from-emerald-600 to-teal-600',
+    trialDays: 45,
+  },
 };
 
 type AccessStatus = 'existing' | 'new_free' | 'error' | 'normal' | 'payment_success' | 'returning_user';
@@ -99,17 +113,15 @@ function WelcomeContent() {
   }, [source, status]);
 
   // 🌟 [ฟังก์ชันใหม่] ตรวจสอบสิทธิ์จากตาราง Workspaces
+  // 🌟 ตรวจสอบสิทธิ์: ถ้ายังไม่มี Workspace ให้แอบเปิดสิทธิ์ฟรีเงียบๆ ทันทีสำหรับทุกแอป
   const checkAccessAndRedirect = async () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      
-      // ถ้ายังไม่ล็อกอิน ให้ส่งไปหน้า Login
       if (!user) {
-        router.push('/login');
+        router.push(appParam ? `/login?app=${appParam}` : '/login');
         return;
       }
 
-      // ตรวจสอบว่าผู้ใช้มี Workspace ของแอปนี้ (serviceCode) หรือยัง?
       const { data: wsData, error: wsError } = await supabase
         .from('workspaces')
         .select('id')
@@ -117,33 +129,23 @@ function WelcomeContent() {
         .eq('service_code', currentApp.serviceCode)
         .maybeSingle();
 
-      if (wsError && wsError.code !== 'PGRST116') {
-        throw wsError;
-      }
+      if (wsError && wsError.code !== 'PGRST116') throw wsError;
 
       if (wsData) {
-        // 🟢 มี Workspace แล้ว -> โชว์ข้อความต้อนรับ 2.5 วินาที แล้วไป Dashboard
+        // 🟢 มี Workspace แล้ว -> ต้อนรับกลับแล้วเข้า Dashboard อัตโนมัติ
         setWorkspaceId(wsData.id);
         setAccessStatus('returning_user');
         setLoading(false);
-        
         setTimeout(() => {
           router.push(getFinalDashboardUrl());
-        }, 2500);
+        }, 2000);
       } else {
-        // 🔴 ยังไม่มี Workspace -> ดีดไปหน้า Pricing ของแอปนั้นๆ
-        const targetApp = appParam || 'media';
-        let pricingUrl = '/';
-        
-        if (targetApp === 'media') pricingUrl = '/smart-media/pricing';
-        else if (targetApp === 'event') pricingUrl = '/eventdashboard/pricing';
-        else if (targetApp === 'exam') pricingUrl = '/smartexam/pricing';
-        
-        router.push(pricingUrl);
+        // 🆕 ยังไม่มี Workspace -> แอบเปิดสิทธิ์ทดลองใช้ฟรีเงียบๆ ทันที (ทุกแอป)
+        await executeSilentOnboarding();
       }
-
-    } catch (error) {
+    } catch (error: any) {
       console.error("Check Access Error:", error);
+      setErrorMessage(error.message || "ไม่สามารถตรวจสอบสิทธิ์การเข้าใช้งานได้");
       setAccessStatus('error');
       setLoading(false);
     }
@@ -227,7 +229,13 @@ function WelcomeContent() {
         throw new Error("ระบบเตรียมข้อมูลโปรไฟล์ล่าช้ากว่าปกติ (Timeout) กรุณากดปุ่มลองเชื่อมต่อใหม่อีกครั้ง");
       }
 
-      const result = await executeSilentOnboardingServer(currentApp, planId);
+      // ✅ จุดที่ 1: ส่ง user.id และ full_name ไปด้วย เพื่อกันเหนียวกรณีคุกกี้บนมือถือหลุด
+      const result = await executeSilentOnboardingServer(
+        currentApp,
+        planId,
+        user.id,
+        user.user_metadata?.full_name
+      );
 
       if (!result.success) {
         throw new Error(result.error);
@@ -236,7 +244,7 @@ function WelcomeContent() {
       if (result.workspaceId) {
         setWorkspaceId(result.workspaceId);
       }
-      
+
       const resultingStatus = result.status as AccessStatus;
       setAccessStatus(resultingStatus);
 
@@ -251,7 +259,9 @@ function WelcomeContent() {
       console.error("Silent Onboarding Error Details:", error);
       if (error.message?.includes('กรุณาเข้าสู่ระบบ')) {
         const currentUrl = window.location.pathname + window.location.search;
-        window.location.href = `/login?next=${encodeURIComponent(currentUrl)}`;
+        // ✅ จุดที่ 2: แนบ appParam ไปด้วยเพื่อรักษาธีมสีของแอปบนหน้า Login
+        const appQuery = appParam ? `app=${appParam}&` : '';
+        window.location.href = `/login?${appQuery}next=${encodeURIComponent(currentUrl)}`;
         return;
       }
       setErrorMessage(error.message || "เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ");

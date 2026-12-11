@@ -1,14 +1,28 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Users, Briefcase, Settings, LogOut, Menu, X } from 'lucide-react'
 import Image from 'next/image'
 import { useState } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { createBrowserClient } from '@supabase/ssr'
+import { LayoutDashboard, Users, Briefcase, Settings, LogOut, Menu, X } from 'lucide-react'
+import SubscriptionBanner from '@/components/smartschool/SubscriptionBanner'
 
 export default function SmartSchoolLayout({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
+    const router = useRouter()
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+
+    const supabase = createBrowserClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+
+    const handleLogout = async () => {
+        await supabase.auth.signOut()
+        router.push('/')
+        router.refresh()
+    }
 
     // รายการเมนูหลัก
     const navItems = [
@@ -21,10 +35,9 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
     return (
         <div className="flex h-screen bg-[#0B1325] text-white font-sans overflow-hidden">
             {/* Sidebar (Desktop) */}
-            <aside className="hidden md:flex flex-col w-64 bg-[#111A2E] border-r border-gray-800">
+            <aside className="hidden md:flex flex-col w-64 bg-[#111A2E] border-r border-gray-800 shrink-0">
                 <div className="p-6 border-b border-gray-800 flex items-center gap-3">
                     <div className="relative w-10 h-10">
-                        {/* ดึงโลโก้จาก public ได้เลย */}
                         <Image src="/niivaa_SmartSchool.png" alt="NiiVaa Logo" fill className="object-contain" unoptimized />
                     </div>
                     <div>
@@ -35,16 +48,19 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
 
                 <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
                     {navItems.map((item) => {
-                        const isActive = pathname === item.href || pathname?.startsWith(`${item.href}/`)
+                        const isActive =
+                            item.href === '/smartschool'
+                                ? pathname === '/smartschool'
+                                : pathname === item.href || pathname?.startsWith(`${item.href}/`)
                         const Icon = item.icon
                         return (
-                            <Link 
-                                key={item.href} 
+                            <Link
+                                key={item.href}
                                 href={item.href}
                                 className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${
-                                    isActive 
-                                    ? 'bg-gradient-to-r from-teal-500/20 to-emerald-500/10 text-[#10B981] border border-teal-500/30 font-medium' 
-                                    : 'text-gray-400 hover:text-white hover:bg-gray-800'
+                                    isActive
+                                        ? 'bg-gradient-to-r from-teal-500/20 to-emerald-500/10 text-[#10B981] border border-teal-500/30 font-medium'
+                                        : 'text-gray-400 hover:text-white hover:bg-gray-800'
                                 }`}
                             >
                                 <Icon className="w-5 h-5" />
@@ -55,7 +71,10 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
                 </nav>
 
                 <div className="p-4 border-t border-gray-800">
-                    <button className="flex items-center gap-3 px-4 py-3 rounded-xl w-full text-left text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors">
+                    <button
+                        onClick={handleLogout}
+                        className="flex items-center gap-3 px-4 py-3 rounded-xl w-full text-left text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                    >
                         <LogOut className="w-5 h-5" />
                         <span className="text-sm">ออกจากระบบ</span>
                     </button>
@@ -65,7 +84,9 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
             {/* Mobile Header & Menu Toggle */}
             <div className="md:hidden fixed top-0 left-0 right-0 h-16 bg-[#111A2E] border-b border-gray-800 z-50 flex items-center justify-between px-4">
                 <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 relative"><Image src="/niivaa_SmartSchool.png" alt="Logo" fill className="object-contain" unoptimized/></div>
+                    <div className="w-8 h-8 relative">
+                        <Image src="/niivaa_SmartSchool.png" alt="Logo" fill className="object-contain" unoptimized />
+                    </div>
                     <span className="font-bold text-white">SmartSchool</span>
                 </div>
                 <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="text-gray-400 hover:text-white">
@@ -75,13 +96,13 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
 
             {/* Mobile Dropdown Menu */}
             {isMobileMenuOpen && (
-                <div className="md:hidden fixed inset-0 top-16 bg-[#111A2E] z-40 p-4 border-b border-gray-800 shadow-2xl">
+                <div className="md:hidden fixed inset-0 top-16 bg-[#111A2E] z-40 p-4 border-b border-gray-800 shadow-2xl flex flex-col justify-between">
                     <nav className="flex flex-col space-y-2">
                         {navItems.map((item) => {
                             const Icon = item.icon
                             return (
-                                <Link 
-                                    key={item.href} 
+                                <Link
+                                    key={item.href}
                                     href={item.href}
                                     onClick={() => setIsMobileMenuOpen(false)}
                                     className="flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-gray-800"
@@ -92,13 +113,27 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
                             )
                         })}
                     </nav>
+
+                    <button
+                        onClick={handleLogout}
+                        className="flex items-center gap-3 px-4 py-3 rounded-xl w-full text-left text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors border-t border-gray-800"
+                    >
+                        <LogOut className="w-5 h-5" />
+                        <span className="text-sm">ออกจากระบบ</span>
+                    </button>
                 </div>
             )}
 
-            {/* Main Content Area */}
-            <main className="flex-1 flex flex-col h-full relative overflow-y-auto overflow-x-hidden md:pt-0 pt-16">
-                {children}
-            </main>
+            {/* Right Column: Subscription Banner + Main Content */}
+            <div className="flex-1 flex flex-col h-full min-w-0 md:pt-0 pt-16 overflow-hidden">
+                {/* 🌟 แถบแจ้งเตือนวันหมดอายุ 45 วัน / ปลดล็อก +45 วัน / ขอใบเสนอราคา */}
+                <SubscriptionBanner />
+
+                {/* Main Content Area */}
+                <main className="flex-1 relative overflow-y-auto overflow-x-hidden">
+                    {children}
+                </main>
+            </div>
         </div>
     )
 }

@@ -79,7 +79,13 @@ export async function executeSilentOnboardingServer(
 
       if (targetPlanId) {
         const validUntil = new Date()
-        validUntil.setFullYear(validUntil.getFullYear() + 10)
+
+        // 🌟 Reverse Trial: SmartSchool 45 วัน / แอปอื่นๆ 30 วันเต็มรูปแบบ
+        if (appConfig.serviceCode === 'SMART_SCHOOL') {
+          validUntil.setDate(validUntil.getDate() + 45)
+        } else {
+          validUntil.setDate(validUntil.getDate() + 30)
+        }
 
         const { error: subError } = await supabaseAdmin.from('subscriptions').insert({
           org_id: orgId,

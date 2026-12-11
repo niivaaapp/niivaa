@@ -89,7 +89,7 @@ export default function ProcurementPreviewPage() {
 
     const [isLoading, setIsLoading] = useState(true)
     const [data, setData] = useState<any>(null)
-    const [activeTab, setActiveTab] = useState<'ALL' | 'REPORT' | 'ORDER' | 'MEDIAN_ORDER'>('ALL')
+    const [activeTab, setActiveTab] = useState<'ALL' | 'REPORT' | 'ORDER' | 'MEDIAN_ORDER' | 'DELIVERY' | 'PAYMENT_RECEIPT' | 'RECEIPT_ATTACH'>('ALL')
 
     // ระบบจัดการวันที่เสนอเรื่อง (ค่าเริ่มต้นวันเดียวกัน และปรับอิสระได้)
     const [isEditingDates, setIsEditingDates] = useState(false)
@@ -208,7 +208,19 @@ export default function ProcurementPreviewPage() {
 
     const officer = getEmp(proc.officer_emp_code)
     const headOfficer = getEmp(proc.head_officer_emp_code)
+    const schoolAddress = school?.address || ''
+    const vendorName = proc?.vendor_name || data?.vendor?.vendor_name || '........................................'
+    const vendorAddress = proc?.vendor_address || data?.vendor?.address || '................................................................'
 
+    const financeEmp = employees.find((e: any) => (e.position_title || e.role_name || '').includes('การเงิน'))
+    const financeName = financeEmp ? `${financeEmp.prefix || ''}${financeEmp.first_name} ${financeEmp.last_name}` : '........................................'
+
+    // ระบุหมวดรายจ่ายอัตโนมัติสำหรับใบติดใบเสร็จรับเงิน
+    const allItemNames = (materials || []).map((m: any) => m.item_name).join(' ')
+    const autoExpenseCategory =
+        /ค่าไฟฟ้า|ค่าน้ำประปา|ค่าโทรศัพท์|อินเทอร์เน็ต|ไปรษณีย์|สาธารณูปโภค/.test(allItemNames) ? 'ค่าสาธารณูปโภค' :
+            /จ้างครู|จ้างบุคคล|ค่าตอบแทน|วิทยากร|สมนาคุณ/.test(allItemNames) ? 'ค่าตอบแทน' :
+                (isHire || isConstruction) ? 'ค่าใช้สอย' : 'ค่าวัสดุ'
     const medianList = committees.filter((c: any) => c.committee_group === 'MEDIAN_PRICE_COMMITTEE')
     const purchaseList = committees.filter((c: any) => c.committee_group === 'PURCHASE_COMMITTEE')
     const supervisorList = committees.filter((c: any) => c.committee_group === 'SUPERVISOR')
@@ -324,6 +336,17 @@ export default function ProcurementPreviewPage() {
                     </button>
                     <button onClick={() => setActiveTab('ORDER')} className={`px-3 py-1.5 rounded text-xs font-bold flex items-center gap-1 ${activeTab === 'ORDER' ? 'bg-[#008080] text-white' : 'bg-[#0B1528] text-gray-400'}`}>
                         <FileCheck className="w-3.5 h-3.5" /> คำสั่งแต่งตั้ง กก.จัดซื้อจัดจ้าง
+                    </button>
+                    {(isHire || isConstruction) && (
+                        <button onClick={() => setActiveTab('DELIVERY')} className={`px-3 py-1.5 rounded text-xs font-bold ${activeTab === 'DELIVERY' ? 'bg-amber-600 text-white' : 'bg-[#0B1528] text-gray-400'}`}>
+                            ใบส่งมอบงานจ้าง
+                        </button>
+                    )}
+                    <button onClick={() => setActiveTab('PAYMENT_RECEIPT')} className={`px-3 py-1.5 rounded text-xs font-bold ${activeTab === 'PAYMENT_RECEIPT' ? 'bg-teal-700 text-white' : 'bg-[#0B1528] text-gray-400'}`}>
+                        ใบสำคัญรับเงิน
+                    </button>
+                    <button onClick={() => setActiveTab('RECEIPT_ATTACH')} className={`px-3 py-1.5 rounded text-xs font-bold ${activeTab === 'RECEIPT_ATTACH' ? 'bg-teal-700 text-white' : 'bg-[#0B1528] text-gray-400'}`}>
+                        ใบติดใบส่งของ/ใบเสร็จ
                     </button>
                 </div>
             </div>
@@ -734,6 +757,159 @@ export default function ProcurementPreviewPage() {
                             <p className="mb-5">ลงชื่อ .............................................</p>
                             <p>({directorName})</p>
                             <p>ผู้อำนวยการ{schoolName}</p>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* ========================================================================= */}
+            {/* === บล็อกที่ 8: ใบส่งมอบงานจ้าง (แสดงเฉพาะงานจ้าง / งานก่อสร้าง) === */}
+            {/* ========================================================================= */}
+            {(isHire || isConstruction) && (activeTab === 'ALL' || activeTab === 'DELIVERY') && (
+                <div
+                    className="bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 print:break-after-page"
+                    style={{ ...pageStyle, fontSize: '15.5pt', lineHeight: 1.2 }}
+                >
+                    <div className="text-center font-bold text-[18pt] mb-4">ใบส่งมอบงานจ้าง</div>
+
+                    <div className="flex justify-end mb-4">
+                        <div className="w-[50%] space-y-0.5">
+                            <div>เขียนที่ {schoolName}</div>
+                            {schoolAddress && <div>{schoolAddress}</div>}
+                        </div>
+                    </div>
+
+                    <div className="text-center mb-5">วันที่ {toThaiDate(proc.delivery_due_date || proc.report_date)}</div>
+
+                    <div className="space-y-2 mb-5">
+                        <div><span className="font-bold mr-4">เรื่อง</span>ส่งมอบงานจ้าง และแจ้งหนี้ขอเบิกเงิน</div>
+                        <div><span className="font-bold mr-4">เรียน</span>ผู้ตรวจรับพัสดุ/ประธานกรรมการตรวจรับพัสดุ</div>
+                    </div>
+
+                    <div className="indent-[2.5cm] text-justify leading-relaxed mb-4">
+                        ตามที่ {schoolName} ได้ว่าจ้างให้ข้าพเจ้า {vendorName} ดำเนินการ{actionWord} สำหรับกิจกรรม{activity?.activity_name || '-'} ตามใบสั่งจ้าง/สัญญาจ้าง เลขที่ {proc.order_no || proc.report_no || '............'} ลงวันที่ {toThaiDate(proc.order_date || proc.report_date)} ในวงเงิน {totalBudget.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ({ThaiBahtText(totalBudget)}) นั้น
+                    </div>
+
+                    <div className="indent-[2.5cm] text-justify leading-relaxed mb-6">
+                        บัดนี้ ข้าพเจ้าได้ปฏิบัติงานตามรายละเอียดการจ้างแล้วเสร็จเรียบร้อยตามกำหนด จึงขอส่งมอบงานจ้าง และขอเบิกเงินค่าจ้าง จำนวนเงิน {totalBudget.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ({ThaiBahtText(totalBudget)})
+                    </div>
+
+                    <div className="indent-[2.5cm] mb-12">จึงเรียนมาเพื่อทราบและดำเนินการต่อไป</div>
+
+                    <div style={{ paddingLeft: '45%' }} className="text-center space-y-1">
+                        <p className="mb-5">...........................................................</p>
+                        <p>( {vendorName} )</p>
+                        <p>ผู้รับจ้าง</p>
+                    </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* === บล็อกที่ 9: ใบสำคัญรับเงิน (กรณีผู้ขาย/ผู้รับจ้างไม่มีใบเสร็จรับเงิน) === */}
+            {/* ========================================================================= */}
+            {(activeTab === 'ALL' || activeTab === 'PAYMENT_RECEIPT') && (
+                <div
+                    className="bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 print:break-after-page"
+                    style={{ ...pageStyle, fontSize: '15pt', lineHeight: 1.15 }}
+                >
+                    <div className="text-center font-bold text-[18pt] mb-4">ใบสำคัญรับเงิน</div>
+
+                    <div className="flex justify-end mb-2">
+                        <div className="w-[45%] space-y-0.5">
+                            <div>ที่ทำการ {schoolName}</div>
+                            <div>วันที่ {toThaiDate(proc.delivery_due_date || proc.report_date)}</div>
+                        </div>
+                    </div>
+
+                    <div className="indent-[1.5cm] leading-relaxed mb-4">
+                        ข้าพเจ้า <span className="font-bold">{vendorName}</span> อยู่บ้านเลขที่ {vendorAddress} ได้รับเงินจาก <span className="font-bold">{schoolName}</span> ดังรายการต่อไปนี้
+                    </div>
+
+                    <table className="w-full border-collapse border border-black text-[14.5pt] mb-4">
+                        <thead>
+                            <tr className="text-center font-bold">
+                                <th className="border border-black py-1 w-12">ที่</th>
+                                <th className="border border-black py-1">รายการ</th>
+                                <th className="border border-black py-1 w-32">จำนวนเงิน (บาท)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {(materials || []).map((m: any, iIdx: number) => (
+                                <tr key={m.id || iIdx}>
+                                    <td className="border border-black py-1 text-center">{iIdx + 1}</td>
+                                    <td className="border border-black py-1 px-2">
+                                        {getCleanMaterialName(m.item_name, m.brand)} ({m.qty_a} {m.unit_a})
+                                    </td>
+                                    <td className="border border-black py-1 px-2 text-right">
+                                        {Number(m.total_price || 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                    </td>
+                                </tr>
+                            ))}
+                            <tr className="font-bold">
+                                <td colSpan={2} className="border border-black py-1 px-2 text-right">
+                                    รวมเงินทั้งสิ้น ({ThaiBahtText(totalBudget)})
+                                </td>
+                                <td className="border border-black py-1 px-2 text-right">
+                                    {totalBudget.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div className="grid grid-cols-2 gap-8 mt-14 text-center">
+                        <div>
+                            <p className="mb-5">ลงชื่อ ............................................. ผู้รับเงิน</p>
+                            <p>( {vendorName} )</p>
+                        </div>
+                        <div>
+                            <p className="mb-5">ลงชื่อ ............................................. ผู้จ่ายเงิน</p>
+                            <p>( {financeName} )</p>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* === บล็อกที่ 10: แบบติดใบส่งของ / ใบเสร็จรับเงิน === */}
+            {/* ========================================================================= */}
+            {(activeTab === 'ALL' || activeTab === 'RECEIPT_ATTACH') && (
+                <div
+                    className="bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 flex flex-col justify-between"
+                    style={{ ...pageStyle, fontSize: '15pt', lineHeight: 1.15 }}
+                >
+                    <div>
+                        <div className="flex justify-end">
+                            <div className="w-56 space-y-1 text-right">
+                                <div>ใบสำคัญที่ ........................</div>
+                                <div>ฎีกาที่ <span className="font-bold">{proc.voucher_no || '........................'}</span></div>
+                            </div>
+                        </div>
+                        <div className="flex justify-between items-center mt-2 mb-6">
+                            <div className="font-bold">หมวดรายจ่าย &nbsp;&nbsp; {autoExpenseCategory}</div>
+                            <div>{schoolName}</div>
+                        </div>
+                        <div className="text-center text-gray-500 mt-10">
+                            ..........ติดใบส่งของ, ใบเสร็จรับเงิน..........
+                        </div>
+                    </div>
+
+                    <div className="pt-6 border-t border-dashed border-gray-400">
+                        <div className="font-bold text-center mb-2">
+                            ขอรับรองว่าได้จ่ายเงิน {activity?.fund_type || 'อุดหนุนรายหัว'} ตามใบสำคัญนี้
+                        </div>
+                        <div className="space-y-1 mb-6">
+                            <div>
+                                เพื่อเป็นค่า{itemTypeWord} กิจกรรม{activity?.activity_name || '-'} จำนวน {materials?.length || 1} รายการ {isBuy ? 'ซื้อจาก' : 'จ้างจาก'} {vendorName}
+                            </div>
+                            <div>
+                                เป็นจำนวนเงินทั้งสิ้น {totalBudget.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ({ThaiBahtText(totalBudget)})
+                            </div>
+                        </div>
+
+                        <div style={{ paddingLeft: '45%' }} className="text-center">
+                            <p className="mb-5">ลงชื่อ ...........................................</p>
+                            <p className="font-bold">({financeName})</p>
+                            <p className="font-bold">ครู/เจ้าหน้าที่การเงิน</p>
+                            <p>........../........../..........</p>
                         </div>
                     </div>
                 </div>

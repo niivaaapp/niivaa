@@ -10,21 +10,18 @@ export default function LaunchpadPage() {
 
   // 🌟 เพิ่มฟังก์ชันช่วยตรวจสอบล็อกอินก่อนเด้งไปแอปต่างๆ
   const navigateToApp = async (appCode: string) => {
-    // 1. เช็คก่อนว่าเบราว์เซอร์นี้ล็อกอินค้างไว้หรือเปล่า
     const { data: { session } } = await supabase.auth.getSession();
-    
     if (session) {
-      // 2. ถ้าล็อกอินค้างไว้แล้ว ให้วิ่งทะลุไปหน้า Welcome เพื่อเช็คแพ็กเกจ/เข้า Dashboard ทันที
-      router.push(`/welcome?status=returning_user&app=${appCode}`);
+      // ตัด status=returning_user& ออก เพื่อให้หน้า welcome เช็กสิทธิ์ของแอปนั้นๆ จริงๆ
+      router.push(`/welcome?app=${appCode}`);
     } else {
-      // 3. ถ้ายังไม่ได้ล็อกอิน ให้ไปที่หน้า Login ก่อน พร้อมบอกว่าต้องการเข้าแอปไหน
       router.push(`/login?app=${appCode}`);
     }
   };
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.push('/'); 
+    router.push('/');
   };
 
   return (
@@ -102,10 +99,10 @@ export default function LaunchpadPage() {
 
           {/* 🟢 การ์ดที่ 3: ระบบบริหารสถานศึกษา */}
           <div
-            onClick={() => router.push('/smartschool')} // เปลี่ยนให้คลิกแล้วลิงก์ไปหน้า /smartschool
+            onClick={() => navigateToApp('school')}
             className="p-6 bg-gradient-to-br from-emerald-500/10 to-teal-500/5 hover:from-emerald-500/20 hover:to-teal-500/10 border border-emerald-500/20 hover:border-emerald-400 rounded-3xl cursor-pointer flex flex-col justify-between items-start text-left gap-6 group hover:scale-[1.03] transition-all duration-300 shadow-lg shadow-emerald-500/5 relative overflow-hidden"
           >
-             {/* เอา Coming Soon ออกไปเลย หรือจะเก็บไว้แบบกำลังพัฒนาก็ได้ แต่ลบ opacity ออก */}
+            {/* เอา Coming Soon ออกไปเลย หรือจะเก็บไว้แบบกำลังพัฒนาก็ได้ แต่ลบ opacity ออก */}
             <div className="space-y-2">
               <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl text-emerald-400 w-fit group-hover:bg-emerald-500 group-hover:text-black transition-all">
                 <GraduationCap size={20} />
