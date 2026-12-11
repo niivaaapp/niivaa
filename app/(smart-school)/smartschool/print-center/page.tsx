@@ -801,8 +801,8 @@ export default function PrintCenterPage() {
                 {/* ========================================================= */}
                 {centerMode === 'BUNDLE' && (
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs items-start">
-                        {/* ฝั่งซ้าย (4 คอลัมน์): รายชื่อกิจกรรม + โมดูลเอกสารจริง */}
-                        <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
+                        {/* ฝั่งซ้าย (4 คอลัมน์): ตรึงตามหน้าจอ + จำกัดความสูงไม่ให้ล้นจอล่าง + เลื่อนดูได้ครบเสมอ */}
+                        <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-7.5rem)] lg:overflow-y-auto lg:pr-1.5 pb-4">
                             <div className="bg-[#002B49] border border-teal-500/50 rounded-xl p-4 space-y-3">
                                 <div className="font-bold text-sm text-[#98FB98]">
                                     1. เลือกกิจกรรม / คำขอ ({filteredProjectList.length})
@@ -830,7 +830,11 @@ export default function PrintCenterPage() {
                                     </select>
                                 </div>
 
-                                <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
+                                <div
+                                    className={`space-y-1.5 overflow-y-auto pr-1 ${
+                                        selectedSummary ? 'max-h-[240px]' : 'max-h-[360px]'
+                                    }`}
+                                >
                                     {filteredProjectList.length === 0 ? (
                                         <div className="text-center text-gray-400 py-8">ไม่พบรายการขออนุมัติกิจกรรม</div>
                                     ) : (
