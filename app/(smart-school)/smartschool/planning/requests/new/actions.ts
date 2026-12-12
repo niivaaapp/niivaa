@@ -23,30 +23,105 @@ function formatEmpName(e: any): string {
     return `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.replace(/\s+/g, ' ').trim()
 }
 
+/** ระบุ school_id และ emp_code ของผู้ใช้งานที่ล็อกอินอยู่เท่านั้น (ไม่ใช้ .limit(1) แบบไม่กรอง) */
+async function resolveCurrentUserSchool(supabase: any): Promise<{
+    schoolId: string | null
+    schoolName: string
+    empCode: string | null
+}> {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) {
+        return { schoolId: null, schoolName: 'โรงเรียน...', empCode: null }
+    }
+
+    // 1) ตรวจจากตารางบุคลากร (ได้ทั้ง school_id และ emp_code จริงของผู้ล็อกอิน)
+    let empRow: any = null
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id, emp_code')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        empRow = empByUid
+    } else if (user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id, emp_code')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+        if (empByEmail?.school_id) empRow = empByEmail
+    }
+
+    // 2) ตรวจจากโรงเรียนที่ผู้ใช้นี้เป็นเจ้าของ (owner_id)
+    let schoolRow: any = null
+    if (empRow?.school_id) {
+        const { data } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name')
+            .eq('id', empRow.school_id)
+            .maybeSingle()
+        schoolRow = data
+    } else {
+        const { data } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        schoolRow = data
+    }
+
+    if (!schoolRow?.id) {
+        return { schoolId: null, schoolName: 'โรงเรียน...', empCode: empRow?.emp_code || null }
+    }
+
+    // 3) ดึงชื่อสถานศึกษาล่าสุดจาก school_settings (ถ้าตั้งค่าไว้แล้ว)
+    const { data: settings } = await supabase
+        .schema('core')
+        .from('school_settings')
+        .select('school_name')
+        .eq('school_id', schoolRow.id)
+        .maybeSingle()
+
+    return {
+        schoolId: schoolRow.id,
+        schoolName: String(settings?.school_name || schoolRow.name || 'โรงเรียน...').trim(),
+        empCode: empRow?.emp_code || null
+    }
+}
+
 // ==========================================
 // 1. ฟังก์ชันดึงข้อมูล Master Data (สำหรับหน้า Form ขาเข้า)
 // ==========================================
 export async function getRequestMasterData() {
     const supabase = await createClient()
     try {
-        const { data: schools } = await supabase.schema('core').from('schools').select('id, name').limit(1)
-        const school_id = schools?.[0]?.id
-        const school_name = schools?.[0]?.name || 'โรงเรียน...'
-
-        if (!school_id) return { success: false, data: null }
+        const { schoolId, schoolName, empCode } = await resolveCurrentUserSchool(supabase)
+        if (!schoolId) return { success: false, data: null }
 
         const [projects, activities, employees, departments, materials] = await Promise.all([
-            supabase.schema('core').from('projects').select('*').eq('school_id', school_id),
-            supabase.schema('core').from('activities').select('*').eq('school_id', school_id),
-            supabase.schema('core').from('employees').select('*').eq('school_id', school_id),
-            supabase.schema('core').from('departments').select('*').eq('school_id', school_id),
-            supabase.schema('core').from('material_catalog').select('*').eq('school_id', school_id)
+            supabase.schema('core').from('projects').select('*').eq('school_id', schoolId),
+            supabase.schema('core').from('activities').select('*').eq('school_id', schoolId),
+            supabase.schema('core').from('employees').select('*').eq('school_id', schoolId).order('emp_code', { ascending: true }),
+            supabase.schema('core').from('departments').select('*').eq('school_id', schoolId),
+            supabase.schema('core').from('material_catalog').select('*').eq('school_id', schoolId)
         ])
 
         return {
             success: true,
             data: {
-                schoolName: school_name,
+                schoolId,
+                schoolName,
+                currentUserEmpCode: empCode,
                 projects: projects.data || [],
                 activities: activities.data || [],
                 employees: employees.data || [],
@@ -66,34 +141,79 @@ export async function getRequestMasterData() {
 export async function saveActivityRequest(payload: any) {
     const supabase = await createClient()
     try {
-        const { data: schools } = await supabase.schema('core').from('schools').select('id').limit(1)
-        const school_id = schools?.[0]?.id
-        if (!school_id) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const { schoolId, empCode: loggedInEmpCode } = await resolveCurrentUserSchool(supabase)
+        if (!schoolId) return { success: false, error: 'ไม่พบข้อมูลสถานศึกษา กรุณาตั้งค่าโรงเรียนก่อน' }
 
-        const { formData, materialExpenses, generalExpenses, budgetSources, requestMode, status, projectId, empCode, grandTotal } = payload
+        const {
+            formData,
+            materialExpenses = [],
+            generalExpenses = [],
+            budgetSources = [],
+            requestMode,
+            status,
+            projectId,
+            empCode,
+            grandTotal
+        } = payload
+
+        if (!formData?.activity_id) {
+            return { success: false, error: 'กรุณาเลือกกิจกรรมที่ต้องการดำเนินการ' }
+        }
+
+        // ตรวจสอบว่ามีส่วนที่เข้าข่ายระเบียบพัสดุหรือไม่ (ตารางพัสดุ หรือ ค่าจ้างเหมาบริการ)
+        const hasContractItem = generalExpenses.some(
+            (g: any) => String(g.expense_category || '').toUpperCase() === 'CONTRACT'
+        )
+        const hasNonProcurementItem = generalExpenses.some(
+            (g: any) => String(g.expense_category || '').toUpperCase() !== 'CONTRACT'
+        )
+        const hasProcurementPart = materialExpenses.length > 0 || hasContractItem
+
+        const computedExpenseNature =
+            formData.expense_nature ||
+            (hasProcurementPart && hasNonProcurementItem
+                ? 'MIXED'
+                : !hasProcurementPart && hasNonProcurementItem
+                  ? 'NON_PROCUREMENT_ONLY'
+                  : 'PROCUREMENT_ONLY')
+
+        const computedProcurementMethod =
+            formData.procurement_method || (hasProcurementPart ? 'WOR119' : 'NONE')
+
+        const computedPaymentMethod =
+            formData.payment_method || (computedProcurementMethod === 'WOR804' ? 'BORROW' : 'DIRECT')
+
+        const resolvedEmpCode = loggedInEmpCode || empCode || null
 
         const { data: requestData, error: requestError } = await supabase
             .schema('core')
             .from('activity_requests')
             .insert({
-                school_id,
-                emp_code: empCode,
+                school_id: schoolId,
+                emp_code: resolvedEmpCode,
                 project_id: projectId,
                 activity_id: formData.activity_id,
                 request_date: formData.request_date,
                 start_date: formData.start_date || null,
                 end_date: formData.end_date || null,
-                requested_budget: grandTotal,
-                location_name: formData.location,
+                requested_budget: Number(grandTotal) || 0,
+                location_name: formData.location || null,
                 target_executives: Number(formData.target_executives) || 0,
                 target_teachers: Number(formData.target_teachers) || 0,
                 target_students: Number(formData.target_students) || 0,
-                target_student_level: formData.target_student_level,
-                target_others: formData.target_others,
+                target_student_level: formData.target_student_level || null,
+                target_others: formData.target_others || null,
                 target_others_count: Number(formData.target_others_count) || 0,
-                status: status,
+                status: status || 'DRAFT',
                 request_iteration: Number(formData.request_iteration) || 1,
-                require_procurement: materialExpenses.length > 0
+                require_procurement: hasProcurementPart,
+                expense_nature: computedExpenseNature,
+                procurement_method: computedProcurementMethod,
+                payment_method: computedPaymentMethod,
+                buyer_emp_code: formData.buyer_emp_code || null,
+                buyer_name: formData.buyer_name || null,
+                buyer_position: formData.buyer_position || null,
+                finance_tags: Array.isArray(formData.finance_tags) ? formData.finance_tags : []
             })
             .select('id')
             .single()
@@ -101,69 +221,81 @@ export async function saveActivityRequest(payload: any) {
         if (requestError) throw new Error(requestError.message)
         const requestId = requestData.id
 
-        const expenseItems: any[] = []
-        let seq = 1
+        try {
+            const expenseItems: any[] = []
+            let seq = 1
 
-        for (const mat of materialExpenses) {
-            expenseItems.push({
-                request_id: requestId,
-                expense_type: 'MATERIAL',
-                expense_category: 'MATERIAL',
-                item_code: mat.item_code,
-                item_name: mat.item_name,
-                brand: mat.brand || null,
-                qty_a: Number(mat.qty) || 0,
-                unit_a: mat.unit,
-                qty_b: null,
-                unit_b: null,
-                unit_price: Number(mat.unit_price) || 0,
-                total_price: Number(mat.total) || 0,
-                seq_no: seq++
-            })
-        }
-
-        for (const gen of generalExpenses) {
-            expenseItems.push({
-                request_id: requestId,
-                expense_type: 'GENERAL',
-                expense_category: gen.expense_category,
-                item_code: null,
-                item_name: gen.item_name,
-                brand: null,
-                qty_a: Number(gen.qty_a) || 0,
-                unit_a: gen.unit_a,
-                qty_b: gen.qty_b ? Number(gen.qty_b) : null,
-                unit_b: gen.unit_b,
-                unit_price: Number(gen.unit_price) || 0,
-                total_price: Number(gen.total) || 0,
-                seq_no: seq++
-            })
-        }
-
-        if (expenseItems.length > 0) {
-            const { error: itemsError } = await supabase.schema('core').from('request_expense_items').insert(expenseItems)
-            if (itemsError) throw new Error(itemsError.message)
-        }
-
-        if ((requestMode === 2 || requestMode === 3) && budgetSources.length > 0) {
-            const transfers = budgetSources
-                .filter((s: any) => s.fromActivityId && Number(s.amount) > 0)
-                .map((s: any) => ({
+            for (const mat of materialExpenses) {
+                expenseItems.push({
                     request_id: requestId,
-                    from_activity_id: s.fromActivityId,
-                    transfer_amount: Number(s.amount)
-                }))
-
-            if (transfers.length > 0) {
-                const { error: transferError } = await supabase.schema('core').from('request_budget_transfers').insert(transfers)
-                if (transferError) throw new Error(transferError.message)
+                    expense_type: 'MATERIAL',
+                    expense_category: 'MATERIAL',
+                    item_code: mat.item_code || 'NON-CATALOG',
+                    item_name: mat.item_name,
+                    brand: mat.brand || null,
+                    qty_a: Number(mat.qty) || 0,
+                    unit_a: mat.unit || 'ชิ้น',
+                    qty_b: null,
+                    unit_b: null,
+                    unit_price: Number(mat.unit_price) || 0,
+                    total_price: Number(mat.total) || 0,
+                    seq_no: seq++
+                })
             }
+
+            for (const gen of generalExpenses) {
+                expenseItems.push({
+                    request_id: requestId,
+                    expense_type: 'GENERAL',
+                    expense_category: gen.expense_category || 'OTHER',
+                    item_code: null,
+                    item_name: gen.item_name,
+                    brand: null,
+                    qty_a: Number(gen.qty_a) || 0,
+                    unit_a: gen.unit_a || null,
+                    qty_b: gen.qty_b !== '' && gen.qty_b !== null && gen.qty_b !== undefined ? Number(gen.qty_b) : null,
+                    unit_b: gen.unit_b || null,
+                    unit_price: Number(gen.unit_price) || 0,
+                    total_price: Number(gen.total) || 0,
+                    seq_no: seq++
+                })
+            }
+
+            if (expenseItems.length > 0) {
+                const { error: itemsError } = await supabase
+                    .schema('core')
+                    .from('request_expense_items')
+                    .insert(expenseItems)
+                if (itemsError) throw new Error(itemsError.message)
+            }
+
+            if ((requestMode === 2 || requestMode === 3) && Array.isArray(budgetSources) && budgetSources.length > 0) {
+                const transfers = budgetSources
+                    .filter((s: any) => s.fromActivityId && Number(s.amount) > 0)
+                    .map((s: any) => ({
+                        request_id: requestId,
+                        from_activity_id: s.fromActivityId,
+                        transfer_amount: Number(s.amount)
+                    }))
+
+                if (transfers.length > 0) {
+                    const { error: transferError } = await supabase
+                        .schema('core')
+                        .from('request_budget_transfers')
+                        .insert(transfers)
+                    if (transferError) throw new Error(transferError.message)
+                }
+            }
+        } catch (childErr) {
+            // ลบหัวคำขอคืนหากบันทึกรายการย่อยไม่สำเร็จ เพื่อไม่ให้เกิดคำขอค้างที่ไม่มีรายการ
+            await supabase.schema('core').from('activity_requests').delete().eq('id', requestId)
+            throw childErr
         }
 
         return { success: true, id: requestId }
     } catch (error: any) {
         console.error('Save Data Error:', error)
-        return { success: false, error: error.message }
+        return { success: false, error: error.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล' }
     }
 }
 
@@ -176,12 +308,20 @@ export async function getActivityRequestById(rawParam: string) {
         const cleanParam = decodeURIComponent(String(rawParam || '')).trim()
         if (!cleanParam) return { success: false, error: 'ไม่พบรหัสคำขอ' }
 
-        // รองรับทั้งการส่ง UUID และเลขที่คำขอ (เช่น REQ-69001)
-        const reqQuery = supabase.schema('core').from('activity_requests').select('*')
-        const { data: req, error: reqError } = UUID_REGEX.test(cleanParam)
-            ? await reqQuery.eq('id', cleanParam).maybeSingle()
-            : await reqQuery.eq('request_no', cleanParam).maybeSingle()
+        const { schoolId: currentSchoolId } = await resolveCurrentUserSchool(supabase)
 
+        // รองรับทั้งการส่ง UUID และเลขที่คำขอ (กรอง school_id ด้วยเมื่อค้นจาก request_no)
+        let reqQuery = supabase.schema('core').from('activity_requests').select('*')
+        if (UUID_REGEX.test(cleanParam)) {
+            reqQuery = reqQuery.eq('id', cleanParam)
+        } else {
+            reqQuery = reqQuery.eq('request_no', cleanParam)
+            if (currentSchoolId) {
+                reqQuery = reqQuery.eq('school_id', currentSchoolId)
+            }
+        }
+
+        const { data: req, error: reqError } = await reqQuery.maybeSingle()
         if (reqError) throw reqError
         if (!req) return { success: false, error: `ไม่พบคำขออนุมัติ (${cleanParam})` }
 
@@ -268,9 +408,10 @@ export async function getActivityRequestById(rawParam: string) {
         let transferDetails: any[] = []
         if (transfers.length > 0) {
             const activityIds = transfers.map((t: any) => t.from_activity_id).filter(Boolean)
-            const { data: transferActivities } = activityIds.length > 0
-                ? await supabase.schema('core').from('activities').select('id, activity_name').in('id', activityIds)
-                : { data: [] }
+            const { data: transferActivities } =
+                activityIds.length > 0
+                    ? await supabase.schema('core').from('activities').select('id, activity_name').in('id', activityIds)
+                    : { data: [] }
             transferDetails = transfers.map((t: any) => ({
                 ...t,
                 from_activity: (transferActivities || []).find((a: any) => a.id === t.from_activity_id)
@@ -284,7 +425,7 @@ export async function getActivityRequestById(rawParam: string) {
         const allocatedBudget = Number(activity?.budget_allocated || 0)
         const remainingBeforeThis = Math.max(0, allocatedBudget - priorUsedBudget)
 
-        // ค้นหาผู้ลงนามทั้ง 6 ขั้นตอนแบบยืดหยุ่น (รองรับ role_name, position_title, departments, finance_signatories)
+        // ค้นหาผู้ลงนามทั้ง 6 ขั้นตอนแบบยืดหยุ่น
         const findEmpByKeywords = (keywords: string[], excludeDeputy = false) => {
             const matchedDepts = departments.filter((d: any) => {
                 const text = `${d.subdepartment_role_name || ''} ${d.subdepartment_name || ''} ${d.department_name || ''}`
@@ -309,7 +450,9 @@ export async function getActivityRequestById(rawParam: string) {
 
         const step1Emp = subDeptRoleName
             ? findEmpByKeywords([subDeptRoleName])
-            : (deptInfo?.subdepartment_name ? findEmpByKeywords([`หัวหน้า${deptInfo.subdepartment_name}`]) : null)
+            : deptInfo?.subdepartment_name
+              ? findEmpByKeywords([`หัวหน้า${deptInfo.subdepartment_name}`])
+              : null
 
         const step2Emp = deptName
             ? findEmpByKeywords([`รองผู้อำนวยการ${deptName}`, `รองผู้อำนวยการฝ่าย${deptName.replace('กลุ่ม', '')}`, deptName])
@@ -320,7 +463,12 @@ export async function getActivityRequestById(rawParam: string) {
         const step5Emp = findEmpByKeywords(['รองผู้อำนวยการกลุ่มบริหารงบประมาณ', 'รองผู้อำนวยการฝ่ายบริหารงบประมาณ'])
         const step6Emp = employees.find((e: any) => {
             const text = `${e.role_name || ''} ${e.position_title || ''}`.trim()
-            return !text.includes('รองผู้อำนวยการ') && (text.includes('ผู้อำนวยการโรงเรียน') || text.includes('ผู้อำนวยการสถานศึกษา') || e.position_title === 'ผู้อำนวยการ')
+            return (
+                !text.includes('รองผู้อำนวยการ') &&
+                (text.includes('ผู้อำนวยการโรงเรียน') ||
+                    text.includes('ผู้อำนวยการสถานศึกษา') ||
+                    e.position_title === 'ผู้อำนวยการ')
+            )
         })
 
         const directorName =

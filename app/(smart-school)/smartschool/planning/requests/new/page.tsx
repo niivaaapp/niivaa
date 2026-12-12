@@ -1,14 +1,16 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import {
     ArrowLeft, Search, Plus, Trash2, CheckCircle2, Building, MapPin,
     FileText, GitMerge, X, ShoppingCart, ListChecks, PackageOpen,
-    Mic, Eye, EyeOff, Filter, ArrowUpDown, Sparkles, RefreshCcw, Users
+    Mic, Eye, EyeOff, Filter, ArrowUpDown, Sparkles, RefreshCcw, Users,
+    Tag, Zap, Wallet, UserCheck, AlertTriangle, Landmark
 } from 'lucide-react'
 import Link from 'next/link'
 import { getRequestMasterData, saveActivityRequest } from './actions'
+import ProcurementGuideDrawer from '@/components/smartschool/ProcurementGuideDrawer'
 
 // Type สำหรับพัสดุ
 interface MaterialItem {
@@ -42,6 +44,32 @@ interface ExternalTargetRow {
     count: string
 }
 
+type ProcurementMethodType = 'NONE' | 'NORMAL' | 'WOR119' | 'WOR804'
+type PaymentMethodType = 'DIRECT' | 'BORROW' | 'ADVANCE'
+
+const FINANCE_TAG_OPTIONS: { code: string; label: string; desc: string }[] = [
+    {
+        code: 'FIN_TRAVEL',
+        label: 'เดินทางไปราชการ (เบี้ยเลี้ยง/ที่พัก/พาหนะ)',
+        desc: 'เบิกจ่ายตามระเบียบค่าใช้จ่ายในการเดินทางไปราชการ'
+    },
+    {
+        code: 'FIN_TRAINING',
+        label: 'ฝึกอบรม / จัดประชุม (อาหาร/วิทยากร)',
+        desc: 'เบิกจ่ายตามระเบียบค่าใช้จ่ายในการฝึกอบรมและจัดงาน (ว 395)'
+    },
+    {
+        code: 'FIN_HONORARIUM',
+        label: 'ค่าตอบแทน / สมนาคุณกรรมการ',
+        desc: 'เบิกจ่ายตามระเบียบการเงิน (ใบสำคัญรับเงิน)'
+    },
+    {
+        code: 'FIN_ADVANCE_BORROW',
+        label: 'ขอทำสัญญายืมเงินทดรองราชการ',
+        desc: 'ส่งต่อฝ่ายการเงินออกสัญญายืมเงินก่อนดำเนินกิจกรรม'
+    }
+]
+
 const EXPENSE_TEMPLATES: {
     cat: string
     name: string
@@ -49,19 +77,19 @@ const EXPENSE_TEMPLATES: {
     unit_b: string
     price: number | ''
 }[] = [
-    { cat: 'FOOD', name: 'ค่าอาหารว่างและเครื่องดื่ม', unit_a: 'คน', unit_b: 'มื้อ', price: 35 },
-    { cat: 'FOOD', name: 'ค่าอาหาร', unit_a: 'คน', unit_b: 'มื้อ', price: 80 },
-    { cat: 'ALLOWANCE', name: 'ค่าเบี้ยเลี้ยงสำหรับครู บุคลากร', unit_a: 'คน', unit_b: 'วัน', price: 240 },
-    { cat: 'ACCOMMODATION', name: 'ค่าเช่าที่พักลักษณะจ่ายจริง', unit_a: 'คน', unit_b: 'คืน', price: '' },
-    { cat: 'ACCOMMODATION', name: 'ค่าเช่าที่พักลักษณะเหมาจ่าย', unit_a: 'คน', unit_b: 'คืน', price: '' },
-    { cat: 'TRANSPORT', name: 'เงินชดเชยการใช้พาหนะรถยนต์ส่วนตัวในการเดินทางไปราชการ', unit_a: 'กม.', unit_b: 'เที่ยว', price: 4 },
-    { cat: 'TRANSPORT', name: 'เงินชดเชยการใช้พาหนะรถจักรยานยนต์ส่วนตัวในการเดินทางไปราชการ', unit_a: 'กม.', unit_b: 'เที่ยว', price: 2 },
-    { cat: 'TRANSPORT', name: 'ค่าโดยสารรถประจำทาง', unit_a: 'คน', unit_b: 'เที่ยว', price: '' },
-    { cat: 'TRANSPORT', name: 'ค่ารถรับจ้าง', unit_a: 'คน', unit_b: 'เที่ยว', price: '' },
-    { cat: 'FEE', name: 'ค่าตอบแทนวิทยากร', unit_a: 'คน', unit_b: 'ชม.', price: 600 },
-    { cat: 'FEE', name: 'ค่าสมนาคุณกรรมการ', unit_a: 'คน', unit_b: '', price: '' },
-    { cat: 'CONTRACT', name: 'ค่าจ้างเหมาบริการ', unit_a: 'งาน', unit_b: '', price: '' }
-]
+        { cat: 'FOOD', name: 'ค่าอาหารว่างและเครื่องดื่ม', unit_a: 'คน', unit_b: 'มื้อ', price: 35 },
+        { cat: 'FOOD', name: 'ค่าอาหาร', unit_a: 'คน', unit_b: 'มื้อ', price: 80 },
+        { cat: 'ALLOWANCE', name: 'ค่าเบี้ยเลี้ยงสำหรับครู บุคลากร', unit_a: 'คน', unit_b: 'วัน', price: 240 },
+        { cat: 'ACCOMMODATION', name: 'ค่าเช่าที่พักลักษณะจ่ายจริง', unit_a: 'คน', unit_b: 'คืน', price: '' },
+        { cat: 'ACCOMMODATION', name: 'ค่าเช่าที่พักลักษณะเหมาจ่าย', unit_a: 'คน', unit_b: 'คืน', price: '' },
+        { cat: 'TRANSPORT', name: 'เงินชดเชยการใช้พาหนะรถยนต์ส่วนตัวในการเดินทางไปราชการ', unit_a: 'กม.', unit_b: 'เที่ยว', price: 4 },
+        { cat: 'TRANSPORT', name: 'เงินชดเชยการใช้พาหนะรถจักรยานยนต์ส่วนตัวในการเดินทางไปราชการ', unit_a: 'กม.', unit_b: 'เที่ยว', price: 2 },
+        { cat: 'TRANSPORT', name: 'ค่าโดยสารรถประจำทาง', unit_a: 'คน', unit_b: 'เที่ยว', price: '' },
+        { cat: 'TRANSPORT', name: 'ค่ารถรับจ้าง', unit_a: 'คน', unit_b: 'เที่ยว', price: '' },
+        { cat: 'FEE', name: 'ค่าตอบแทนวิทยากร', unit_a: 'คน', unit_b: 'ชม.', price: 600 },
+        { cat: 'FEE', name: 'ค่าสมนาคุณกรรมการ', unit_a: 'คน', unit_b: '', price: '' },
+        { cat: 'CONTRACT', name: 'ค่าจ้างเหมาบริการ', unit_a: 'งาน', unit_b: '', price: '' }
+    ]
 
 const EXTERNAL_TARGET_PRESETS = [
     'ผู้ปกครองนักเรียน',
@@ -136,23 +164,21 @@ const DictationInput = ({
                     if (isMaterial) setShowSuggestions(true)
                 }}
                 placeholder={placeholder}
-                className={`w-full font-bold px-3 py-1.5 rounded-l outline-none transition-colors border ${
-                    isMaterial
+                className={`w-full font-bold px-3 py-1.5 rounded-l outline-none transition-colors border ${isMaterial
                         ? 'bg-[#001f3f] text-[#98FB98] border-[#008080] focus:border-[#98FB98]'
                         : 'bg-[#E8F8F5] text-[#002B49] border-transparent focus:border-amber-500'
-                }`}
+                    }`}
             />
             <button
                 type="button"
                 onClick={startListening}
                 title="กดเพื่อพูด"
-                className={`px-3 py-1.5 border-y border-r rounded-r flex items-center justify-center transition-colors ${
-                    isListening
+                className={`px-3 py-1.5 border-y border-r rounded-r flex items-center justify-center transition-colors ${isListening
                         ? 'bg-red-500 border-red-500 text-white animate-pulse'
                         : isMaterial
                             ? 'bg-[#001f3f] border-[#008080] text-teal-400 hover:bg-teal-900'
                             : 'bg-[#E8F8F5] border-transparent text-gray-500 hover:text-amber-600'
-                }`}
+                    }`}
             >
                 <Mic className="w-4 h-4" />
             </button>
@@ -230,6 +256,12 @@ export default function NewActivityRequestForm() {
         target_others_count: '',
         mode3Reason: ''
     })
+
+    // สถานะแท็กจำแนกประเภทการจัดซื้อและการเบิกจ่าย (ค่าเริ่มต้น NONE และแสดงครบ 4 ตัวเลือกทันที)
+    const [procurementMethod, setProcurementMethod] = useState<ProcurementMethodType>('NONE')
+    const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('DIRECT')
+    const [buyerEmpCode, setBuyerEmpCode] = useState('')
+    const [manualFinanceTags, setManualFinanceTags] = useState<string[]>([])
 
     const [externalTargets, setExternalTargets] = useState<ExternalTargetRow[]>([
         { id: 'EXT-1', label: '', count: '' }
@@ -532,6 +564,90 @@ export default function NewActivityRequestForm() {
     // ยอดรวมสุดท้าย
     const grandTotal = materialTotal + generalTotal
 
+    // ==========================================
+    // ระบบวิเคราะห์แท็กจำแนกประเภทการจัดซื้อ & ค่าใช้จ่ายมิใช่พัสดุ
+    // ==========================================
+    const contractExpenses = useMemo(
+        () => generalExpenses.filter(e => e.expense_category === 'CONTRACT'),
+        [generalExpenses]
+    )
+    const nonProcurementExpenses = useMemo(
+        () => generalExpenses.filter(e => e.expense_category !== 'CONTRACT'),
+        [generalExpenses]
+    )
+
+    const hasContractItem = contractExpenses.length > 0
+    const hasProcurementPart = materialExpenses.length > 0 || hasContractItem
+    const hasNonProcurementPart = nonProcurementExpenses.length > 0
+
+    // คำนวณยอดเฉพาะส่วนจัดซื้อพัสดุ (รวมพัสดุในตาราง 4 + ค่าจ้างเหมาบริการในตาราง 5)
+    const procurementAmount =
+        materialTotal + contractExpenses.reduce((sum, e) => sum + (Number(e.total) || 0), 0)
+    const nonProcurementAmount = nonProcurementExpenses.reduce((sum, e) => sum + (Number(e.total) || 0), 0)
+
+    // เงื่อนไขวงเงิน: ว 119 ไม่เกิน 10,000 บาท (ซื้อ/จ้าง) | ว 804 ไม่เกิน 50,000 บาท (ซื้ออย่างเดียว)
+    // (หากสถานศึกษากำหนดเกณฑ์ย่อยภายในเป็น 1,000 บาท สามารถแก้เลข 10000 เป็น 1000 ได้ทันที)
+    const canUseWor119 = procurementAmount <= 10000
+    const canUseWor804 = !hasContractItem && procurementAmount <= 50000
+
+    // สลับแท็กอัตโนมัติเมื่อมีการเพิ่ม/ลบรายการในตาราง 4 และ 5
+    useEffect(() => {
+        if (hasProcurementPart && procurementMethod === 'NONE') {
+            if (canUseWor119) setProcurementMethod('WOR119')
+            else if (canUseWor804) setProcurementMethod('WOR804')
+            else setProcurementMethod('NORMAL')
+        } else if (!hasProcurementPart && hasNonProcurementPart && procurementMethod !== 'NONE') {
+            setProcurementMethod('NONE')
+        }
+    }, [hasProcurementPart, hasNonProcurementPart, procurementMethod, canUseWor119, canUseWor804])
+
+    // สรุปรูปแบบพัสดุที่ใช้งานจริง (ปรับลด/เปลี่ยนให้อัตโนมัติหากยอดเงินหรือประเภทรายการเกินเกณฑ์)
+    const effectiveProcurementMethod: ProcurementMethodType = useMemo(() => {
+        if (procurementMethod === 'WOR119' && !canUseWor119) {
+            return canUseWor804 ? 'WOR804' : 'NORMAL'
+        }
+        if (procurementMethod === 'WOR804' && !canUseWor804) {
+            return canUseWor119 ? 'WOR119' : 'NORMAL'
+        }
+        if (hasProcurementPart && procurementMethod === 'NONE') {
+            if (canUseWor119) return 'WOR119'
+            if (canUseWor804) return 'WOR804'
+            return 'NORMAL'
+        }
+        return procurementMethod
+    }, [hasProcurementPart, procurementMethod, canUseWor119, canUseWor804])
+
+    // แท็กด้านการเงินที่ตรวจพบอัตโนมัติจากรายการในตารางที่ 5
+    const autoDetectedFinanceTags = useMemo(() => {
+        const tags = new Set<string>(manualFinanceTags)
+        nonProcurementExpenses.forEach(exp => {
+            if (['ALLOWANCE', 'ACCOMMODATION', 'TRANSPORT'].includes(exp.expense_category)) {
+                tags.add('FIN_TRAVEL')
+            } else if (exp.expense_category === 'FOOD') {
+                tags.add('FIN_TRAINING')
+            } else if (exp.expense_category === 'FEE') {
+                if (exp.item_name.includes('วิทยากร')) tags.add('FIN_TRAINING')
+                else tags.add('FIN_HONORARIUM')
+            }
+        })
+        if (paymentMethod === 'BORROW') {
+            tags.add('FIN_ADVANCE_BORROW')
+        }
+        return Array.from(tags)
+    }, [nonProcurementExpenses, manualFinanceTags, paymentMethod])
+
+    const toggleFinanceTag = (code: string) => {
+        setManualFinanceTags(prev =>
+            prev.includes(code) ? prev.filter(t => t !== code) : [...prev, code]
+        )
+    }
+
+    const expenseNature: 'PROCUREMENT_ONLY' | 'NON_PROCUREMENT_ONLY' | 'MIXED' = useMemo(() => {
+        if (hasProcurementPart && hasNonProcurementPart) return 'MIXED'
+        if (!hasProcurementPart && hasNonProcurementPart) return 'NON_PROCUREMENT_ONLY'
+        return 'PROCUREMENT_ONLY'
+    }, [hasProcurementPart, hasNonProcurementPart])
+
     const generatePreviewText = (exp: GeneralExpenseItem, idx: number) => {
         let t = `${idx + 1}. ${exp.item_name} `
         if (exp.expense_category === 'TRANSPORT' && exp.unit_a === 'กม.') {
@@ -621,10 +737,25 @@ export default function NewActivityRequestForm() {
             if (!confirm('เอกสารนี้ไม่มียอดการใช้จ่ายงบประมาณ ต้องการบันทึกต่อหรือไม่?')) return
         }
 
+        const selectedBuyer = masterData?.employees?.find((e: any) => e.emp_code === buyerEmpCode)
+        const buyerName = selectedBuyer
+            ? `${selectedBuyer.prefix || ''}${selectedBuyer.first_name || ''} ${selectedBuyer.last_name || ''}`.trim()
+            : null
+        const buyerPosition = selectedBuyer?.position_title || selectedBuyer?.role_name || null
+
         setIsSavingDraft(true)
         try {
             const payload = {
-                formData,
+                formData: {
+                    ...formData,
+                    expense_nature: expenseNature,
+                    procurement_method: effectiveProcurementMethod,
+                    payment_method: paymentMethod,
+                    buyer_emp_code: buyerEmpCode || null,
+                    buyer_name: buyerName,
+                    buyer_position: buyerPosition,
+                    finance_tags: autoDetectedFinanceTags
+                },
                 materialExpenses,
                 generalExpenses,
                 budgetSources,
@@ -690,7 +821,7 @@ export default function NewActivityRequestForm() {
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>กลับหน้าหลัก SmartSchool</span>
             </Link>
-            <header className="max-w-7xl mx-auto mb-6 flex justify-between items-center bg-[#002B49] p-4 rounded-xl shadow-lg border-b-4 border-[#008080]">
+            <header className="max-w-7xl mx-auto mb-6 flex flex-wrap justify-between items-center gap-3 bg-[#002B49] p-4 rounded-xl shadow-lg border-b-4 border-[#008080]">
                 <div>
                     <h1 className="text-xl font-bold text-white flex items-center gap-2">
                         <FileText className="w-6 h-6 text-[#98FB98]" /> สร้างบันทึกข้อความขออนุญาตดำเนินโครงการ
@@ -700,12 +831,15 @@ export default function NewActivityRequestForm() {
                     </p>
                 </div>
 
-                <Link
-                    href="/smartschool/planning"
-                    className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm border border-gray-600 transition-colors"
-                >
-                    ย้อนกลับ
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                    <ProcurementGuideDrawer />
+                    <Link
+                        href="/smartschool/planning"
+                        className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm border border-gray-600 transition-colors"
+                    >
+                        ย้อนกลับ
+                    </Link>
+                </div>
             </header>
 
             <main className="max-w-7xl mx-auto space-y-6">
@@ -716,11 +850,10 @@ export default function NewActivityRequestForm() {
                         <button
                             type="button"
                             onClick={() => setRequestMode(1)}
-                            className={`p-4 rounded-xl border text-left transition-all ${
-                                requestMode === 1
+                            className={`p-4 rounded-xl border text-left transition-all ${requestMode === 1
                                     ? 'bg-[#008080]/30 border-[#008080] shadow-[0_0_15px_rgba(0,128,128,0.2)]'
                                     : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
-                            }`}
+                                }`}
                         >
                             <h3 className={`font-bold ${requestMode === 1 ? 'text-teal-300' : 'text-gray-300'}`}>
                                 แบบ 1: ขอใช้เงินในแผน
@@ -730,11 +863,10 @@ export default function NewActivityRequestForm() {
                         <button
                             type="button"
                             onClick={() => setRequestMode(2)}
-                            className={`p-4 rounded-xl border text-left transition-all ${
-                                requestMode === 2
+                            className={`p-4 rounded-xl border text-left transition-all ${requestMode === 2
                                     ? 'bg-amber-900/30 border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)]'
                                     : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
-                            }`}
+                                }`}
                         >
                             <h3 className={`font-bold ${requestMode === 2 ? 'text-amber-400' : 'text-gray-300'}`}>
                                 แบบ 2: ขอเพิ่มวงเงิน
@@ -744,11 +876,10 @@ export default function NewActivityRequestForm() {
                         <button
                             type="button"
                             onClick={() => setRequestMode(3)}
-                            className={`p-4 rounded-xl border text-left transition-all ${
-                                requestMode === 3
+                            className={`p-4 rounded-xl border text-left transition-all ${requestMode === 3
                                     ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
                                     : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
-                            }`}
+                                }`}
                         >
                             <h3 className={`font-bold ${requestMode === 3 ? 'text-blue-400' : 'text-gray-300'}`}>
                                 แบบ 3: โครงการใหม่
@@ -1052,7 +1183,6 @@ export default function NewActivityRequestForm() {
                                 </button>
                             </div>
 
-                            {/* ปุ่มตัวเลือกด่วน */}
                             <div className="flex flex-wrap gap-1.5">
                                 {EXTERNAL_TARGET_PRESETS.map(preset => {
                                     const active = externalTargets.some(r => r.label.trim() === preset)
@@ -1061,11 +1191,10 @@ export default function NewActivityRequestForm() {
                                             key={preset}
                                             type="button"
                                             onClick={() => handleQuickPickExternalPreset(preset)}
-                                            className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
-                                                active
+                                            className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${active
                                                     ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
                                                     : 'bg-[#002B49] border-gray-600 text-gray-300 hover:border-teal-400 hover:text-white'
-                                            }`}
+                                                }`}
                                         >
                                             + {preset}
                                         </button>
@@ -1073,7 +1202,6 @@ export default function NewActivityRequestForm() {
                                 })}
                             </div>
 
-                            {/* แถวกรอกกลุ่มภายนอก */}
                             <div className="space-y-2">
                                 {externalTargets.map((row, idx) => (
                                     <div key={row.id} className="grid grid-cols-12 gap-2 items-center">
@@ -1133,7 +1261,7 @@ export default function NewActivityRequestForm() {
                 <div className="bg-[#002B49] border border-[#008080]/50 rounded-xl overflow-hidden shadow-xl">
                     <div className="bg-teal-800 px-6 py-3 font-bold text-white flex justify-between items-center border-b border-teal-500">
                         <div className="flex items-center gap-2">
-                            <PackageOpen className="w-5 h-5" /> 4. รายการพัสดุ (จัดซื้อ/จัดจ้าง)
+                            <PackageOpen className="w-5 h-5" /> 4. รายการพัสดุ (จัดซื้อ/จัดจ้างตามระเบียบพัสดุ)
                         </div>
                         <button
                             type="button"
@@ -1165,11 +1293,10 @@ export default function NewActivityRequestForm() {
                                         <td className="px-3 py-2 text-center text-gray-500">{index + 1}</td>
                                         <td className="px-2 py-2 text-center">
                                             <span
-                                                className={`text-[11px] font-mono px-2 py-1 rounded ${
-                                                    exp.item_code === 'NON-CATALOG'
+                                                className={`text-[11px] font-mono px-2 py-1 rounded ${exp.item_code === 'NON-CATALOG'
                                                         ? 'bg-amber-900/50 text-amber-400 border border-amber-600/50'
                                                         : 'bg-[#002B49] text-teal-400 border border-[#008080]'
-                                                }`}
+                                                    }`}
                                             >
                                                 {exp.item_code}
                                             </span>
@@ -1267,7 +1394,7 @@ export default function NewActivityRequestForm() {
                 <div className="bg-[#002B49] border border-[#008080]/50 rounded-xl overflow-hidden shadow-xl">
                     <div className="bg-amber-900/80 px-6 py-3 font-bold text-white flex justify-between items-center border-b border-amber-600">
                         <div className="flex items-center gap-2">
-                            <Building className="w-5 h-5" /> 5. รายการค่าใช้จ่ายอื่นๆ (เบี้ยเลี้ยง/ที่พัก/พาหนะ)
+                            <Building className="w-5 h-5" /> 5. รายการค่าใช้จ่ายอื่นๆ (เบี้ยเลี้ยง / ที่พัก / พาหนะ / วิทยากร / จ้างเหมา)
                         </div>
                     </div>
                     <div className="overflow-x-auto">
@@ -1290,11 +1417,23 @@ export default function NewActivityRequestForm() {
                                     <tr key={exp.id}>
                                         <td className="px-3 py-2 text-center text-gray-500">{index + 1}</td>
                                         <td className="px-2 py-2">
-                                            <DictationInput
-                                                value={exp.item_name}
-                                                onChange={val => handleGeneralChange(exp.id, 'item_name', val)}
-                                                placeholder="รายละเอียด..."
-                                            />
+                                            <div className="space-y-1">
+                                                <DictationInput
+                                                    value={exp.item_name}
+                                                    onChange={val => handleGeneralChange(exp.id, 'item_name', val)}
+                                                    placeholder="รายละเอียด..."
+                                                />
+                                                <span
+                                                    className={`inline-block text-[10px] px-2 py-0.5 rounded font-bold ${exp.expense_category === 'CONTRACT'
+                                                            ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
+                                                            : 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                                                        }`}
+                                                >
+                                                    {exp.expense_category === 'CONTRACT'
+                                                        ? 'ระเบียบพัสดุ (งานจ้างเหมา)'
+                                                        : 'ระเบียบการเงิน (มิใช่พัสดุ)'}
+                                                </span>
+                                            </div>
                                         </td>
                                         <td className="px-2 py-2">
                                             <input
@@ -1384,6 +1523,230 @@ export default function NewActivityRequestForm() {
                     )}
                 </div>
 
+                {/* ======================================================================== */}
+                {/* 6. จำแนกประเภทและแท็กการดำเนินการ (พัสดุ vs ค่าใช้จ่ายมิใช่ระเบียบพัสดุ)  */}
+                {/* ======================================================================== */}
+                <div className="bg-[#002B49] border border-teal-400/60 rounded-xl overflow-hidden shadow-xl">
+                    <div className="bg-gradient-to-r from-[#002B49] to-[#008080] px-6 py-3.5 font-bold text-white flex flex-wrap justify-between items-center gap-2 border-b border-teal-500/40">
+                        <div className="flex items-center gap-2">
+                            <Tag className="w-5 h-5 text-[#98FB98]" />
+                            <span>6. จำแนกประเภทการจัดซื้อจัดจ้าง & แท็กการเบิกจ่าย (คัดกรองเข้าสู่ระบบอัตโนมัติ)</span>
+                        </div>
+                        <ProcurementGuideDrawer triggerLabel="คู่มือเลือกวิธีจัดซื้อ & เบิกจ่าย" />
+                    </div>
+
+                    <div className="p-6 space-y-6">
+                        {/* แถบสรุปสถานะการจำแนกอัตโนมัติ */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-[#0B1528] p-4 rounded-xl border border-teal-500/30 text-xs">
+                            <div>
+                                <span className="text-gray-400 block">ลักษณะคำขอนี้:</span>
+                                <span className="font-bold text-sm text-[#98FB98]">
+                                    {expenseNature === 'MIXED'
+                                        ? 'แบบผสม (มีทั้งพัสดุ + ระเบียบการเงิน)'
+                                        : expenseNature === 'NON_PROCUREMENT_ONLY'
+                                            ? 'มิใช่ระเบียบพัสดุ (เบิกจ่ายตามระเบียบการเงิน)'
+                                            : 'จัดซื้อจัดจ้างตามระเบียบพัสดุ'}
+                                </span>
+                            </div>
+                            <div>
+                                <span className="text-gray-400 block">วงเงินส่วนพัสดุ (ซื้อ/จ้าง):</span>
+                                <span className="font-mono font-bold text-sm text-cyan-300">
+                                    {procurementAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                                </span>
+                            </div>
+                            <div>
+                                <span className="text-gray-400 block">วงเงินส่วนมิใช่พัสดุ (การเงิน):</span>
+                                <span className="font-mono font-bold text-sm text-amber-300">
+                                    {nonProcurementAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* ส่วน ก: เลือกรูปแบบการจัดซื้อจัดจ้างพัสดุ (แสดงครบทั้ง 4 ตัวเลือกตลอดเวลา) */}
+                        <div className="space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-sm font-bold text-[#98FB98] flex items-center gap-2">
+                                    <ShoppingCart className="w-4 h-4" />
+                                    ก. เลือกรูปแบบการจัดหาพัสดุ (ใช้คัดกรองหน้าจัดซื้อ ว 119 / ว 804 / ปกติ)
+                                </div>
+                                {!hasProcurementPart && (
+                                    <span className="text-[11px] text-teal-300">
+                                        * สามารถเลือกไว้ล่วงหน้า หรือเพิ่มรายการพัสดุในข้อ 4 เพื่อให้ระบบเลือกให้อัตโนมัติ
+                                    </span>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                                {[
+                                    {
+                                        value: 'NONE' as ProcurementMethodType,
+                                        title: 'ไม่เข้ากระบวนการพัสดุ',
+                                        tag: 'เบิกจ่ายการเงินอย่างเดียว',
+                                        desc: 'ใช้เมื่อเบิกเฉพาะค่าเบี้ยเลี้ยง ที่พัก พาหนะ อาหาร หรือค่าวิทยากร',
+                                        icon: Landmark
+                                    },
+                                    {
+                                        value: 'NORMAL' as ProcurementMethodType,
+                                        title: 'จัดซื้อจัดจ้างระเบียบปกติ',
+                                        tag: 'ซื้อ / จ้าง / ก่อสร้าง',
+                                        desc: 'ใช้กับงานจัดซื้อจัดจ้างทั่วไป งานจ้างเหมาบริการ หรือวงเงินเกินเกณฑ์พิเศษ',
+                                        icon: FileText
+                                    },
+                                    {
+                                        value: 'WOR119' as ProcurementMethodType,
+                                        title: 'จัดซื้อจัดจ้างตาม ว 119',
+                                        tag: 'ซื้อ / จ้าง ≤ 10,000 บ.',
+                                        desc: 'แนวปฏิบัติจัดซื้อจัดจ้างสำหรับสถานศึกษา ลดขั้นตอนเอกสารตาม ว 119',
+                                        icon: ShoppingCart
+                                    },
+                                    {
+                                        value: 'WOR804' as ProcurementMethodType,
+                                        title: 'จัดซื้อเร่งด่วนตาม ว 804',
+                                        tag: 'ซื้ออย่างเดียว ≤ 50,000 บ.',
+                                        desc: 'ซื้อพัสดุไม่เกิน 50,000 บ. ยกเว้น PO/e-GP รองรับยืมเงิน ว 257',
+                                        icon: Zap
+                                    }
+                                ].map(opt => {
+                                    const selected = effectiveProcurementMethod === opt.value
+                                    const disabled =
+                                        (opt.value === 'WOR119' && !canUseWor119) ||
+                                        (opt.value === 'WOR804' && !canUseWor804) ||
+                                        (opt.value === 'NONE' && hasProcurementPart)
+                                    const IconComp = opt.icon
+
+                                    return (
+                                        <button
+                                            key={opt.value}
+                                            type="button"
+                                            disabled={disabled}
+                                            onClick={() => {
+                                                setProcurementMethod(opt.value)
+                                                if (opt.value === 'WOR804' && paymentMethod === 'DIRECT') {
+                                                    setPaymentMethod('BORROW')
+                                                }
+                                            }}
+                                            className={`text-left p-3.5 rounded-xl border transition space-y-2 ${disabled
+                                                    ? 'opacity-40 cursor-not-allowed bg-[#0B1528]/60 border-gray-800'
+                                                    : selected
+                                                        ? 'bg-teal-950/90 border-[#98FB98] shadow-[0_0_16px_rgba(152,251,152,0.16)]'
+                                                        : 'bg-[#0B1528] border-gray-700 hover:border-teal-500/60'
+                                                }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[10px] px-2 py-0.5 rounded bg-[#002B49] border border-teal-500/40 text-teal-200 font-bold">
+                                                    {opt.tag}
+                                                </span>
+                                                <IconComp className={`w-4 h-4 shrink-0 ${selected ? 'text-[#98FB98]' : 'text-teal-400'}`} />
+                                            </div>
+                                            <div className={`text-sm font-bold ${selected ? 'text-[#98FB98]' : 'text-white'}`}>
+                                                {opt.title}
+                                            </div>
+                                            <p className="text-[11px] text-gray-300 leading-relaxed">{opt.desc}</p>
+                                        </button>
+                                    )
+                                })}
+                            </div>
+
+                            {!canUseWor804 && (
+                                <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/40 flex items-start gap-2.5 text-xs text-amber-200">
+                                    <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                                    <div>
+                                        <strong>ปิดตัวเลือก ว 804 อัตโนมัติ:</strong>{' '}
+                                        {hasContractItem
+                                            ? 'คำขอนี้มีรายการ "ค่าจ้างเหมาบริการ" ซึ่ง ว 804 ใช้ได้เฉพาะการจัดซื้อเท่านั้น (ให้เลือก ปกติ หรือ ว 119)'
+                                            : `วงเงินส่วนจัดซื้อพัสดุ (${procurementAmount.toLocaleString('th-TH')} บาท) เกิน 50,000 บาท`}
+                                    </div>
+                                </div>
+                            )}
+
+                            {effectiveProcurementMethod === 'WOR804' && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-teal-500/25">
+                                    <div>
+                                        <label className="flex items-center gap-1.5 text-xs font-bold text-teal-200 mb-1.5">
+                                            <UserCheck className="w-3.5 h-3.5 text-[#98FB98]" />
+                                            ผู้รับผิดชอบจัดซื้อและตรวจรับ (ตาม ว 804)
+                                        </label>
+                                        <select
+                                            value={buyerEmpCode}
+                                            onChange={e => setBuyerEmpCode(e.target.value)}
+                                            className="w-full bg-[#0B1528] border border-teal-500/50 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#98FB98]"
+                                        >
+                                            <option value="">-- เจ้าหน้าที่พัสดุ หรือ เจ้าของกิจกรรม (ระบุภายหลังได้) --</option>
+                                            {(masterData?.employees || []).map((emp: any) => (
+                                                <option key={emp.emp_code} value={emp.emp_code}>
+                                                    {emp.prefix}{emp.first_name} {emp.last_name}{' '}
+                                                    {emp.position_title ? `(${emp.position_title})` : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="flex items-center gap-1.5 text-xs font-bold text-teal-200 mb-1.5">
+                                            <Wallet className="w-3.5 h-3.5 text-[#98FB98]" />
+                                            วิธีการชำระเงินค่าสินค้า
+                                        </label>
+                                        <select
+                                            value={paymentMethod}
+                                            onChange={e => setPaymentMethod(e.target.value as PaymentMethodType)}
+                                            className="w-full bg-[#0B1528] border border-teal-500/50 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#98FB98]"
+                                        >
+                                            <option value="BORROW">ยืมเงินทดรองราชการ (ตามหนังสือ ว 257 — ส่งใช้คืนใน 15 วัน)</option>
+                                            <option value="ADVANCE">ใช้เงินสดสำรองจ่ายไปก่อน (เบิกคืนหลังตรวจรับ)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* ส่วน ข: แท็กค่าใช้จ่ายมิใช่ระเบียบพัสดุ (ระเบียบการเงิน / เดินทาง / ฝึกอบรม / ยืมเงิน) */}
+                        <div className="space-y-3 pt-3 border-t border-teal-500/25">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                                    <Landmark className="w-4 h-4" />
+                                    ข. แท็กค่าใช้จ่ายตามระเบียบการเงิน (มิใช่ระเบียบพัสดุ)
+                                </div>
+                                <span className="text-[11px] text-gray-400">
+                                    ระบบติ๊กให้อัตโนมัติตามรายการที่เพิ่ม และสามารถติ๊กเลือกเพิ่มเติมได้
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {FINANCE_TAG_OPTIONS.map(tagOpt => {
+                                    const isChecked = autoDetectedFinanceTags.includes(tagOpt.code)
+                                    return (
+                                        <label
+                                            key={tagOpt.code}
+                                            className={`p-3 rounded-xl border cursor-pointer flex items-start gap-3 transition ${isChecked
+                                                    ? 'bg-amber-950/50 border-amber-400/70'
+                                                    : 'bg-[#0B1528] border-gray-700 hover:border-amber-500/40'
+                                                }`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={isChecked}
+                                                onChange={() => {
+                                                    if (tagOpt.code === 'FIN_ADVANCE_BORROW') {
+                                                        setPaymentMethod(isChecked ? 'DIRECT' : 'BORROW')
+                                                    }
+                                                    toggleFinanceTag(tagOpt.code)
+                                                }}
+                                                className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0"
+                                            />
+                                            <div>
+                                                <div className={`text-xs font-bold ${isChecked ? 'text-amber-300' : 'text-white'}`}>
+                                                    {tagOpt.label}
+                                                </div>
+                                                <div className="text-[11px] text-gray-400 mt-0.5">{tagOpt.desc}</div>
+                                            </div>
+                                        </label>
+                                    )
+                                })}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 {/* ยอดรวมสุทธิ และ Routing */}
                 <div className="bg-[#001f3f] border border-[#98FB98]/50 rounded-xl p-6 shadow-xl text-center">
                     <h3 className="text-lg text-teal-100 mb-2">รวมวงเงินที่ขออนุมัติทั้งสิ้น (พัสดุ + ค่าใช้จ่ายอื่น)</h3>
@@ -1467,7 +1830,6 @@ export default function NewActivityRequestForm() {
                             </div>
                         </div>
 
-                        {/* แถบค้นหา เรียงลำดับ และ กรองประเภท */}
                         <div className="p-4 bg-[#0B1528] border-b border-[#008080]/30 flex flex-col md:flex-row gap-4">
                             <div className="flex-1 flex items-center">
                                 <input
@@ -1480,11 +1842,10 @@ export default function NewActivityRequestForm() {
                                 <button
                                     type="button"
                                     onClick={startSearchListening}
-                                    className={`px-4 py-2 border-y border-r rounded-r flex justify-center transition-colors ${
-                                        isSearchListening
+                                    className={`px-4 py-2 border-y border-r rounded-r flex justify-center transition-colors ${isSearchListening
                                             ? 'bg-red-500 border-red-500 text-white animate-pulse'
                                             : 'bg-[#001f3f] border-[#008080] text-teal-400 hover:bg-teal-900'
-                                    }`}
+                                        }`}
                                 >
                                     <Mic className="w-5 h-5" />
                                 </button>
@@ -1641,11 +2002,10 @@ export default function NewActivityRequestForm() {
                                     {uniqueCategories.map(cat => (
                                         <label
                                             key={cat}
-                                            className={`flex items-center gap-2 px-3 py-1.5 rounded cursor-pointer border transition-all ${
-                                                autoPickCategories.includes(cat)
+                                            className={`flex items-center gap-2 px-3 py-1.5 rounded cursor-pointer border transition-all ${autoPickCategories.includes(cat)
                                                     ? 'bg-amber-900/50 border-amber-500 text-amber-300'
                                                     : 'bg-gray-800 border-gray-600 text-gray-400'
-                                            }`}
+                                                }`}
                                         >
                                             <input
                                                 type="checkbox"
@@ -1672,7 +2032,6 @@ export default function NewActivityRequestForm() {
                             </button>
                         </div>
 
-                        {/* ตารางแสดงผลลัพธ์การจัด */}
                         <div className="p-4 overflow-y-auto flex-1 bg-[#0B1528]">
                             <table className="w-full text-left text-sm text-gray-300">
                                 <thead className="bg-[#001f3f] text-amber-400">
@@ -1745,7 +2104,7 @@ export default function NewActivityRequestForm() {
                     <div className="bg-[#0B1528] border border-gray-600 rounded-xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
                         <div className="p-4 bg-gray-800 flex justify-between items-center text-white border-b border-gray-700">
                             <h2 className="font-bold text-lg flex items-center gap-2">
-                                <ListChecks className="text-amber-400" /> แม่แบบค่าใช้จ่าย (ระเบียบการเงิน)
+                                <ListChecks className="text-amber-400" /> แม่แบบค่าใช้จ่าย (ระเบียบการเงิน / จ้างเหมา)
                             </h2>
                             <button
                                 type="button"
@@ -1764,7 +2123,17 @@ export default function NewActivityRequestForm() {
                                     className="w-full flex items-center justify-between p-3 bg-gray-900/50 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-lg text-left transition-colors"
                                 >
                                     <div>
-                                        <div className="text-white font-bold text-sm">{tmpl.name}</div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-white font-bold text-sm">{tmpl.name}</span>
+                                            <span
+                                                className={`text-[10px] px-2 py-0.5 rounded font-bold ${tmpl.cat === 'CONTRACT'
+                                                        ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
+                                                        : 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                                                    }`}
+                                            >
+                                                {tmpl.cat === 'CONTRACT' ? 'ระเบียบพัสดุ' : 'ระเบียบการเงิน'}
+                                            </span>
+                                        </div>
                                         <div className="text-xs text-gray-400 mt-1">
                                             โครงสร้างอัตรา: {tmpl.unit_a} {tmpl.unit_b && `/ ${tmpl.unit_b}`}{' '}
                                             {tmpl.price && (

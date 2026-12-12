@@ -42,6 +42,7 @@ export default function ProcurementWor119HubPage() {
                     .schema('core')
                     .from('activity_requests')
                     .select('*')
+                    .or('procurement_method.eq.WOR119,procurement_method.is.null')
                     .order('created_at', { ascending: false })
 
                 if (reqError) throw reqError
