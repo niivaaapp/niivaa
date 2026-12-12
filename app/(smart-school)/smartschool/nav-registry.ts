@@ -44,16 +44,16 @@ export interface NavGroupMeta {
     enTitle: string
     description: string
     iconName:
-        | 'FileText'
-        | 'ShoppingBag'
-        | 'Plane'
-        | 'DollarSign'
-        | 'Users'
-        | 'Printer'
-        | 'Settings'
-        | 'Briefcase'
-        | 'BookOpen'
-        | 'Radio'
+    | 'FileText'
+    | 'ShoppingBag'
+    | 'Plane'
+    | 'DollarSign'
+    | 'Users'
+    | 'Printer'
+    | 'Settings'
+    | 'Briefcase'
+    | 'BookOpen'
+    | 'Radio'
     /** โทนสีตามอัตลักษณ์ NiiVaa (น้ำเงินเข้ม / เขียวอมฟ้า / ไซอัน / เขียวมิ้นต์ / เหลืองอำพัน) */
     accentColor: 'emerald' | 'teal' | 'cyan' | 'sky' | 'amber' | 'blue'
     defaultHref?: string
@@ -338,7 +338,8 @@ export const NAV_PAGES: NavPageItem[] = [
         title: 'จัดซื้อจัดจ้าง (รายงานขอซื้อ / 6 เอกสาร / ตรวจรับ / ว 119)',
         shortTitle: 'จัดซื้อจัดจ้าง & ว 119',
         description: 'เลือกโครงการเพื่อตั้งค่ารายงานขอซื้อขอจ้าง, คำสั่งกรรมการ, ใบเสนอราคา, PO, ตรวจรับ, ใบเบิก และ ว 119',
-        href: '/smartschool/planning/tracking',
+        // ตัวอย่างจุดที่แก้ไขใน nav-registry.ts
+        href: '/smartschool/procurement',
         keywords: [
             'พัสดุ', 'จัดซื้อจัดจ้าง', 'รายงานขอซื้อ', 'รายงานขอจ้าง', 'คำสั่งกรรมการ',
             'ใบเสนอราคา', '6 เอกสาร', 'dossier', 'PO', 'ใบสั่งซื้อ', 'ใบสั่งจ้าง',
@@ -788,18 +789,18 @@ export function resolveUserPermissions(input: {
 
     const granted = new Set<PermissionKey>()
 
-    ;(input.roles || []).forEach(roleCode => {
-        const preset = ROLE_PRESETS[roleCode as RolePresetCode]
-        if (preset) {
-            preset.permissions.forEach(p => granted.add(p))
-        }
-    })
+        ; (input.roles || []).forEach(roleCode => {
+            const preset = ROLE_PRESETS[roleCode as RolePresetCode]
+            if (preset) {
+                preset.permissions.forEach(p => granted.add(p))
+            }
+        })
 
-    ;(input.customPermissions || []).forEach(perm => {
-        if ((ALL_PERMISSION_KEYS as string[]).includes(perm)) {
-            granted.add(perm as PermissionKey)
-        }
-    })
+        ; (input.customPermissions || []).forEach(perm => {
+            if ((ALL_PERMISSION_KEYS as string[]).includes(perm)) {
+                granted.add(perm as PermissionKey)
+            }
+        })
 
     return granted
 }

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
-import { Printer, Settings2, CheckSquare, Square, FileText, Calculator, Info, ExternalLink, X, Receipt, RefreshCw } from 'lucide-react'
+import { Printer, Settings2, CheckSquare, Square, FileText, Calculator, Info, ExternalLink, X, Receipt, RefreshCw, ArrowLeft } from 'lucide-react'
 import { getProcurementHeaderAndDocNo, registerProcurementDocNo, type ProcurementAutoDocInfo } from '../doc-no-actions'
 import { getProcurementSetupData } from '../actions'
 import { getExecutionSetupData } from '../execution/actions'
@@ -473,6 +473,9 @@ export default function ProcurementDossierPage() {
 
             {/* === TOOLBAR ควบคุมการเลือกเอกสาร การเงิน และการพิมพ์ (ซ่อนเมื่อพิมพ์) === */}
             <div className="w-full max-w-[210mm] mb-6 bg-[#002B49] p-4 rounded-xl border border-[#008080]/50 shadow-xl print:hidden space-y-3">
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
                     <div className="flex items-center gap-3">
                         <div className="flex items-center gap-2 bg-[#0B1528] px-2.5 py-1.5 rounded-lg border border-teal-500/50">
@@ -587,11 +590,10 @@ export default function ProcurementDossierPage() {
                             type="button"
                             disabled={isRegisteringDocNo || Boolean(evalDocInfo?.is_registered)}
                             onClick={handleRegisterEvalDocNo}
-                            className={`px-3 py-1.5 rounded-lg font-bold text-white ${
-                                evalDocInfo?.is_registered
-                                    ? 'bg-emerald-900/70 border border-emerald-500/50 text-emerald-300 cursor-default'
-                                    : 'bg-sky-600 hover:bg-sky-500'
-                            }`}
+                            className={`px-3 py-1.5 rounded-lg font-bold text-white ${evalDocInfo?.is_registered
+                                ? 'bg-emerald-900/70 border border-emerald-500/50 text-emerald-300 cursor-default'
+                                : 'bg-sky-600 hover:bg-sky-500'
+                                }`}
                         >
                             {evalDocInfo?.is_registered
                                 ? '✓ ลงทะเบียนเลขหนังสือแล้ว'

@@ -674,6 +674,10 @@ export default function WithholdingTaxPage() {
     return (
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6 print:bg-white print:text-black print:p-0">
             {/* ================= แผงควบคุม (ซ่อนตอนพิมพ์) ================= */}
+            <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
+
             <div className="max-w-[1480px] mx-auto space-y-4 mb-6 print:hidden">
                 {/* HEADER */}
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
@@ -716,9 +720,8 @@ export default function WithholdingTaxPage() {
                         <button
                             type="button"
                             onClick={() => setUseThaiNumFont(p => !p)}
-                            className={`px-3 py-2 rounded-lg font-bold border ${
-                                useThaiNumFont ? 'bg-amber-600 border-amber-300' : 'bg-[#0B1528] border-teal-500/50 text-teal-300'
-                            }`}
+                            className={`px-3 py-2 rounded-lg font-bold border ${useThaiNumFont ? 'bg-amber-600 border-amber-300' : 'bg-[#0B1528] border-teal-500/50 text-teal-300'
+                                }`}
                         >
                             {useThaiNumFont ? 'เลขไทย' : 'เลขอารบิก'}
                         </button>

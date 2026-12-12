@@ -682,6 +682,10 @@ export default function SubsidyReturnPage() {
             {/* ================= แผงควบคุม (ซ่อนตอนพิมพ์) ================= */}
             <div className="max-w-[1460px] mx-auto space-y-4 mb-6 print:hidden">
                 {/* HEADER */}
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
+
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                     <div>
                         <Link href="/smartschool/finance/daily-report" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">

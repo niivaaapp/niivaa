@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
-import { Printer, Settings2, CheckSquare, Square } from 'lucide-react'
+import { Printer, Settings2, CheckSquare, Square,ArrowLeft } from 'lucide-react'
 import { getTravelSetupData } from '../../actions'
 
 const toThaiDate = (dateStr?: string | null, short = false) => {
@@ -259,6 +259,9 @@ export default function TravelPreviewPage() {
     return (
         <div className="min-h-screen bg-[#0B1528] py-6 px-4 print:bg-white print:p-0">
             {/* TOOLBAR */}
+            <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
             <div className="max-w-[210mm] mx-auto mb-6 bg-[#002B49] border border-teal-500/60 rounded-xl p-4 text-white shadow-xl print:hidden space-y-3">
                 <div className="flex flex-wrap justify-between items-center gap-3">
                     <div>

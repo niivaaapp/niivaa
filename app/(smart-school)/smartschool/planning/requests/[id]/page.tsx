@@ -489,8 +489,12 @@ export default function MemoDocumentPreview() {
     return (
         <div className="min-h-screen bg-[#0B1528] p-4 md:p-8 flex flex-col items-center font-sans pb-20 print:bg-white print:p-0">
             {/* ================= TOOLBAR ================= */}
+          
             <div className="w-full max-w-[210mm] mb-4 flex flex-col gap-3 bg-[#002B49] p-4 rounded-xl print:hidden shadow-lg border border-[#008080]/50">
-                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
+            <div className="flex flex-wrap justify-between items-center gap-3">
                     <div className="text-white font-medium flex flex-wrap items-center gap-2.5 text-sm">
                         <span className="text-[#98FB98] font-bold">โหมดเอกสาร:</span>
                         <select value={requestMode} onChange={e => setRequestMode(Number(e.target.value) as 1 | 2 | 3)} className="bg-gray-800 border border-gray-600 focus:border-[#98FB98] text-white rounded px-3 py-1.5 text-xs outline-none">
@@ -511,18 +515,16 @@ export default function MemoDocumentPreview() {
                         <button
                             type="button"
                             onClick={() => setUseThaiNumFont(p => !p)}
-                            className={`px-3 py-2 rounded-lg text-xs font-bold border ${
-                                useThaiNumFont ? 'bg-amber-600 border-amber-300 text-white' : 'bg-[#0B1528] border-teal-500/50 text-teal-300'
-                            }`}
+                            className={`px-3 py-2 rounded-lg text-xs font-bold border ${useThaiNumFont ? 'bg-amber-600 border-amber-300 text-white' : 'bg-[#0B1528] border-teal-500/50 text-teal-300'
+                                }`}
                         >
                             {useThaiNumFont ? 'เลขไทย' : 'เลขอารบิก'}
                         </button>
                         <button
                             type="button"
                             onClick={() => setIsEditing(prev => !prev)}
-                            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow ${
-                                isEditing ? 'bg-[#008080] hover:bg-[#006666]' : 'bg-amber-600 hover:bg-amber-500'
-                            } text-white`}
+                            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow ${isEditing ? 'bg-[#008080] hover:bg-[#006666]' : 'bg-amber-600 hover:bg-amber-500'
+                                } text-white`}
                         >
                             {isEditing ? <><Save className="w-4 h-4" /> ปิดโหมดแก้ไข</> : <><Edit3 className="w-4 h-4" /> โหมดแก้ไขเอกสาร</>}
                         </button>

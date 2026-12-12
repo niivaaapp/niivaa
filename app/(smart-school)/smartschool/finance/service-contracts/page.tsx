@@ -810,6 +810,9 @@ export default function ServiceContractsPage() {
             {/* ================= แผงควบคุม (ซ่อนตอนพิมพ์) ================= */}
             <div className="max-w-[1460px] mx-auto space-y-4 mb-6 print:hidden">
                 {/* HEADER */}
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                     <div>
                         <Link href="/smartschool/finance/daily-report" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
@@ -892,9 +895,8 @@ export default function ServiceContractsPage() {
                         <button
                             type="button"
                             onClick={() => setActiveSection('CONTRACTS')}
-                            className={`px-3.5 py-2 rounded-lg font-bold border flex items-center gap-1.5 ${
-                                activeSection === 'CONTRACTS' ? 'bg-amber-600 border-amber-300 text-white' : 'bg-[#0B1528] border-gray-600 text-gray-300'
-                            }`}
+                            className={`px-3.5 py-2 rounded-lg font-bold border flex items-center gap-1.5 ${activeSection === 'CONTRACTS' ? 'bg-amber-600 border-amber-300 text-white' : 'bg-[#0B1528] border-gray-600 text-gray-300'
+                                }`}
                         >
                             <FileSignature className="w-4 h-4" /> 1. ข้อมูลสัญญา &amp; คำสั่งผู้ตรวจรับ (ทำครั้งเดียว)
                         </button>
@@ -902,9 +904,8 @@ export default function ServiceContractsPage() {
                             type="button"
                             disabled={!selectedContractId}
                             onClick={() => setActiveSection('MONTHLY')}
-                            className={`px-3.5 py-2 rounded-lg font-bold border flex items-center gap-1.5 disabled:opacity-40 ${
-                                activeSection === 'MONTHLY' ? 'bg-[#008080] border-[#98FB98] text-white' : 'bg-[#0B1528] border-gray-600 text-gray-300'
-                            }`}
+                            className={`px-3.5 py-2 rounded-lg font-bold border flex items-center gap-1.5 disabled:opacity-40 ${activeSection === 'MONTHLY' ? 'bg-[#008080] border-[#98FB98] text-white' : 'bg-[#0B1528] border-gray-600 text-gray-300'
+                                }`}
                         >
                             <CalendarRange className="w-4 h-4" /> 2. ส่งมอบงาน + ตรวจรับ + เบิกจ่ายรายเดือน
                         </button>
@@ -1189,11 +1190,10 @@ export default function ServiceContractsPage() {
                                         key={d.key}
                                         type="button"
                                         onClick={() => setPrintMonthlyDocs(p => ({ ...p, [d.key]: !p[d.key as keyof typeof p] }))}
-                                        className={`px-2.5 py-1 rounded border font-bold flex items-center gap-1 ${
-                                            printMonthlyDocs[d.key as keyof typeof printMonthlyDocs]
+                                        className={`px-2.5 py-1 rounded border font-bold flex items-center gap-1 ${printMonthlyDocs[d.key as keyof typeof printMonthlyDocs]
                                                 ? 'bg-[#008080] border-[#98FB98] text-white'
                                                 : 'bg-[#0B1528] border-gray-600 text-gray-400'
-                                        }`}
+                                            }`}
                                     >
                                         {printMonthlyDocs[d.key as keyof typeof printMonthlyDocs] ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
                                         {d.label}

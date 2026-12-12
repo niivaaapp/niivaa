@@ -104,6 +104,10 @@ export default function LoanRegistryPage() {
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6">
             <div className="max-w-7xl mx-auto space-y-5">
                 {/* HEADER */}
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
+
                 <div className="flex flex-wrap justify-between items-center gap-4 bg-[#002B49] border border-amber-500/60 rounded-xl p-5 shadow-xl">
                     <div>
                         <Link href="/smartschool/travel" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
@@ -160,11 +164,10 @@ export default function LoanRegistryPage() {
                             <button
                                 key={tab.key}
                                 onClick={() => setFilterTab(tab.key as any)}
-                                className={`px-3 py-1.5 rounded-lg font-bold border transition ${
-                                    filterTab === tab.key
+                                className={`px-3 py-1.5 rounded-lg font-bold border transition ${filterTab === tab.key
                                         ? 'bg-amber-600 border-amber-300 text-white'
                                         : 'bg-[#0B1528] border-gray-600 text-gray-300 hover:border-amber-500'
-                                }`}
+                                    }`}
                             >
                                 {tab.label}
                             </button>

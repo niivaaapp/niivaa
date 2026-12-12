@@ -293,7 +293,10 @@ export default function Wor119PreviewPage() {
         <div className="min-h-screen bg-[#0B1528] py-6 px-4 print:bg-white print:p-0">
             {/* TOOLBAR */}
             <div className="max-w-[210mm] mx-auto mb-6 bg-[#002B49] border border-[#008080] rounded-xl p-4 text-white shadow-xl print:hidden space-y-3">
-                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
+            <div className="flex flex-wrap justify-between items-center gap-3">
                     <div>
                         <h1 className="font-bold text-base text-[#98FB98]">แฟ้มเอกสาร ว 119 (วงเงินไม่เกิน 10,000 บาท)</h1>
                         <p className="text-xs text-gray-300">
@@ -307,11 +310,10 @@ export default function Wor119PreviewPage() {
                         <button
                             type="button"
                             onClick={() => setUseThaiNumFont(prev => !prev)}
-                            className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${
-                                useThaiNumFont
+                            className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${useThaiNumFont
                                     ? 'bg-amber-600 text-white border-amber-300'
                                     : 'bg-[#0B1528] text-teal-300 border-teal-500/50 hover:bg-gray-800'
-                            }`}
+                                }`}
                         >
                             {useThaiNumFont ? 'เลขไทย (IT๙)' : 'เลขอารบิก (PSK)'}
                         </button>
@@ -362,11 +364,10 @@ export default function Wor119PreviewPage() {
                                 key={opt.key}
                                 type="button"
                                 onClick={() => toggleDoc(opt.key)}
-                                className={`px-3 py-1.5 rounded-lg border flex items-center gap-1.5 font-bold ${
-                                    selectedDocs[opt.key]
+                                className={`px-3 py-1.5 rounded-lg border flex items-center gap-1.5 font-bold ${selectedDocs[opt.key]
                                         ? 'bg-teal-800 border-[#98FB98] text-white'
                                         : 'bg-[#0B1528] border-gray-600 text-gray-400'
-                                }`}
+                                    }`}
                             >
                                 {selectedDocs[opt.key] ? <CheckSquare className="w-3.5 h-3.5 text-[#98FB98]" /> : <Square className="w-3.5 h-3.5" />}
                                 {opt.label}

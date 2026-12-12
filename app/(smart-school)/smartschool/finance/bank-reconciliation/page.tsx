@@ -255,6 +255,10 @@ export default function BankReconciliationPage() {
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6">
             <div className="max-w-[1400px] mx-auto space-y-5">
                 {/* HEADER */}
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
+
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                     <div>
                         <Link href="/smartschool/finance/daily-report" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
@@ -336,11 +340,10 @@ export default function BankReconciliationPage() {
 
                 {/* แถบเปรียบเทียบยอดดุล (Bank Adjusted vs Ledger) */}
                 <div
-                    className={`rounded-xl p-4 border flex flex-wrap justify-between items-center gap-3 text-xs ${
-                        isBalanced
+                    className={`rounded-xl p-4 border flex flex-wrap justify-between items-center gap-3 text-xs ${isBalanced
                             ? 'bg-emerald-950/60 border-emerald-500/70 text-emerald-200'
                             : 'bg-amber-950/50 border-amber-500/70 text-amber-200'
-                    }`}
+                        }`}
                 >
                     <div className="flex items-center gap-2 font-bold text-sm">
                         {isBalanced ? (
@@ -749,9 +752,8 @@ export default function BankReconciliationPage() {
                                         return (
                                             <div
                                                 key={rec.id}
-                                                className={`p-3 rounded-lg border bg-[#0B1528] space-y-1.5 ${
-                                                    editingRecordId === rec.id ? 'border-teal-400' : 'border-gray-700'
-                                                }`}
+                                                className={`p-3 rounded-lg border bg-[#0B1528] space-y-1.5 ${editingRecordId === rec.id ? 'border-teal-400' : 'border-gray-700'
+                                                    }`}
                                             >
                                                 <div className="flex justify-between items-start gap-2">
                                                     <div>
@@ -763,11 +765,10 @@ export default function BankReconciliationPage() {
                                                         </div>
                                                     </div>
                                                     <span
-                                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                                            balanced
+                                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${balanced
                                                                 ? 'bg-emerald-900/70 text-emerald-300'
                                                                 : 'bg-amber-900/70 text-amber-200'
-                                                        }`}
+                                                            }`}
                                                     >
                                                         {balanced ? 'ลงตัว 0.00' : `ต่าง ${fmtAmt(rec.difference_amount)}`}
                                                     </span>

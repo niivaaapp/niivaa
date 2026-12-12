@@ -106,103 +106,103 @@ const QUICK_PRESETS: Array<{
     include_payment_receipt: boolean
     include_receipt_attach: boolean
 }> = [
-    {
-        key: 'ELEC',
-        label: 'ค่าไฟฟ้า',
-        mode: 'UTILITY',
-        expense_category: 'ค่าสาธารณูปโภค',
-        subject: 'ขออนุมัติเบิกจ่ายเงินค่ากระแสไฟฟ้า',
-        intro_detail: 'ได้รับใบแจ้งค่าไฟฟ้าจากการไฟฟ้าส่วนภูมิภาค เพื่อดำเนินการชำระค่าสาธารณูปโภคให้ทันตามกำหนด',
-        payee_name: 'การไฟฟ้าส่วนภูมิภาค',
-        item_desc: 'ค่ากระแสไฟฟ้าประจำเดือน',
-        unit: 'เดือน',
-        unit_price: 0,
-        has_wht: false,
-        wht_form_type: 'ภ.ง.ด.53',
-        include_payment_receipt: false,
-        include_receipt_attach: true
-    },
-    {
-        key: 'WATER',
-        label: 'ค่าน้ำประปา',
-        mode: 'UTILITY',
-        expense_category: 'ค่าสาธารณูปโภค',
-        subject: 'ขออนุมัติเบิกจ่ายเงินค่าน้ำประปา',
-        intro_detail: 'ได้รับใบแจ้งค่าน้ำประปา เพื่อดำเนินการชำระค่าสาธารณูปโภคให้เป็นไปด้วยความเรียบร้อย',
-        payee_name: 'การประปาส่วนภูมิภาค',
-        item_desc: 'ค่าน้ำประปาประจำเดือน',
-        unit: 'เดือน',
-        unit_price: 0,
-        has_wht: false,
-        wht_form_type: 'ภ.ง.ด.53',
-        include_payment_receipt: false,
-        include_receipt_attach: true
-    },
-    {
-        key: 'INTERNET',
-        label: 'ค่าอินเทอร์เน็ต/โทรศัพท์',
-        mode: 'UTILITY',
-        expense_category: 'ค่าสาธารณูปโภค',
-        subject: 'ขออนุมัติเบิกจ่ายเงินค่าบริการอินเทอร์เน็ตและโทรศัพท์',
-        intro_detail: 'ได้รับใบแจ้งค่าบริการสื่อสารและอินเทอร์เน็ตสำหรับใช้ในราชการของสถานศึกษา',
-        payee_name: 'บริษัท โทรคมนาคมแห่งชาติ จำกัด (มหาชน)',
-        item_desc: 'ค่าบริการอินเทอร์เน็ตประจำเดือน',
-        unit: 'เดือน',
-        unit_price: 0,
-        has_wht: false,
-        wht_form_type: 'ภ.ง.ด.53',
-        include_payment_receipt: false,
-        include_receipt_attach: true
-    },
-    {
-        key: 'SPEAKER',
-        label: 'ค่าตอบแทนวิทยากร',
-        mode: 'SPEAKER',
-        expense_category: 'ค่าตอบแทน',
-        subject: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนวิทยากร',
-        intro_detail: 'โรงเรียนได้จัดโครงการอบรม/สัมมนา และเชิญวิทยากรมาบรรยายให้ความรู้เรียบร้อยแล้ว จึงขออนุมัติเบิกจ่ายค่าสมนาคุณวิทยากรตามระเบียบกระทรวงการคลังฯ',
-        payee_name: '',
-        item_desc: 'ค่าตอบแทนวิทยากรบรรยายให้ความรู้',
-        unit: 'ชั่วโมง',
-        unit_price: 600,
-        has_wht: false,
-        wht_form_type: 'ภ.ง.ด.1',
-        include_payment_receipt: true,
-        include_receipt_attach: true
-    },
-    {
-        key: 'COMMITTEE',
-        label: 'ค่าตอบแทนกรรมการ/ผู้ตัดสิน',
-        mode: 'SPEAKER',
-        expense_category: 'ค่าตอบแทน',
-        subject: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนคณะกรรมการ',
-        intro_detail: 'ตามที่โรงเรียนได้แต่งตั้งคณะกรรมการปฏิบัติหน้าที่และดำเนินการเสร็จสิ้นเรียบร้อยแล้ว จึงขออนุมัติเบิกจ่ายค่าตอบแทน',
-        payee_name: '',
-        item_desc: 'ค่าตอบแทนกรรมการปฏิบัติหน้าที่',
-        unit: 'วัน',
-        unit_price: 500,
-        has_wht: false,
-        wht_form_type: 'ภ.ง.ด.1',
-        include_payment_receipt: true,
-        include_receipt_attach: true
-    },
-    {
-        key: 'GENERAL',
-        label: 'รายจ่ายครั้งคราวทั่วไป',
-        mode: 'GENERAL',
-        expense_category: 'ค่าใช้สอย',
-        subject: 'ขออนุมัติเบิกจ่ายเงินค่าใช้จ่ายในการดำเนินงาน',
-        intro_detail: 'เพื่อให้การดำเนินงานและการเบิกจ่ายค่าใช้จ่ายของสถานศึกษาเป็นไปด้วยความเรียบร้อย ถูกต้องตามระเบียบของทางราชการ',
-        payee_name: '',
-        item_desc: '',
-        unit: 'รายการ',
-        unit_price: 0,
-        has_wht: false,
-        wht_form_type: 'ภ.ง.ด.3',
-        include_payment_receipt: false,
-        include_receipt_attach: true
-    }
-]
+        {
+            key: 'ELEC',
+            label: 'ค่าไฟฟ้า',
+            mode: 'UTILITY',
+            expense_category: 'ค่าสาธารณูปโภค',
+            subject: 'ขออนุมัติเบิกจ่ายเงินค่ากระแสไฟฟ้า',
+            intro_detail: 'ได้รับใบแจ้งค่าไฟฟ้าจากการไฟฟ้าส่วนภูมิภาค เพื่อดำเนินการชำระค่าสาธารณูปโภคให้ทันตามกำหนด',
+            payee_name: 'การไฟฟ้าส่วนภูมิภาค',
+            item_desc: 'ค่ากระแสไฟฟ้าประจำเดือน',
+            unit: 'เดือน',
+            unit_price: 0,
+            has_wht: false,
+            wht_form_type: 'ภ.ง.ด.53',
+            include_payment_receipt: false,
+            include_receipt_attach: true
+        },
+        {
+            key: 'WATER',
+            label: 'ค่าน้ำประปา',
+            mode: 'UTILITY',
+            expense_category: 'ค่าสาธารณูปโภค',
+            subject: 'ขออนุมัติเบิกจ่ายเงินค่าน้ำประปา',
+            intro_detail: 'ได้รับใบแจ้งค่าน้ำประปา เพื่อดำเนินการชำระค่าสาธารณูปโภคให้เป็นไปด้วยความเรียบร้อย',
+            payee_name: 'การประปาส่วนภูมิภาค',
+            item_desc: 'ค่าน้ำประปาประจำเดือน',
+            unit: 'เดือน',
+            unit_price: 0,
+            has_wht: false,
+            wht_form_type: 'ภ.ง.ด.53',
+            include_payment_receipt: false,
+            include_receipt_attach: true
+        },
+        {
+            key: 'INTERNET',
+            label: 'ค่าอินเทอร์เน็ต/โทรศัพท์',
+            mode: 'UTILITY',
+            expense_category: 'ค่าสาธารณูปโภค',
+            subject: 'ขออนุมัติเบิกจ่ายเงินค่าบริการอินเทอร์เน็ตและโทรศัพท์',
+            intro_detail: 'ได้รับใบแจ้งค่าบริการสื่อสารและอินเทอร์เน็ตสำหรับใช้ในราชการของสถานศึกษา',
+            payee_name: 'บริษัท โทรคมนาคมแห่งชาติ จำกัด (มหาชน)',
+            item_desc: 'ค่าบริการอินเทอร์เน็ตประจำเดือน',
+            unit: 'เดือน',
+            unit_price: 0,
+            has_wht: false,
+            wht_form_type: 'ภ.ง.ด.53',
+            include_payment_receipt: false,
+            include_receipt_attach: true
+        },
+        {
+            key: 'SPEAKER',
+            label: 'ค่าตอบแทนวิทยากร',
+            mode: 'SPEAKER',
+            expense_category: 'ค่าตอบแทน',
+            subject: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนวิทยากร',
+            intro_detail: 'โรงเรียนได้จัดโครงการอบรม/สัมมนา และเชิญวิทยากรมาบรรยายให้ความรู้เรียบร้อยแล้ว จึงขออนุมัติเบิกจ่ายค่าสมนาคุณวิทยากรตามระเบียบกระทรวงการคลังฯ',
+            payee_name: '',
+            item_desc: 'ค่าตอบแทนวิทยากรบรรยายให้ความรู้',
+            unit: 'ชั่วโมง',
+            unit_price: 600,
+            has_wht: false,
+            wht_form_type: 'ภ.ง.ด.1',
+            include_payment_receipt: true,
+            include_receipt_attach: true
+        },
+        {
+            key: 'COMMITTEE',
+            label: 'ค่าตอบแทนกรรมการ/ผู้ตัดสิน',
+            mode: 'SPEAKER',
+            expense_category: 'ค่าตอบแทน',
+            subject: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนคณะกรรมการ',
+            intro_detail: 'ตามที่โรงเรียนได้แต่งตั้งคณะกรรมการปฏิบัติหน้าที่และดำเนินการเสร็จสิ้นเรียบร้อยแล้ว จึงขออนุมัติเบิกจ่ายค่าตอบแทน',
+            payee_name: '',
+            item_desc: 'ค่าตอบแทนกรรมการปฏิบัติหน้าที่',
+            unit: 'วัน',
+            unit_price: 500,
+            has_wht: false,
+            wht_form_type: 'ภ.ง.ด.1',
+            include_payment_receipt: true,
+            include_receipt_attach: true
+        },
+        {
+            key: 'GENERAL',
+            label: 'รายจ่ายครั้งคราวทั่วไป',
+            mode: 'GENERAL',
+            expense_category: 'ค่าใช้สอย',
+            subject: 'ขออนุมัติเบิกจ่ายเงินค่าใช้จ่ายในการดำเนินงาน',
+            intro_detail: 'เพื่อให้การดำเนินงานและการเบิกจ่ายค่าใช้จ่ายของสถานศึกษาเป็นไปด้วยความเรียบร้อย ถูกต้องตามระเบียบของทางราชการ',
+            payee_name: '',
+            item_desc: '',
+            unit: 'รายการ',
+            unit_price: 0,
+            has_wht: false,
+            wht_form_type: 'ภ.ง.ด.3',
+            include_payment_receipt: false,
+            include_receipt_attach: true
+        }
+    ]
 
 const EXPENSE_CATEGORIES = ['ค่าสาธารณูปโภค', 'ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'รายจ่ายอื่น']
 
@@ -735,6 +735,9 @@ export default function GeneralPaymentMemosPage() {
             {/* ================= แผงควบคุม (ซ่อนตอนพิมพ์) ================= */}
             <div className="max-w-[1460px] mx-auto space-y-4 mb-6 print:hidden">
                 {/* HEADER */}
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                     <div>
                         <Link href="/smartschool/finance/daily-report" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
@@ -801,13 +804,12 @@ export default function GeneralPaymentMemosPage() {
                                 key={p.key}
                                 type="button"
                                 onClick={() => applyPreset(p)}
-                                className={`px-3 py-1.5 rounded-lg border font-bold flex items-center gap-1 transition ${
-                                    p.mode === 'UTILITY'
+                                className={`px-3 py-1.5 rounded-lg border font-bold flex items-center gap-1 transition ${p.mode === 'UTILITY'
                                         ? 'bg-[#0B1528] hover:bg-sky-900 border-sky-500/50 text-sky-200'
                                         : p.mode === 'SPEAKER'
                                             ? 'bg-[#0B1528] hover:bg-amber-900 border-amber-500/50 text-amber-200'
                                             : 'bg-[#0B1528] hover:bg-teal-900 border-teal-500/50 text-teal-200'
-                                }`}
+                                    }`}
                             >
                                 {p.mode === 'UTILITY' ? <Zap className="w-3.5 h-3.5" /> : p.mode === 'SPEAKER' ? <Mic className="w-3.5 h-3.5" /> : <ReceiptText className="w-3.5 h-3.5" />}
                                 {p.label}
@@ -936,22 +938,20 @@ export default function GeneralPaymentMemosPage() {
                                         <button
                                             type="button"
                                             onClick={() => setPayChannel('CASH')}
-                                            className={`px-3 py-2 rounded-lg border font-bold flex items-center justify-center gap-1.5 transition ${
-                                                payChannel === 'CASH'
+                                            className={`px-3 py-2 rounded-lg border font-bold flex items-center justify-center gap-1.5 transition ${payChannel === 'CASH'
                                                     ? 'bg-amber-600 border-amber-300 text-white shadow'
                                                     : 'bg-[#0B1528] border-gray-600 text-gray-300 hover:border-amber-400/60'
-                                            }`}
+                                                }`}
                                         >
                                             <Banknote className="w-4 h-4" /> จ่ายด้วยเงินสด
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => setPayChannel('BANK')}
-                                            className={`px-3 py-2 rounded-lg border font-bold flex items-center justify-center gap-1.5 transition ${
-                                                payChannel === 'BANK'
+                                            className={`px-3 py-2 rounded-lg border font-bold flex items-center justify-center gap-1.5 transition ${payChannel === 'BANK'
                                                     ? 'bg-teal-600 border-[#98FB98] text-white shadow'
                                                     : 'bg-[#0B1528] border-gray-600 text-gray-300 hover:border-teal-400/60'
-                                            }`}
+                                                }`}
                                         >
                                             <Landmark className="w-4 h-4" /> โอนจ่าย (ธนาคาร)
                                         </button>
@@ -1314,9 +1314,8 @@ export default function GeneralPaymentMemosPage() {
             {/* ===================================================================== */}
             {printDocs.memo && (
                 <div
-                    className={`bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 ${
-                        printDocs.paymentReceipt || printDocs.receiptAttach ? 'print:break-after-page' : ''
-                    }`}
+                    className={`bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 ${printDocs.paymentReceipt || printDocs.receiptAttach ? 'print:break-after-page' : ''
+                        }`}
                     style={pageStyle}
                 >
                     <div className="relative flex items-end mb-2" style={{ height: '1.5cm' }}>
@@ -1471,9 +1470,8 @@ export default function GeneralPaymentMemosPage() {
             {/* ===================================================================== */}
             {printDocs.paymentReceipt && (
                 <div
-                    className={`bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 ${
-                        printDocs.receiptAttach ? 'print:break-after-page' : ''
-                    }`}
+                    className={`bg-white text-black w-full max-w-[210mm] min-h-[297mm] shadow-2xl mx-auto mb-8 print:shadow-none print:mb-0 ${printDocs.receiptAttach ? 'print:break-after-page' : ''
+                        }`}
                     style={pageStyle}
                 >
                     <div className="text-center font-bold text-[20pt] mb-4">ใบสำคัญรับเงิน</div>

@@ -192,6 +192,10 @@ export default function CashbookPage() {
     return (
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6 print:bg-white print:text-black print:p-0">
             {/* ================= แถบเครื่องมือ & สรุปภาพรวม (ซ่อนตอนพิมพ์) ================= */}
+            <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
+
             <div className="max-w-[1440px] mx-auto space-y-4 mb-5 print:hidden">
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                     <div>
@@ -285,11 +289,10 @@ export default function CashbookPage() {
                                 key={r.id}
                                 type="button"
                                 onClick={() => handleToggleVerify(r.id, r.is_verified)}
-                                className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1 transition ${
-                                    r.is_verified
+                                className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1 transition ${r.is_verified
                                         ? 'bg-emerald-900/70 border-emerald-400 text-emerald-200'
                                         : 'bg-[#0B1528] border-gray-600 text-gray-300 hover:border-emerald-400'
-                                }`}
+                                    }`}
                             >
                                 <ShieldCheck className="w-3.5 h-3.5" />
                                 {toThaiShortDate(r.report_date)} — {r.is_verified ? 'ยืนยันแล้ว' : 'รอตรวจรับ'}

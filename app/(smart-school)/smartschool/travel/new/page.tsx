@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo ,Suspense} from 'react'
+import { useState, useEffect, useMemo, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -532,9 +532,9 @@ function TravelRequestFormContent() {
     // รายการงานย่อยไม่ซ้ำจากตาราง departments
     const uniqueSubDepts = useMemo(() => {
         const map = new Map<string, any>()
-        ;(master?.departments || []).forEach((d: any) => {
-            if (d.subdepartment_id && !map.has(d.subdepartment_id)) map.set(d.subdepartment_id, d)
-        })
+            ; (master?.departments || []).forEach((d: any) => {
+                if (d.subdepartment_id && !map.has(d.subdepartment_id)) map.set(d.subdepartment_id, d)
+            })
         return Array.from(map.values())
     }, [master?.departments])
 
@@ -565,6 +565,9 @@ function TravelRequestFormContent() {
 
     return (
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6 font-sans pb-24">
+            <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
             <header className="max-w-6xl mx-auto mb-6 bg-[#002B49] p-4 rounded-xl shadow-lg border-b-4 border-teal-500 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
                     <h1 className="text-lg font-bold text-white flex items-center gap-2">
@@ -986,7 +989,7 @@ function TravelRequestFormContent() {
                 </section>
 
                 {/* 4. แหล่งเงิน & สัญญาการยืมเงิน */}
-               <section className="bg-[#002B49] border border-amber-500/50 rounded-xl p-5 shadow-xl space-y-4">
+                <section className="bg-[#002B49] border border-amber-500/50 rounded-xl p-5 shadow-xl space-y-4">
                     <div className="flex flex-wrap justify-between items-center gap-2 border-b border-gray-700 pb-2">
                         <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
                             <Wallet className="w-4 h-4" /> 4. แหล่งเงิน &amp; แนบสัญญาการยืมเงิน (แบบ 8500)

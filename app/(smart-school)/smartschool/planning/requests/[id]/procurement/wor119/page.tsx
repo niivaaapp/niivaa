@@ -441,6 +441,9 @@ export default function Wor119SetupPage() {
     return (
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6 font-sans pb-24">
             {/* HEADER */}
+            <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
             <header className="max-w-5xl mx-auto mb-6 bg-[#002B49] p-4 rounded-xl shadow-lg border-b-4 border-[#008080] flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div className="space-y-1.5">
                     <h1 className="text-lg font-bold text-white flex items-center gap-2">

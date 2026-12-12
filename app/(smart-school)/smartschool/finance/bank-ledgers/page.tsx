@@ -144,6 +144,10 @@ export default function BankDepositLedgersPage() {
     return (
         <div className="min-h-screen bg-[#0B1528] text-white p-4 md:p-6 print:bg-white print:text-black print:p-0">
             {/* ================= TOOLBAR & KPI (ซ่อนตอนพิมพ์) ================= */}
+            <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+            </Link>
+
             <div className="max-w-[1440px] mx-auto space-y-4 mb-5 print:hidden">
                 <div className="bg-[#002B49] border border-teal-500/60 rounded-xl p-5 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                     <div>

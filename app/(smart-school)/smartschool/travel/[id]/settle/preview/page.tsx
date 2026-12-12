@@ -69,7 +69,7 @@ export default function TravelSettlePreviewPage() {
 
     const [dateMode, setDateMode] = useState<'BLANK' | 'SEMI_AUTO' | 'FULL_AUTO'>('SEMI_AUTO')
     const [sigDates, setSigDates] = useState<Record<string, string>>({})
-// จัดการช่อง "วันเดือนปีที่รับ" ของแบบ 8708 ส่วนที่ 2
+    // จัดการช่อง "วันเดือนปีที่รับ" ของแบบ 8708 ส่วนที่ 2
     const [p2DateMode, setP2DateMode] = useState<'AUTO' | 'BLANK'>('AUTO')
     const [p2DateOffset, setP2DateOffset] = useState<number>(0)
 
@@ -80,7 +80,7 @@ export default function TravelSettlePreviewPage() {
         d.setDate(d.getDate() + offsetDays)
         return toThaiDate(d.toISOString(), true)
     }
-    
+
     const applyDateMode = (mode: 'BLANK' | 'SEMI_AUTO' | 'FULL_AUTO', baseDate?: string | null) => {
         setDateMode(mode)
         const d = baseDate || data?.settlement?.settle_date || new Date().toISOString().split('T')[0]
@@ -173,7 +173,7 @@ export default function TravelSettlePreviewPage() {
         )
     }
     const financeOfficerName = empFullName(findEmpByKeywords(['เจ้าหน้าที่การเงิน', 'การเงิน']))
-// ผู้จ่ายเงินใน 8708 ส่วนที่ 2: ถ้าเป็นเงินยืม = ผู้ยืมเงิน / ถ้าไม่ได้ยืม = เจ้าหน้าที่การเงิน
+    // ผู้จ่ายเงินใน 8708 ส่วนที่ 2: ถ้าเป็นเงินยืม = ผู้ยืมเงิน / ถ้าไม่ได้ยืม = เจ้าหน้าที่การเงิน
     const payerName = loan ? (loan.borrower_name || requesterName) : financeOfficerName
     const payerPosition = loan ? (loan.borrower_position || requesterPos) : 'เจ้าหน้าที่การเงิน'
     const p2ReceiveDateText = p2DateMode === 'AUTO' ? getShiftedThaiShortDate(st.settle_date, p2DateOffset) : ''
@@ -195,7 +195,7 @@ export default function TravelSettlePreviewPage() {
         fontSize: '14pt',
         lineHeight: 1.15
     }
-const landscapePageStyle = {
+    const landscapePageStyle = {
         ...pageStyle,
         paddingTop: '14mm',
         paddingBottom: '14mm',
@@ -209,6 +209,10 @@ const landscapePageStyle = {
         <div className="min-h-screen bg-[#0B1528] py-6 px-4 print:bg-white print:p-0">
             {/* TOOLBAR */}
             <div className="max-w-[210mm] mx-auto mb-6 bg-[#002B49] border border-teal-500/60 rounded-xl p-4 text-white shadow-xl print:hidden space-y-3">
+
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
                 <div className="flex flex-wrap justify-between items-center gap-3">
                     <div>
                         <Link href="/smartschool/travel" className="text-[11px] text-teal-300 hover:underline flex items-center gap-1 mb-0.5">
