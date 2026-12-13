@@ -291,6 +291,30 @@ export const NAV_PAGES: NavPageItem[] = [
     // กลุ่ม 1: งานแผนงานและโครงการ (planning)
     // ------------------------------------------------------------------------
     {
+        id: 'planning-students',
+        groupId: 'planning',
+        subGroup: 'วางแผนและงบประมาณประจำปี',
+        title: 'ตั้งค่าจำนวนนักเรียนแต่ละระดับชั้น',
+        shortTitle: 'จำนวนนักเรียนรายชั้น',
+        description: 'กำหนดยอดนักเรียนทุกระดับชั้น (อนุบาล–ม.ปลาย / อาชีวะ / สกร.) เพื่อคำนวณงบประมาณรายรับ',
+        href: '/smartschool/planning/students',
+        keywords: ['นักเรียน', 'จำนวนนักเรียน', 'รายหัว', 'ระดับชั้น', 'อนุบาล', 'ประถม', 'มัธยม', 'สกร', 'อาชีวะ'],
+        permission: 'planning.create',
+        isQuickAction: false
+    },
+    {
+        id: 'planning-revenue',
+        groupId: 'planning',
+        subGroup: 'วางแผนและงบประมาณประจำปี',
+        title: 'ประมาณการรายรับประจำปีงบประมาณ',
+        shortTitle: 'ประมาณการรายรับ',
+        description: 'คำนวณเงินอุดหนุนทั่วไปและเงินรายได้สถานศึกษาตามจำนวนนักเรียน เพื่อวางกรอบจัดสรรโครงการ',
+        href: '/smartschool/planning/revenue',
+        keywords: ['ประมาณการรายรับ', 'รายรับ', 'อุดหนุนรายหัว', 'เงินรายได้สถานศึกษา', 'วงเงินงบประมาณ', 'ศธ 2554'],
+        permission: 'planning.create',
+        isQuickAction: true
+    },
+    {
         id: 'planning-request-new',
         groupId: 'planning',
         subGroup: 'เสนอขออนุญาตดำเนินโครงการ',
