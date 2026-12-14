@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 import { getSchoolSignatoryContext, type SchoolSignatoryContext } from '../signatoryActions'
 import { generateDailyReportForDate } from '../daily-report/actions'
@@ -101,7 +102,7 @@ export interface AutoExternalDocNoInfo {
 }
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
 
 function round2(val: unknown): number {
@@ -127,7 +128,10 @@ function getThaiFiscalYear(dateStr?: string | null): number {
 function getThaiCalendarYearBE(dateStr?: string | null): number {
     if (dateStr) {
         const m = String(dateStr).match(/^(\d{4})/)
-        if (m) return Number(m[1]) + 543
+        if (m) {
+            const y = Number(m[1])
+            return y > 2400 ? y : y + 543
+        }
     }
     return new Date().getFullYear() + 543
 }
@@ -136,6 +140,76 @@ function normalizeOfficialPrefix(rawPrefix?: string | null): string {
     const clean = String(rawPrefix || '').trim()
     if (!clean) return 'ศธ 04......./'
     return clean.endsWith('/') ? clean : `${clean}/`
+}
+
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(supabase: any) {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool || null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school || null
+}
+
+function revalidateTreasuryPaths() {
+    revalidatePath('/smartschool/finance/treasury-remittance')
+    revalidatePath('/smartschool/finance/daily-report')
+    revalidatePath('/smartschool/finance/cashbook')
+    revalidatePath('/smartschool/finance/ledgers')
+    revalidatePath('/smartschool/finance/bank-ledgers')
+    revalidatePath('/smartschool/finance/monthly-balance')
+    revalidatePath('/smartschool/finance/transactions')
 }
 
 function inferTreasuryCategory(text: string): string {
@@ -152,7 +226,7 @@ function inferTreasuryCategory(text: string): string {
 function isTreasuryIncomeTx(tx: any): boolean {
     const cat = String(tx?.trans_category || '').toUpperCase()
     const tType = String(tx?.trans_type || '')
-    const isIncome = cat === 'INCOME' || tType.startsWith('รับ')
+    const isIncome = cat === 'INCOME' || cat === 'RECEIPT' || tType.startsWith('รับ')
     if (!isIncome) return false
     if (tType.includes('ภาษี')) return false
 
@@ -276,7 +350,11 @@ async function computeNextExternalDocNo(
 export async function getNextTreasuryDocNo(schoolId: string, subdepartmentId: string, docDate?: string) {
     const supabase = await createClient()
     try {
-        return await computeNextDocNo(supabase, schoolId, subdepartmentId, docDate)
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+
+        return await computeNextDocNo(supabase, targetSchoolId, subdepartmentId, docDate)
     } catch (error: any) {
         return { success: false, error: error.message }
     }
@@ -285,7 +363,11 @@ export async function getNextTreasuryDocNo(schoolId: string, subdepartmentId: st
 export async function getNextExternalTreasuryDocNo(schoolId: string, docDate?: string) {
     const supabase = await createClient()
     try {
-        const res = await computeNextExternalDocNo(supabase, schoolId, undefined, docDate)
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+
+        const res = await computeNextExternalDocNo(supabase, targetSchoolId, undefined, docDate)
         return { success: true, data: res.data, warning: res.warning }
     } catch (error: any) {
         return { success: false, error: error.message }
@@ -315,15 +397,8 @@ export async function getTreasuryRemittanceSetup() {
     const supabase = await createClient()
     const warnings: string[] = []
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('*')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [
             settingsRes,
@@ -416,7 +491,11 @@ export async function getTreasuryRemittanceSetup() {
                 return kws.some(k => text.includes(k))
             })
 
-        const defaultSubDept = findSubDept(['งานการเงิน', 'การเงิน']) || findSubDept(['งบประมาณ', 'งปม']) || uniqueSubDepts[0] || null
+        const defaultSubDept =
+            findSubDept(['งานการเงิน', 'การเงิน']) ||
+            findSubDept(['งบประมาณ', 'งปม']) ||
+            uniqueSubDepts[0] ||
+            null
         const defaultSubdepartmentId = defaultSubDept ? String(defaultSubDept.subdepartment_id) : ''
 
         let autoDocInfo: AutoDocNoInfo | null = null
@@ -459,9 +538,10 @@ export async function getTreasuryRemittanceSetup() {
                     received_date: tx.trans_date || '',
                     receipt_no: String(tx.doc_no || '').trim(),
                     category: cat,
-                    description: tx.related_person && !desc.includes(tx.related_person)
-                        ? `${desc} (${tx.related_person})`
-                        : desc,
+                    description:
+                        tx.related_person && !desc.includes(tx.related_person)
+                            ? `${desc} (${tx.related_person})`
+                            : desc,
                     fund_type: String(tx.fund_type || defaultTreasuryFundType).trim(),
                     amount: round2(tx.amount)
                 }
@@ -487,6 +567,7 @@ export async function getTreasuryRemittanceSetup() {
             data: {
                 school: {
                     ...school,
+                    name: settings?.school_name || school.name,
                     educational_service_area: settings?.educational_service_area || '',
                     official_doc_prefix: settings?.official_doc_prefix || '',
                     address: school.address || settings?.address || composedAddress,
@@ -520,6 +601,10 @@ export async function getTreasuryRemittanceSetup() {
 export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || payload.schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const cleanItems = (payload.items || [])
             .map(i => ({
                 ...i,
@@ -535,6 +620,10 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
             return { success: false, error: 'กรุณาเลือกรายการหรือเพิ่มรายการนำส่งเงินรายได้แผ่นดินอย่างน้อย 1 รายการ' }
         }
 
+        if (payload.remit_channel !== 'CASH' && !payload.bank_account_id) {
+            return { success: false, error: 'กรุณาเลือกบัญชีเงินฝากธนาคารที่ใช้นำส่งเงิน' }
+        }
+
         const totalAmount = round2(cleanItems.reduce((s, i) => s + i.amount, 0))
         const fiscalYear = getThaiFiscalYear(payload.memo_date)
 
@@ -542,7 +631,12 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
         let pendingDocLog: AutoDocNoInfo | null = null
 
         if (!payload.id && payload.origin_subdepartment_id) {
-            const nextRes = await computeNextDocNo(supabase, payload.schoolId, payload.origin_subdepartment_id, payload.memo_date)
+            const nextRes = await computeNextDocNo(
+                supabase,
+                targetSchoolId,
+                payload.origin_subdepartment_id,
+                payload.memo_date
+            )
             if (nextRes.success && nextRes.data) {
                 if (!finalMemoNo) finalMemoNo = nextRes.data.full_doc_no
                 pendingDocLog = nextRes.data
@@ -554,7 +648,7 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
         let pendingExtLog: AutoExternalDocNoInfo | null = null
 
         if (!payload.id) {
-            const nextExtRes = await computeNextExternalDocNo(supabase, payload.schoolId, undefined, extDate)
+            const nextExtRes = await computeNextExternalDocNo(supabase, targetSchoolId, undefined, extDate)
             if (nextExtRes.data.table_ready) {
                 if (!finalExternalDocNo || finalExternalDocNo.endsWith('/')) {
                     finalExternalDocNo = nextExtRes.data.full_doc_no
@@ -572,7 +666,7 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
             origin_subdepartment_id: payload.origin_subdepartment_id || '',
             remit_date: payload.remit_date || payload.memo_date,
             remit_channel: payload.remit_channel,
-            bank_account_id: payload.bank_account_id || '',
+            bank_account_id: payload.remit_channel !== 'CASH' ? (payload.bank_account_id || '') : '',
             ledger_fund_type: payload.ledger_fund_type || 'เงินรายได้แผ่นดิน',
             items: cleanItems,
             letterMeta: finalLetterMeta,
@@ -594,6 +688,7 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
                     updated_at: new Date().toISOString()
                 })
                 .eq('id', payload.id)
+                .eq('school_id', targetSchoolId)
                 .select('*')
                 .single()
 
@@ -604,13 +699,14 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
                 if (!syncRes.success) return syncRes
             }
 
+            revalidateTreasuryPaths()
             return { success: true, record: data }
         } else {
             const { data, error } = await supabase
                 .schema('core')
                 .from('finance_approval_memos')
                 .insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     fiscal_year: fiscalYear,
                     memo_type: 'TREASURY_REMIT',
                     memo_no: finalMemoNo || null,
@@ -628,7 +724,7 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
 
             if (pendingDocLog && finalMemoNo) {
                 await supabase.schema('core').from('department_doc_logs').insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     department_id: pendingDocLog.department_id,
                     fiscal_year: pendingDocLog.fiscal_year,
                     doc_prefix: pendingDocLog.doc_prefix,
@@ -641,7 +737,7 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
 
             if (pendingExtLog && finalExternalDocNo) {
                 await supabase.schema('core').from('outgoing_doc_logs').insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     year_be: pendingExtLog.year_be,
                     doc_prefix: pendingExtLog.doc_prefix,
                     running_no: pendingExtLog.running_no,
@@ -653,6 +749,7 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
                 })
             }
 
+            revalidateTreasuryPaths()
             return { success: true, record: data }
         }
     } catch (error: any) {
@@ -667,11 +764,15 @@ export async function saveTreasuryRemitMemo(payload: TreasuryRemitMemoPayload) {
 export async function postTreasuryRemittanceToLedger(memoId: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: memo, error: memoErr } = await supabase
             .schema('core')
             .from('finance_approval_memos')
             .select('*')
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (memoErr || !memo) return { success: false, error: 'ไม่พบบันทึกขอนำส่งเงินรายได้แผ่นดิน' }
@@ -684,6 +785,11 @@ export async function postTreasuryRemittanceToLedger(memoId: string) {
         const remitChannel: TreasuryRemitChannel = md.remit_channel || 'BANK_TRANSFER'
         const isBankChannel = remitChannel !== 'CASH'
         const bankAccountId: string | null = isBankChannel && md.bank_account_id ? md.bank_account_id : null
+
+        if (isBankChannel && !bankAccountId) {
+            return { success: false, error: 'กรุณาระบุบัญชีเงินฝากธนาคารที่ใช้นำส่งเงินก่อนยืนยันลงบัญชี' }
+        }
+
         const ledgerFundType: string = String(md.ledger_fund_type || 'เงินรายได้แผ่นดิน').trim()
         const letterMeta: ExternalLetterMeta = md.letterMeta || ({} as ExternalLetterMeta)
         const oldLinkedIds: string[] = Array.isArray(memo.linked_tx_ids) ? memo.linked_tx_ids : []
@@ -695,6 +801,7 @@ export async function postTreasuryRemittanceToLedger(memoId: string) {
                 .schema('core')
                 .from('financial_transactions')
                 .select('id, trans_date')
+                .eq('school_id', currentSchool.id)
                 .in('id', oldLinkedIds)
 
             ;(oldTxs || []).forEach((t: any) => {
@@ -705,6 +812,7 @@ export async function postTreasuryRemittanceToLedger(memoId: string) {
                 .schema('core')
                 .from('financial_transactions')
                 .delete()
+                .eq('school_id', currentSchool.id)
                 .in('id', oldLinkedIds)
             if (delErr) throw delErr
         }
@@ -718,23 +826,36 @@ export async function postTreasuryRemittanceToLedger(memoId: string) {
             grouped.set(ft, cur)
         })
 
-        const recipientName = String(letterMeta.recipient_title || 'สำนักงานเขตพื้นที่การศึกษา').replace(/^ผู้อำนวยการ/, '').trim() || 'สำนักงานเขตพื้นที่การศึกษา'
-        const docRefNo = String(letterMeta.remit_ref_no || letterMeta.external_doc_no || memo.memo_no || `รด.${memo.fiscal_year}`).trim()
+        const recipientName =
+            String(letterMeta.recipient_title || 'สำนักงานเขตพื้นที่การศึกษา')
+                .replace(/^ผู้อำนวยการ/, '')
+                .trim() || 'สำนักงานเขตพื้นที่การศึกษา'
+        const docRefNo = String(
+            letterMeta.remit_ref_no || letterMeta.external_doc_no || memo.memo_no || `รด.${memo.fiscal_year}`
+        ).trim()
+
+        const resolvedTransType =
+            remitChannel === 'CASH'
+                ? 'จ่ายเงินสด'
+                : remitChannel === 'CHEQUE'
+                  ? 'จ่ายเช็ค'
+                  : 'จ่ายเงินโอน'
 
         const txPayloads = Array.from(grouped.values()).map(g => ({
             school_id: memo.school_id,
             fiscal_year: getThaiFiscalYear(remitDate),
             trans_date: remitDate,
             doc_no: docRefNo,
-            trans_category: 'EXPENSE',
-            trans_type: isBankChannel ? 'จ่ายจากบัญชีธนาคาร' : 'จ่ายเงินสด',
+            trans_category: 'PAYMENT',
+            trans_type: resolvedTransType,
             sub_item: 'นำส่งเงินรายได้แผ่นดิน',
             purpose: `นำส่งเงินรายได้แผ่นดิน: ${g.labels.slice(0, 3).join(', ')}${g.labels.length > 3 ? ` และอื่น ๆ (${g.labels.length} รายการ)` : ''}`,
             fund_type: g.fund_type,
             bank_account_id: bankAccountId,
             amount: g.amount,
             evidence_type: letterMeta.remit_ref_no ? 'หลักฐานการนำส่ง/ใบเสร็จรับเงิน สพท.' : 'หนังสือนำส่งเงินรายได้แผ่นดิน',
-            related_person: recipientName
+            related_person: recipientName,
+            affects_cashbook: true
         }))
 
         const { data: insertedTxs, error: insErr } = await supabase
@@ -759,10 +880,12 @@ export async function postTreasuryRemittanceToLedger(memoId: string) {
                 updated_at: new Date().toISOString()
             })
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
 
         if (updErr) throw updErr
 
         await cascadeRecalculateReports(supabase, memo.school_id, earliestAffectedDate)
+        revalidateTreasuryPaths()
 
         return { success: true, linkedCount: newLinkedIds.length, totalAmount }
     } catch (error: any) {
@@ -777,11 +900,15 @@ export async function postTreasuryRemittanceToLedger(memoId: string) {
 export async function deleteTreasuryRemitMemo(memoId: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: memo, error: fetchErr } = await supabase
             .schema('core')
             .from('finance_approval_memos')
             .select('id, school_id, memo_date, memo_data, linked_tx_ids')
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (fetchErr || !memo) return { success: false, error: 'ไม่พบข้อมูลบันทึกที่ต้องการลบ' }
@@ -794,12 +921,14 @@ export async function deleteTreasuryRemitMemo(memoId: string) {
             .from('outgoing_doc_logs')
             .delete()
             .eq('ref_memo_id', memoId)
+            .eq('school_id', currentSchool.id)
 
         if (linkedIds.length > 0) {
             const { error: delTxErr } = await supabase
                 .schema('core')
                 .from('financial_transactions')
                 .delete()
+                .eq('school_id', currentSchool.id)
                 .in('id', linkedIds)
             if (delTxErr) throw delTxErr
         }
@@ -809,12 +938,14 @@ export async function deleteTreasuryRemitMemo(memoId: string) {
             .from('finance_approval_memos')
             .delete()
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
         if (delMemoErr) throw delMemoErr
 
         if (linkedIds.length > 0) {
             await cascadeRecalculateReports(supabase, memo.school_id, affectDate)
         }
 
+        revalidateTreasuryPaths()
         return { success: true }
     } catch (error: any) {
         return { success: false, error: error.message }

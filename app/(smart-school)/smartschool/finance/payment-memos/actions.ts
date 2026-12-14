@@ -1,10 +1,15 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 import { getSchoolSignatoryContext, type SchoolSignatoryContext } from '../signatoryActions'
 import { generateDailyReportForDate } from '../daily-report/actions'
 import { generateAccountingDocNo } from '../doc-actions'
 import { SCHOOL_FUND_TYPES } from '../transactions/masterData'
+import {
+    getPendingActivityDisbursements,
+    syncActivityBudgetAfterPayment
+} from '@/utils/smartschool/budgetSync'
 
 // ============================================================================
 // Types
@@ -12,6 +17,7 @@ import { SCHOOL_FUND_TYPES } from '../transactions/masterData'
 
 export type PaymentMemoCategory = 'UTILITY' | 'SPEAKER' | 'GENERAL'
 export type TaxFormType = 'ภ.ง.ด.1' | 'ภ.ง.ด.3' | 'ภ.ง.ด.53'
+export type BudgetSourceModule = 'PROCUREMENT' | 'TRAVEL' | 'ACTIVITY_REQUEST' | 'GENERAL'
 
 export interface PaymentMemoLineItem {
     uid: string
@@ -52,6 +58,9 @@ export interface GeneralPaymentMemoPayload {
     intro_detail: string
     activity_id?: string
     activity_label?: string
+    activity_request_id?: string
+    source_module?: BudgetSourceModule
+    source_ref_id?: string
     fund_type: string
     pay_channel: 'CASH' | 'BANK'
     bank_account_id?: string
@@ -78,8 +87,64 @@ export interface AutoDocNoInfo {
 }
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
+
+async function resolveCurrentSchool(supabase: any) {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool || null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school || null
+}
 
 function round2(val: unknown): number {
     const n = Number(val || 0)
@@ -158,6 +223,21 @@ export async function getNextPaymentMemoDocNo(schoolId: string, subdepartmentId:
     }
 }
 
+export async function getSchoolPendingDisbursementsAction(schoolId?: string) {
+    const supabase = await createClient()
+    try {
+        let targetSchoolId = schoolId
+        if (!targetSchoolId) {
+            const school = await resolveCurrentSchool(supabase)
+            targetSchoolId = school?.id
+        }
+        if (!targetSchoolId) return []
+        return await getPendingActivityDisbursements(targetSchoolId)
+    } catch {
+        return []
+    }
+}
+
 async function cascadeRecalculateReports(supabase: any, schoolId: string, fromDate: string) {
     const { data: reports } = await supabase
         .schema('core')
@@ -181,15 +261,8 @@ export async function getGeneralPaymentMemoSetup() {
     const supabase = await createClient()
     const warnings: string[] = []
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('*')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [
             settingsRes,
@@ -198,7 +271,8 @@ export async function getGeneralPaymentMemoSetup() {
             fundTypesRes,
             activitiesRes,
             memosRes,
-            signatoryContext
+            signatoryContext,
+            pendingDisbursements
         ] = await Promise.all([
             supabase
                 .schema('core')
@@ -238,7 +312,8 @@ export async function getGeneralPaymentMemoSetup() {
                 .order('memo_date', { ascending: false })
                 .order('updated_at', { ascending: false })
                 .limit(80),
-            getSchoolSignatoryContext(school.id)
+            getSchoolSignatoryContext(school.id),
+            getPendingActivityDisbursements(school.id).catch(() => [])
         ])
 
         if (memosRes.error) warnings.push(`finance_approval_memos: ${memosRes.error.message}`)
@@ -269,7 +344,11 @@ export async function getGeneralPaymentMemoSetup() {
                 return kws.some(k => text.includes(k))
             })
 
-        const defaultSubDept = findSubDept(['งานการเงิน', 'การเงิน']) || findSubDept(['งบประมาณ', 'งปม']) || uniqueSubDepts[0] || null
+        const defaultSubDept =
+            findSubDept(['งานการเงิน', 'การเงิน']) ||
+            findSubDept(['งบประมาณ', 'งปม']) ||
+            uniqueSubDepts[0] ||
+            null
         const defaultSubdepartmentId = defaultSubDept ? String(defaultSubDept.subdepartment_id) : ''
 
         let autoDocInfo: AutoDocNoInfo | null = null
@@ -295,6 +374,7 @@ export async function getGeneralPaymentMemoSetup() {
                 schoolFundTypes,
                 allFundTypes,
                 activities: activitiesRes.data || [],
+                pendingDisbursements: pendingDisbursements || [],
                 history: memosRes.data || [],
                 signatoryContext: signatoryContext as SchoolSignatoryContext,
                 warnings
@@ -340,7 +420,12 @@ export async function saveGeneralPaymentMemo(payload: GeneralPaymentMemoPayload)
         let pendingDocLog: AutoDocNoInfo | null = null
 
         if (!payload.id && payload.origin_subdepartment_id) {
-            const nextRes = await computeNextDocNo(supabase, payload.schoolId, payload.origin_subdepartment_id, payload.memo_date)
+            const nextRes = await computeNextDocNo(
+                supabase,
+                payload.schoolId,
+                payload.origin_subdepartment_id,
+                payload.memo_date
+            )
             if (nextRes.success && nextRes.data) {
                 if (!finalMemoNo) finalMemoNo = nextRes.data.full_doc_no
                 pendingDocLog = nextRes.data
@@ -366,6 +451,10 @@ export async function saveGeneralPaymentMemo(payload: GeneralPaymentMemoPayload)
             if (omd.tax_doc_no) prevAccountingRefs.tax_doc_no = omd.tax_doc_no
         }
 
+        const resolvedSourceModule: BudgetSourceModule =
+            payload.source_module ||
+            (payload.activity_id ? 'ACTIVITY_REQUEST' : 'GENERAL')
+
         const memoData = {
             ...prevAccountingRefs,
             origin_subdepartment_id: payload.origin_subdepartment_id || '',
@@ -375,6 +464,9 @@ export async function saveGeneralPaymentMemo(payload: GeneralPaymentMemoPayload)
             intro_detail: payload.intro_detail || '',
             activity_id: payload.activity_id || '',
             activity_label: payload.activity_label || '',
+            activity_request_id: payload.activity_request_id || '',
+            source_module: resolvedSourceModule,
+            source_ref_id: payload.source_ref_id || payload.activity_request_id || '',
             fund_type: payload.fund_type || 'เงินอุดหนุนรายหัว',
             pay_channel: payload.pay_channel,
             bank_account_id: payload.pay_channel === 'BANK' ? (payload.bank_account_id || '') : '',
@@ -467,7 +559,7 @@ export async function saveGeneralPaymentMemo(payload: GeneralPaymentMemoPayload)
 }
 
 // ============================================================================
-// 3. ยืนยันอนุมัติจ่าย + ออกเลขที่ฎีกา & ใบสำคัญ + ลงสมุดเงินสด + สมุดบัญชี + หักภาษี
+// 3. ยืนยันอนุมัติจ่าย + ออกเลขที่ฎีกา & ใบสำคัญ + ลงสมุดเงินสด + ตัดยอดกิจกรรม
 // ============================================================================
 
 export async function postGeneralPaymentToLedger(memoId: string) {
@@ -541,6 +633,12 @@ export async function postGeneralPaymentToLedger(memoId: string) {
         const purposeText = `${memo.subject || expenseCategory}${itemSummary ? `: ${itemSummary}` : ''}`
         const docType: 'บค' | 'บจ' = md.include_payment_receipt ? 'บค' : 'บจ'
 
+        const linkedActivityId: string | null = md.activity_id ? String(md.activity_id).trim() : null
+        const linkedRequestId: string | null = md.activity_request_id ? String(md.activity_request_id).trim() : null
+        const linkedSourceModule: BudgetSourceModule =
+            md.source_module || (linkedActivityId ? 'ACTIVITY_REQUEST' : 'GENERAL')
+        const linkedSourceRefId: string | null = md.source_ref_id ? String(md.source_ref_id).trim() : linkedRequestId
+
         // 1) ออกหรืออัปเดตเลขที่ฎีกา (core.payment_vouchers) และเลขที่ใบสำคัญ (core.cash_book_entries)
         let voucherId: string | null = md.voucher_id || null
         let voucherNo: string = md.voucher_no || ''
@@ -584,13 +682,17 @@ export async function postGeneralPaymentToLedger(memoId: string) {
                     voucher_running_no: voucherRunningNo,
                     voucher_no: voucherNo,
                     voucher_date: payDate,
-                    source_type: 'OTHER',
+                    source_type: linkedSourceModule === 'GENERAL' ? 'OTHER' : linkedSourceModule,
                     fund_type: fundType,
                     expense_category: expenseCategory,
                     payee_name: payeeName,
                     description: purposeText,
                     amount: grossTotal,
                     payment_doc_no: paymentDocNo,
+                    activity_id: linkedActivityId,
+                    activity_request_id: linkedRequestId,
+                    source_module: linkedSourceModule,
+                    source_ref_id: linkedSourceRefId,
                     status: 'PAID'
                 })
                 .select('id')
@@ -610,6 +712,10 @@ export async function postGeneralPaymentToLedger(memoId: string) {
                     description: purposeText,
                     amount: grossTotal,
                     payment_doc_no: paymentDocNo,
+                    activity_id: linkedActivityId,
+                    activity_request_id: linkedRequestId,
+                    source_module: linkedSourceModule,
+                    source_ref_id: linkedSourceRefId,
                     status: 'PAID'
                 })
                 .eq('id', voucherId)
@@ -767,7 +873,22 @@ export async function postGeneralPaymentToLedger(memoId: string) {
 
         if (updErr) throw updErr
 
+        // 4) คำนวณรายงานเงินคงเหลือประจำวันใหม่
         await cascadeRecalculateReports(supabase, memo.school_id, earliestAffectedDate)
+
+        // 5) ตัดยอดงบประมาณของกิจกรรมในแผนปฏิบัติการอัตโนมัติ (รองรับทั้งงานพัสดุและงานไปราชการ)
+        if ((linkedActivityId || linkedRequestId) && voucherId) {
+            await syncActivityBudgetAfterPayment({
+                schoolId: memo.school_id,
+                voucherId,
+                voucherNo,
+                activityId: linkedActivityId,
+                activityRequestId: linkedRequestId,
+                sourceModule: linkedSourceModule,
+                sourceRefId: linkedSourceRefId,
+                paidAmount: grossTotal
+            })
+        }
 
         return {
             success: true,
@@ -783,7 +904,7 @@ export async function postGeneralPaymentToLedger(memoId: string) {
 }
 
 // ============================================================================
-// 4. ลบบันทึกขออนุมัติจ่ายทั่วไป (พร้อมล้างฎีกา/ใบสำคัญ/บัญชี และคำนวณรายงานใหม่)
+// 4. ลบบันทึกขออนุมัติจ่ายทั่วไป (พร้อมล้างฎีกา/ใบสำคัญ/บัญชี และคืนยอดกิจกรรม)
 // ============================================================================
 
 export async function deleteGeneralPaymentMemo(memoId: string) {
@@ -801,6 +922,8 @@ export async function deleteGeneralPaymentMemo(memoId: string) {
         const linkedIds: string[] = Array.isArray(memo.linked_tx_ids) ? memo.linked_tx_ids : []
         const affectDate = memo.memo_data?.pay_date || memo.memo_date
         const voucherId: string | null = memo.memo_data?.voucher_id || null
+        const linkedActivityId: string | null = memo.memo_data?.activity_id || null
+        const linkedRequestId: string | null = memo.memo_data?.activity_request_id || null
 
         if (linkedIds.length > 0) {
             const { data: remittedTax } = await supabase
@@ -830,6 +953,48 @@ export async function deleteGeneralPaymentMemo(memoId: string) {
         if (voucherId) {
             await supabase.schema('core').from('cash_book_entries').delete().eq('ref_voucher_id', voucherId)
             await supabase.schema('core').from('payment_vouchers').delete().eq('id', voucherId)
+        }
+
+        // คืนสถานะคำขอต้นเรื่องกลับเป็น APPROVED (ยังไม่จ่าย)
+        if (linkedRequestId) {
+            await supabase
+                .schema('core')
+                .from('activity_requests')
+                .update({
+                    status: 'APPROVED',
+                    paid_amount: 0,
+                    paid_at: null,
+                    voucher_no: null
+                })
+                .eq('id', linkedRequestId)
+                .eq('school_id', memo.school_id)
+        }
+
+        // คำนวณยอด used_budget ของกิจกรรมใหม่หลังลบฎีกาออก
+        if (linkedActivityId) {
+            const { data: remainingVouchers } = await supabase
+                .schema('core')
+                .from('payment_vouchers')
+                .select('amount, total_amount, status')
+                .eq('school_id', memo.school_id)
+                .eq('activity_id', linkedActivityId)
+
+            const recalculatedUsed = (remainingVouchers || [])
+                .filter((v: any) => ['APPROVED', 'PAID', 'POSTED'].includes(String(v.status || '').toUpperCase()))
+                .reduce((sum: number, v: any) => sum + (Number(v.total_amount ?? v.amount) || 0), 0)
+
+            await supabase
+                .schema('core')
+                .from('activities')
+                .update({
+                    used_budget: recalculatedUsed,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('id', linkedActivityId)
+                .eq('school_id', memo.school_id)
+
+            revalidatePath('/smartschool/planning')
+            revalidatePath('/smartschool/planning/tracking')
         }
 
         const { error: delMemoErr } = await supabase

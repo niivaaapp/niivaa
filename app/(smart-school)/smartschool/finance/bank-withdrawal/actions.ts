@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 import { getSchoolSignatoryContext, type SchoolSignatoryContext } from '../signatoryActions'
 import { generateDailyReportForDate } from '../daily-report/actions'
@@ -162,6 +163,7 @@ const NON_PENDING_LOAN_STATUSES = new Set([
 
 const EXCLUDED_ACTIVITY_REQUEST_STATUSES = new Set([
     'DRAFT',
+    'PAID',
     'REJECTED',
     'CANCELLED',
     'CANCELED',
@@ -170,7 +172,7 @@ const EXCLUDED_ACTIVITY_REQUEST_STATUSES = new Set([
 ])
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
 
 function round2(val: unknown): number {
@@ -200,6 +202,74 @@ function getErrorMessage(error: unknown, fallback = 'เกิดข้อผิ
         if (typeof msg === 'string' && msg.trim()) return msg
     }
     return fallback
+}
+
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(supabase: any) {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool || null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school || null
+}
+
+function revalidateWithdrawalPaths() {
+    revalidatePath('/smartschool/finance/bank-withdrawal')
+    revalidatePath('/smartschool/finance/daily-report')
+    revalidatePath('/smartschool/finance/transactions')
+    revalidatePath('/smartschool/finance/ledgers')
+    revalidatePath('/smartschool/finance/bank-ledgers')
 }
 
 function isApprovedActivityRequest(req: any): boolean {
@@ -278,7 +348,11 @@ export async function getNextWithdrawalDocNo(
 ): Promise<ActionDocNoResult> {
     const supabase = await createClient()
     try {
-        return await computeNextDocNoWithClient(supabase, schoolId, subdepartmentId, docDate)
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบข้อมูลสถานศึกษา' }
+
+        return await computeNextDocNoWithClient(supabase, targetSchoolId, subdepartmentId, docDate)
     } catch (error: unknown) {
         return { success: false, error: getErrorMessage(error, 'ไม่สามารถออกเลขที่บันทึกข้อความได้') }
     }
@@ -307,15 +381,8 @@ export async function getBankWithdrawalSetup(): Promise<ActionSetupResult> {
     const supabase = await createClient()
     const warnings: string[] = []
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('*')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [
             settingsRes,
@@ -333,7 +400,7 @@ export async function getBankWithdrawalSetup(): Promise<ActionSetupResult> {
             supabase
                 .schema('core')
                 .from('school_settings')
-                .select('educational_service_area')
+                .select('school_name, educational_service_area, address')
                 .eq('school_id', school.id)
                 .maybeSingle(),
             supabase
@@ -341,7 +408,7 @@ export async function getBankWithdrawalSetup(): Promise<ActionSetupResult> {
                 .from('departments')
                 .select('*')
                 .eq('school_id', school.id),
-            // ใช้ select('*') และไม่กรอง is_active ใน SQL เพื่อรองรับทุกเวอร์ชันของตาราง
+            // ใช้ select('*') และกรอง is_active ในโค้ดเพื่อรองรับทุกเวอร์ชันของตาราง
             supabase
                 .schema('core')
                 .from('bank_accounts')
@@ -451,10 +518,10 @@ export async function getBankWithdrawalSetup(): Promise<ActionSetupResult> {
 
         const [activitiesRes, projectsRes] = await Promise.all([
             activityIds.length > 0
-                ? supabase.schema('core').from('activities').select('*').in('id', activityIds)
+                ? supabase.schema('core').from('activities').select('*').eq('school_id', school.id).in('id', activityIds)
                 : Promise.resolve({ data: [] as any[], error: null }),
             projectIds.length > 0
-                ? supabase.schema('core').from('projects').select('*').in('id', projectIds)
+                ? supabase.schema('core').from('projects').select('*').eq('school_id', school.id).in('id', projectIds)
                 : Promise.resolve({ data: [] as any[], error: null })
         ])
 
@@ -650,7 +717,9 @@ export async function getBankWithdrawalSetup(): Promise<ActionSetupResult> {
             data: {
                 school: {
                     ...school,
-                    educational_service_area: settingsRes.data?.educational_service_area || ''
+                    name: settingsRes.data?.school_name || school.name,
+                    educational_service_area: settingsRes.data?.educational_service_area || '',
+                    address: school.address || settingsRes.data?.address || ''
                 },
                 departments: uniqueSubDepts,
                 defaultSubdepartmentId,
@@ -683,6 +752,10 @@ export async function saveBankWithdrawalMemo(
 ): Promise<ActionSaveMemoResult> {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
+        const targetSchoolId = currentSchool.id
         const fiscalYear = getThaiFiscalYear(payload.memo_date)
         const cleanItems = (payload.items || [])
             .map(i => ({
@@ -736,7 +809,7 @@ export async function saveBankWithdrawalMemo(
         if (!payload.id && payload.origin_subdepartment_id) {
             const nextRes = await computeNextDocNoWithClient(
                 supabase,
-                payload.schoolId,
+                targetSchoolId,
                 payload.origin_subdepartment_id,
                 payload.memo_date
             )
@@ -778,6 +851,7 @@ export async function saveBankWithdrawalMemo(
                     updated_at: new Date().toISOString()
                 })
                 .eq('id', payload.id)
+                .eq('school_id', targetSchoolId)
                 .select('*')
                 .single()
 
@@ -790,13 +864,14 @@ export async function saveBankWithdrawalMemo(
                 }
             }
 
+            revalidateWithdrawalPaths()
             return { success: true, record: data }
         } else {
             const { data, error } = await supabase
                 .schema('core')
                 .from('finance_approval_memos')
                 .insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     fiscal_year: fiscalYear,
                     memo_type: 'BANK_WITHDRAWAL',
                     memo_no: finalMemoNo || null,
@@ -815,7 +890,7 @@ export async function saveBankWithdrawalMemo(
 
             if (pendingDocLog && finalMemoNo) {
                 await supabase.schema('core').from('department_doc_logs').insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     department_id: pendingDocLog.department_id,
                     fiscal_year: pendingDocLog.fiscal_year,
                     doc_prefix: pendingDocLog.doc_prefix,
@@ -826,6 +901,7 @@ export async function saveBankWithdrawalMemo(
                 })
             }
 
+            revalidateWithdrawalPaths()
             return { success: true, record: data }
         }
     } catch (error: unknown) {
@@ -840,11 +916,15 @@ export async function saveBankWithdrawalMemo(
 export async function postBankWithdrawalToLedger(memoId: string): Promise<ActionPostLedgerResult> {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: memo, error: memoErr } = await supabase
             .schema('core')
             .from('finance_approval_memos')
             .select('*')
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (memoErr || !memo) return { success: false, error: 'ไม่พบบันทึกขออนุมัติถอนเงิน' }
@@ -854,28 +934,6 @@ export async function postBankWithdrawalToLedger(memoId: string): Promise<Action
         const reserves: Record<string, BankReserveConfig> = memoData.reserves || {}
         const officerName = String(memoData.signatories?.finance_officer_name || '').trim()
         const oldLinkedIds: string[] = Array.isArray(memo.linked_tx_ids) ? memo.linked_tx_ids : []
-
-        let earliestAffectedDate: string = memo.memo_date
-        if (oldLinkedIds.length > 0) {
-            const { data: oldTxs } = await supabase
-                .schema('core')
-                .from('financial_transactions')
-                .select('id, trans_date')
-                .in('id', oldLinkedIds)
-
-            ;(oldTxs || []).forEach((t: any) => {
-                if (t.trans_date && t.trans_date < earliestAffectedDate) {
-                    earliestAffectedDate = t.trans_date
-                }
-            })
-
-            const { error: delErr } = await supabase
-                .schema('core')
-                .from('financial_transactions')
-                .delete()
-                .in('id', oldLinkedIds)
-            if (delErr) throw delErr
-        }
 
         const groupedMap = new Map<string, {
             bank_account_id: string
@@ -931,6 +989,34 @@ export async function postBankWithdrawalToLedger(memoId: string): Promise<Action
             related_person: officerName || 'เจ้าหน้าที่การเงิน'
         }))
 
+        if (newTxPayloads.length === 0) {
+            return { success: false, error: 'ไม่พบรายการขอถอนเงินที่มียอดเงินมากกว่า 0 บาท' }
+        }
+
+        let earliestAffectedDate: string = memo.memo_date
+        if (oldLinkedIds.length > 0) {
+            const { data: oldTxs } = await supabase
+                .schema('core')
+                .from('financial_transactions')
+                .select('id, trans_date')
+                .eq('school_id', currentSchool.id)
+                .in('id', oldLinkedIds)
+
+            ;(oldTxs || []).forEach((t: any) => {
+                if (t.trans_date && t.trans_date < earliestAffectedDate) {
+                    earliestAffectedDate = t.trans_date
+                }
+            })
+
+            const { error: delErr } = await supabase
+                .schema('core')
+                .from('financial_transactions')
+                .delete()
+                .eq('school_id', currentSchool.id)
+                .in('id', oldLinkedIds)
+            if (delErr) throw delErr
+        }
+
         const { data: insertedTxs, error: insErr } = await supabase
             .schema('core')
             .from('financial_transactions')
@@ -951,10 +1037,12 @@ export async function postBankWithdrawalToLedger(memoId: string): Promise<Action
                 updated_at: new Date().toISOString()
             })
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
 
         if (updErr) throw updErr
 
         await cascadeRecalculateReports(supabase, memo.school_id, earliestAffectedDate)
+        revalidateWithdrawalPaths()
 
         return { success: true, linkedCount: newLinkedIds.length }
     } catch (error: unknown) {
@@ -969,11 +1057,15 @@ export async function postBankWithdrawalToLedger(memoId: string): Promise<Action
 export async function deleteBankWithdrawalMemo(memoId: string): Promise<ActionDeleteMemoResult> {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: memo, error: fetchErr } = await supabase
             .schema('core')
             .from('finance_approval_memos')
             .select('id, school_id, memo_date, linked_tx_ids')
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (fetchErr || !memo) return { success: false, error: 'ไม่พบข้อมูลบันทึกที่ต้องการลบ' }
@@ -984,6 +1076,7 @@ export async function deleteBankWithdrawalMemo(memoId: string): Promise<ActionDe
                 .schema('core')
                 .from('financial_transactions')
                 .delete()
+                .eq('school_id', currentSchool.id)
                 .in('id', linkedIds)
             if (delTxErr) throw delTxErr
         }
@@ -993,12 +1086,14 @@ export async function deleteBankWithdrawalMemo(memoId: string): Promise<ActionDe
             .from('finance_approval_memos')
             .delete()
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
         if (delMemoErr) throw delMemoErr
 
         if (linkedIds.length > 0) {
             await cascadeRecalculateReports(supabase, memo.school_id, memo.memo_date)
         }
 
+        revalidateWithdrawalPaths()
         return { success: true }
     } catch (error: unknown) {
         return { success: false, error: getErrorMessage(error, 'ไม่สามารถลบบันทึกได้') }

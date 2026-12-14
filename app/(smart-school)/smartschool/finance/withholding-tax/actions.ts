@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 import { getSchoolSignatoryContext, type SchoolSignatoryContext } from '../signatoryActions'
 import { generateDailyReportForDate } from '../daily-report/actions'
@@ -70,7 +71,7 @@ export interface AutoDocNoInfo {
 }
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
 
 function round2(val: unknown): number {
@@ -91,6 +92,76 @@ function getThaiFiscalYear(dateStr?: string | null): number {
     }
     const d = new Date()
     return (d.getMonth() >= 9 ? d.getFullYear() + 1 : d.getFullYear()) + 543
+}
+
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(supabase: any) {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool || null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school || null
+}
+
+function revalidateTaxPaths() {
+    revalidatePath('/smartschool/finance/withholding-tax')
+    revalidatePath('/smartschool/finance/daily-report')
+    revalidatePath('/smartschool/finance/cashbook')
+    revalidatePath('/smartschool/finance/ledgers')
+    revalidatePath('/smartschool/finance/bank-ledgers')
+    revalidatePath('/smartschool/finance/monthly-balance')
+    revalidatePath('/smartschool/finance/transactions')
 }
 
 function detectTaxFormType(name: string): TaxFormType {
@@ -197,7 +268,11 @@ async function computeNextDocNo(
 export async function getNextTaxDocNo(schoolId: string, subdepartmentId: string, docDate?: string) {
     const supabase = await createClient()
     try {
-        return await computeNextDocNo(supabase, schoolId, subdepartmentId, docDate)
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+
+        return await computeNextDocNo(supabase, targetSchoolId, subdepartmentId, docDate)
     } catch (error: any) {
         return { success: false, error: error.message }
     }
@@ -226,15 +301,8 @@ export async function getWithholdingTaxSetup(fiscalYearFilter?: number) {
     const supabase = await createClient()
     const warnings: string[] = []
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('*')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const targetFY = fiscalYearFilter || getThaiFiscalYear()
 
@@ -251,7 +319,7 @@ export async function getWithholdingTaxSetup(fiscalYearFilter?: number) {
             supabase
                 .schema('core')
                 .from('school_settings')
-                .select('educational_service_area')
+                .select('school_name, educational_service_area, address')
                 .eq('school_id', school.id)
                 .maybeSingle(),
             supabase
@@ -332,7 +400,11 @@ export async function getWithholdingTaxSetup(fiscalYearFilter?: number) {
                 return kws.some(k => text.includes(k))
             })
 
-        const defaultSubDept = findSubDept(['งานการเงิน', 'การเงิน']) || findSubDept(['งบประมาณ', 'งปม']) || uniqueSubDepts[0] || null
+        const defaultSubDept =
+            findSubDept(['งานการเงิน', 'การเงิน']) ||
+            findSubDept(['งบประมาณ', 'งปม']) ||
+            uniqueSubDepts[0] ||
+            null
         const defaultSubdepartmentId = defaultSubDept ? String(defaultSubDept.subdepartment_id) : ''
 
         let autoDocInfo: AutoDocNoInfo | null = null
@@ -355,7 +427,9 @@ export async function getWithholdingTaxSetup(fiscalYearFilter?: number) {
             data: {
                 school: {
                     ...school,
-                    educational_service_area: settingsRes.data?.educational_service_area || ''
+                    name: settingsRes.data?.school_name || school.name,
+                    educational_service_area: settingsRes.data?.educational_service_area || '',
+                    address: school.address || settingsRes.data?.address || ''
                 },
                 departments: uniqueSubDepts,
                 defaultSubdepartmentId,
@@ -384,12 +458,16 @@ export async function getWithholdingTaxSetup(fiscalYearFilter?: number) {
 export async function syncTaxFromLedger(schoolId: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const [txRes, existingRes, payTxRes] = await Promise.all([
             supabase
                 .schema('core')
                 .from('financial_transactions')
                 .select('*')
-                .eq('school_id', schoolId)
+                .eq('school_id', targetSchoolId)
                 .eq('trans_type', 'รับเงินภาษีหัก ณ ที่จ่าย')
                 .order('trans_date', { ascending: true })
                 .order('created_at', { ascending: true }),
@@ -397,13 +475,13 @@ export async function syncTaxFromLedger(schoolId: string) {
                 .schema('core')
                 .from('withholding_tax_registry')
                 .select('ref_transaction_id, fiscal_year, running_no')
-                .eq('school_id', schoolId),
+                .eq('school_id', targetSchoolId),
             supabase
                 .schema('core')
                 .from('financial_transactions')
                 .select('id, trans_date, doc_no, fund_type, sub_item, purpose, related_person, amount')
-                .eq('school_id', schoolId)
-                .in('trans_type', ['จ่ายเงินสด', 'จ่ายจากบัญชีธนาคาร', 'โอนเงินจ่ายจากธนาคาร'])
+                .eq('school_id', targetSchoolId)
+                .in('trans_type', ['จ่ายเงินสด', 'จ่ายเงินโอน', 'จ่ายเช็ค', 'จ่ายจากบัญชีธนาคาร', 'โอนเงินจ่ายจากธนาคาร'])
         ])
 
         if (txRes.error) throw txRes.error
@@ -434,11 +512,17 @@ export async function syncTaxFromLedger(schoolId: string) {
 
             const matchedPay = paymentTxs.find((p: any) => {
                 if (tx.doc_no && p.doc_no && String(tx.doc_no).trim() === String(p.doc_no).trim()) return true
-                if (p.trans_date === tx.trans_date && rawPerson && String(p.related_person || '').includes(rawPerson)) return true
+                if (p.trans_date === tx.trans_date && rawPerson && String(p.related_person || '').includes(rawPerson)) {
+                    return true
+                }
                 return false
             })
 
-            const payeeName = rawPerson || String(matchedPay?.related_person || '').trim() || cleanedFromPurpose || 'ไม่ระบุผู้ขาย/ผู้รับจ้าง'
+            const payeeName =
+                rawPerson ||
+                String(matchedPay?.related_person || '').trim() ||
+                cleanedFromPurpose ||
+                'ไม่ระบุผู้ขาย/ผู้รับจ้าง'
             const purchaseDesc =
                 String(matchedPay?.purpose || matchedPay?.sub_item || '').trim() ||
                 cleanedFromPurpose ||
@@ -452,7 +536,7 @@ export async function syncTaxFromLedger(schoolId: string) {
             const baseAmt = matchedPay ? round2(matchedPay.amount) : round2(taxAmt * 100)
 
             return {
-                school_id: schoolId,
+                school_id: targetSchoolId,
                 fiscal_year: fy,
                 running_no: nextRun,
                 tax_date: tx.trans_date,
@@ -476,6 +560,7 @@ export async function syncTaxFromLedger(schoolId: string) {
             .insert(inserts)
         if (insErr) throw insErr
 
+        revalidateTaxPaths()
         return {
             success: true,
             importedCount: inserts.length,
@@ -493,6 +578,10 @@ export async function syncTaxFromLedger(schoolId: string) {
 export async function saveTaxRecord(input: TaxRecordInput) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || input.schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const fy = getThaiFiscalYear(input.tax_date)
         const taxAmt = round2(input.tax_amount)
         const baseAmt = round2(input.base_amount)
@@ -508,6 +597,7 @@ export async function saveTaxRecord(input: TaxRecordInput) {
                 .from('withholding_tax_registry')
                 .select('fiscal_year, running_no, tax_doc_no')
                 .eq('id', input.id)
+                .eq('school_id', targetSchoolId)
                 .single()
             if (exErr) throw exErr
 
@@ -517,7 +607,7 @@ export async function saveTaxRecord(input: TaxRecordInput) {
                     .schema('core')
                     .from('withholding_tax_registry')
                     .select('running_no')
-                    .eq('school_id', input.schoolId)
+                    .eq('school_id', targetSchoolId)
                     .eq('fiscal_year', fy)
                     .order('running_no', { ascending: false })
                     .limit(1)
@@ -546,17 +636,19 @@ export async function saveTaxRecord(input: TaxRecordInput) {
                     updated_at: new Date().toISOString()
                 })
                 .eq('id', input.id)
+                .eq('school_id', targetSchoolId)
                 .select('*')
                 .single()
 
             if (error) throw error
+            revalidateTaxPaths()
             return { success: true, record: normalizeRegistryRow(data) }
         } else {
             const { data: lastRec } = await supabase
                 .schema('core')
                 .from('withholding_tax_registry')
                 .select('running_no')
-                .eq('school_id', input.schoolId)
+                .eq('school_id', targetSchoolId)
                 .eq('fiscal_year', fy)
                 .order('running_no', { ascending: false })
                 .limit(1)
@@ -569,7 +661,7 @@ export async function saveTaxRecord(input: TaxRecordInput) {
                 .schema('core')
                 .from('withholding_tax_registry')
                 .insert({
-                    school_id: input.schoolId,
+                    school_id: targetSchoolId,
                     fiscal_year: fy,
                     running_no: nextRunning,
                     tax_date: input.tax_date,
@@ -589,6 +681,7 @@ export async function saveTaxRecord(input: TaxRecordInput) {
                 .single()
 
             if (error) throw error
+            revalidateTaxPaths()
             return { success: true, record: normalizeRegistryRow(data) }
         }
     } catch (error: any) {
@@ -599,14 +692,22 @@ export async function saveTaxRecord(input: TaxRecordInput) {
 export async function deleteTaxRecord(id: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: rec } = await supabase
             .schema('core')
             .from('withholding_tax_registry')
             .select('status, remit_date, remit_memo_no')
             .eq('id', id)
+            .eq('school_id', currentSchool.id)
             .maybeSingle()
 
-        if (rec?.status === 'REMITTED' || rec?.remit_date) {
+        if (!rec) {
+            return { success: false, error: 'ไม่พบรายการในทะเบียนหักภาษี' }
+        }
+
+        if (rec.status === 'REMITTED' || rec.remit_date) {
             return {
                 success: false,
                 error: `รายการนี้นำส่งแล้ว (${rec.remit_memo_no || 'ลงวันที่นำส่งไว้แล้ว'}) กรุณายกเลิก/ลบบันทึกนำส่งก่อนจึงจะลบได้`
@@ -618,7 +719,10 @@ export async function deleteTaxRecord(id: string) {
             .from('withholding_tax_registry')
             .delete()
             .eq('id', id)
+            .eq('school_id', currentSchool.id)
         if (error) throw error
+
+        revalidateTaxPaths()
         return { success: true }
     } catch (error: any) {
         return { success: false, error: error.message }
@@ -632,14 +736,23 @@ export async function deleteTaxRecord(id: string) {
 export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || payload.schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         if (!payload.record_ids || payload.record_ids.length === 0) {
             return { success: false, error: 'กรุณาติ๊กเลือกรายการภาษีที่จะนำส่งอย่างน้อย 1 รายการ' }
+        }
+
+        if (payload.pay_channel === 'BANK' && !payload.bank_account_id) {
+            return { success: false, error: 'กรุณาเลือกบัญชีเงินฝากธนาคารที่ใช้นำส่งภาษี' }
         }
 
         const { data: rawRecords, error: selErr } = await supabase
             .schema('core')
             .from('withholding_tax_registry')
             .select('*')
+            .eq('school_id', targetSchoolId)
             .in('id', payload.record_ids)
             .order('running_no', { ascending: true })
 
@@ -656,7 +769,12 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
         let pendingDocLog: AutoDocNoInfo | null = null
 
         if (!payload.id && payload.origin_subdepartment_id) {
-            const nextRes = await computeNextDocNo(supabase, payload.schoolId, payload.origin_subdepartment_id, payload.memo_date)
+            const nextRes = await computeNextDocNo(
+                supabase,
+                targetSchoolId,
+                payload.origin_subdepartment_id,
+                payload.memo_date
+            )
             if (nextRes.success && nextRes.data) {
                 if (!finalMemoNo) finalMemoNo = nextRes.data.full_doc_no
                 pendingDocLog = nextRes.data
@@ -665,11 +783,11 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
 
         const memoData = {
             origin_subdepartment_id: payload.origin_subdepartment_id || '',
-            record_ids: payload.record_ids,
+            record_ids: selectedRecords.map((r: any) => r.id),
             remit_date: payload.remit_date || payload.memo_date,
             rd_receipt_no: payload.rd_receipt_no?.trim() || '',
             pay_channel: payload.pay_channel,
-            bank_account_id: payload.bank_account_id || '',
+            bank_account_id: payload.pay_channel === 'BANK' ? (payload.bank_account_id || '') : '',
             ledger_fund_type: payload.ledger_fund_type || 'เงินภาษีหัก ณ ที่จ่าย',
             signatories: payload.signatories,
             show_detail_in_memo: Boolean(payload.show_detail_in_memo),
@@ -700,6 +818,7 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
                     updated_at: new Date().toISOString()
                 })
                 .eq('id', payload.id)
+                .eq('school_id', targetSchoolId)
                 .select('*')
                 .single()
 
@@ -710,13 +829,14 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
                 if (!syncRes.success) return syncRes
             }
 
+            revalidateTaxPaths()
             return { success: true, record: data }
         } else {
             const { data, error } = await supabase
                 .schema('core')
                 .from('finance_approval_memos')
                 .insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     fiscal_year: fiscalYear,
                     memo_type: 'TAX_REMIT',
                     memo_no: finalMemoNo || null,
@@ -734,7 +854,7 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
 
             if (pendingDocLog && finalMemoNo) {
                 await supabase.schema('core').from('department_doc_logs').insert({
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     department_id: pendingDocLog.department_id,
                     fiscal_year: pendingDocLog.fiscal_year,
                     doc_prefix: pendingDocLog.doc_prefix,
@@ -745,6 +865,7 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
                 })
             }
 
+            revalidateTaxPaths()
             return { success: true, record: data }
         }
     } catch (error: any) {
@@ -759,11 +880,15 @@ export async function saveTaxRemitMemo(payload: TaxRemitMemoPayload) {
 export async function postTaxRemittanceToLedger(memoId: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: memo, error: memoErr } = await supabase
             .schema('core')
             .from('finance_approval_memos')
             .select('*')
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (memoErr || !memo) return { success: false, error: 'ไม่พบบันทึกขออนุมัตินำส่งภาษี' }
@@ -776,8 +901,26 @@ export async function postTaxRemittanceToLedger(memoId: string) {
         const rdReceiptNo: string = String(md.rd_receipt_no || '').trim()
         const payChannel: 'CASH' | 'BANK' = md.pay_channel === 'BANK' ? 'BANK' : 'CASH'
         const bankAccountId: string | null = payChannel === 'BANK' && md.bank_account_id ? md.bank_account_id : null
+
+        if (payChannel === 'BANK' && !bankAccountId) {
+            return { success: false, error: 'กรุณาระบุบัญชีเงินฝากธนาคารที่ใช้นำส่งภาษีก่อนยืนยันลงบัญชี' }
+        }
+
         const ledgerFundType: string = String(md.ledger_fund_type || 'เงินภาษีหัก ณ ที่จ่าย').trim()
         const oldLinkedIds: string[] = Array.isArray(memo.linked_tx_ids) ? memo.linked_tx_ids : []
+
+        const { data: records, error: recErr } = await supabase
+            .schema('core')
+            .from('withholding_tax_registry')
+            .select('*')
+            .eq('school_id', currentSchool.id)
+            .in('id', recordIds)
+            .order('running_no', { ascending: true })
+        if (recErr) throw recErr
+
+        if (!records || records.length === 0) {
+            return { success: false, error: 'ไม่พบรายการภาษีในทะเบียนที่ตรงกับบันทึกนี้' }
+        }
 
         let earliestAffectedDate: string = remitDate
 
@@ -786,6 +929,7 @@ export async function postTaxRemittanceToLedger(memoId: string) {
                 .schema('core')
                 .from('financial_transactions')
                 .select('id, trans_date')
+                .eq('school_id', currentSchool.id)
                 .in('id', oldLinkedIds)
 
             ;(oldTxs || []).forEach((t: any) => {
@@ -796,6 +940,7 @@ export async function postTaxRemittanceToLedger(memoId: string) {
                 .schema('core')
                 .from('financial_transactions')
                 .delete()
+                .eq('school_id', currentSchool.id)
                 .in('id', oldLinkedIds)
             if (delTxErr) throw delTxErr
         }
@@ -809,22 +954,16 @@ export async function postTaxRemittanceToLedger(memoId: string) {
                 remit_date: null,
                 remit_memo_id: null,
                 remit_memo_no: null,
+                rd_receipt_no: null,
                 remit_tx_id: null,
                 updated_at: new Date().toISOString()
             })
+            .eq('school_id', currentSchool.id)
             .eq('remit_memo_id', memoId)
 
-        const { data: records, error: recErr } = await supabase
-            .schema('core')
-            .from('withholding_tax_registry')
-            .select('*')
-            .in('id', recordIds)
-            .order('running_no', { ascending: true })
-        if (recErr) throw recErr
-
-        const totalTax = round2((records || []).reduce((s: number, r: any) => s + Number(r.amount || 0), 0))
-        const certSummary = (records || []).map((r: any) => r.tax_doc_no).slice(0, 5).join(', ')
-        const moreLabel = (records || []).length > 5 ? ` และอื่น ๆ (${records!.length} รายการ)` : ''
+        const totalTax = round2(records.reduce((s: number, r: any) => s + Number(r.amount || 0), 0))
+        const certSummary = records.map((r: any) => r.tax_doc_no).slice(0, 5).join(', ')
+        const moreLabel = records.length > 5 ? ` และอื่น ๆ (${records.length} รายการ)` : ''
 
         const { data: insertedTx, error: insTxErr } = await supabase
             .schema('core')
@@ -834,15 +973,16 @@ export async function postTaxRemittanceToLedger(memoId: string) {
                 fiscal_year: getThaiFiscalYear(remitDate),
                 trans_date: remitDate,
                 doc_no: rdReceiptNo || memo.memo_no || `ภส.${memo.fiscal_year}`,
-                trans_category: 'EXPENSE',
-                trans_type: payChannel === 'BANK' ? 'จ่ายจากบัญชีธนาคาร' : 'จ่ายเงินสด',
+                trans_category: 'PAYMENT',
+                trans_type: payChannel === 'BANK' ? 'จ่ายเงินโอน' : 'จ่ายเงินสด',
                 sub_item: 'นำส่งเงินภาษีหัก ณ ที่จ่าย',
                 purpose: `นำส่งเงินภาษีหัก ณ ที่จ่าย (${certSummary}${moreLabel})`,
                 fund_type: ledgerFundType,
                 bank_account_id: bankAccountId,
                 amount: totalTax,
                 evidence_type: rdReceiptNo ? 'ใบเสร็จรับเงินกรมสรรพากร' : 'บันทึกข้อความขออนุมัตินำส่งภาษี',
-                related_person: 'สำนักงานสรรพากรพื้นที่'
+                related_person: 'สำนักงานสรรพากรพื้นที่',
+                affects_cashbook: true
             })
             .select('id')
             .single()
@@ -861,6 +1001,7 @@ export async function postTaxRemittanceToLedger(memoId: string) {
                 remit_tx_id: insertedTx.id,
                 updated_at: new Date().toISOString()
             })
+            .eq('school_id', currentSchool.id)
             .in('id', recordIds)
         if (updTaxErr) throw updTaxErr
 
@@ -875,11 +1016,13 @@ export async function postTaxRemittanceToLedger(memoId: string) {
                 updated_at: new Date().toISOString()
             })
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
         if (updMemoErr) throw updMemoErr
 
         await cascadeRecalculateReports(supabase, memo.school_id, earliestAffectedDate)
+        revalidateTaxPaths()
 
-        return { success: true, remittedCount: (records || []).length, totalTax }
+        return { success: true, remittedCount: records.length, totalTax }
     } catch (error: any) {
         return { success: false, error: error.message }
     }
@@ -892,11 +1035,15 @@ export async function postTaxRemittanceToLedger(memoId: string) {
 export async function deleteTaxRemitMemo(memoId: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: memo, error: fetchErr } = await supabase
             .schema('core')
             .from('finance_approval_memos')
             .select('id, school_id, memo_date, memo_data, linked_tx_ids')
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (fetchErr || !memo) return { success: false, error: 'ไม่พบข้อมูลบันทึกที่ต้องการลบ' }
@@ -912,9 +1059,11 @@ export async function deleteTaxRemitMemo(memoId: string) {
                 remit_date: null,
                 remit_memo_id: null,
                 remit_memo_no: null,
+                rd_receipt_no: null,
                 remit_tx_id: null,
                 updated_at: new Date().toISOString()
             })
+            .eq('school_id', currentSchool.id)
             .eq('remit_memo_id', memoId)
 
         if (linkedIds.length > 0) {
@@ -922,6 +1071,7 @@ export async function deleteTaxRemitMemo(memoId: string) {
                 .schema('core')
                 .from('financial_transactions')
                 .delete()
+                .eq('school_id', currentSchool.id)
                 .in('id', linkedIds)
             if (delTxErr) throw delTxErr
         }
@@ -931,12 +1081,14 @@ export async function deleteTaxRemitMemo(memoId: string) {
             .from('finance_approval_memos')
             .delete()
             .eq('id', memoId)
+            .eq('school_id', currentSchool.id)
         if (delMemoErr) throw delMemoErr
 
         if (linkedIds.length > 0) {
             await cascadeRecalculateReports(supabase, memo.school_id, affectDate)
         }
 
+        revalidateTaxPaths()
         return { success: true }
     } catch (error: any) {
         return { success: false, error: error.message }

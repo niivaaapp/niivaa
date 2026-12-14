@@ -32,6 +32,10 @@ export interface SmartSchoolUserContext {
     } | null
 }
 
+function escapeIlikePattern(val: string): string {
+    return val.replace(/[\\%_]/g, '\\$&')
+}
+
 /** แปลงค่า system_role เดิม (Admin/HR/Finance/User) และค่าใหม่ ให้เป็นชุด RolePresetCode */
 function mapSystemRoleToPresets(systemRole?: string | null): {
     presets: RolePresetCode[]
@@ -63,7 +67,11 @@ function mapSystemRoleToPresets(systemRole?: string | null): {
                 label: 'เจ้าหน้าที่การเงิน / พัสดุ'
             }
         case 'procurement':
-            return { presets: ['PROCUREMENT_OFFICER'], primaryRole: 'PROCUREMENT_OFFICER', label: ROLE_PRESETS.PROCUREMENT_OFFICER.label }
+            return {
+                presets: ['PROCUREMENT_OFFICER'],
+                primaryRole: 'PROCUREMENT_OFFICER',
+                label: ROLE_PRESETS.PROCUREMENT_OFFICER.label
+            }
         case 'plan':
         case 'planning':
             return { presets: ['PLAN_OFFICER'], primaryRole: 'PLAN_OFFICER', label: ROLE_PRESETS.PLAN_OFFICER.label }
@@ -75,11 +83,12 @@ function mapSystemRoleToPresets(systemRole?: string | null): {
 
 export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContext> {
     const supabase = await createClient()
+    const isDev = process.env.NODE_ENV !== 'production'
 
     const { data: authData } = await supabase.auth.getUser()
     const authUser = authData?.user || null
 
-    // 1. ค้นหาข้อมูลพนักงานที่ผูกกับบัญชีที่ล็อกอิน (ใช้ select('*') เพื่อให้ปลอดภัยทั้งก่อนและหลังเพิ่มคอลัมน์ custom_permissions)
+    // 1. ค้นหาข้อมูลพนักงานที่ผูกกับบัญชีที่ล็อกอิน (เรียง ACTIVE ขึ้นก่อน และใส่ limit(1) ป้องกัน Error กรณีมีหลายแถว)
     let employee: any = null
     if (authUser) {
         const { data: empByUid } = await supabase
@@ -87,6 +96,8 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
             .from('employees')
             .select('*')
             .eq('user_id', authUser.id)
+            .order('account_status', { ascending: true })
+            .limit(1)
             .maybeSingle()
 
         employee = empByUid || null
@@ -96,38 +107,64 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
                 .schema('core')
                 .from('employees')
                 .select('*')
-                .ilike('email', authUser.email)
+                .ilike('email', escapeIlikePattern(authUser.email.trim()))
+                .order('account_status', { ascending: true })
                 .limit(1)
                 .maybeSingle()
             employee = empByEmail || null
         }
     }
 
-    // 2. ตรวจว่าเป็นเจ้าของ Workspace (ผู้สมัครตั้งค่าโรงเรียนคนแรก) หรือไม่
-    let isWorkspaceOwner = false
+    // 2. ตรวจสอบความเป็นเจ้าของโรงเรียน (core.schools.owner_id) และ SmartSchool Workspace
+    let ownedSchoolRow: any = null
+    let hasSmartSchoolWorkspace = false
     let workspaceLogo = ''
-    if (authUser) {
-        const { data: ownedWorkspaces } = await supabase
-            .from('workspaces')
-            .select('id, service_code, workspace_name, logo_url')
-            .eq('owner_id', authUser.id)
 
-        if (ownedWorkspaces && ownedWorkspaces.length > 0) {
-            isWorkspaceOwner = true
-            const smartWs = ownedWorkspaces.find(w =>
-                String(w.service_code || '').toLowerCase().includes('school')
-            )
-            workspaceLogo = smartWs?.logo_url || ownedWorkspaces[0]?.logo_url || ''
+    if (authUser) {
+        const [ownedSchoolRes, ownedWorkspacesRes] = await Promise.all([
+            supabase
+                .schema('core')
+                .from('schools')
+                .select('*')
+                .eq('owner_id', authUser.id)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle(),
+            supabase
+                .from('workspaces')
+                .select('id, service_code, workspace_name, logo_url')
+                .eq('owner_id', authUser.id)
+        ])
+
+        ownedSchoolRow = ownedSchoolRes.data || null
+
+        const smartWorkspaces = (ownedWorkspacesRes.data || []).filter((w: any) =>
+            String(w.service_code || '').toLowerCase().includes('school')
+        )
+        if (smartWorkspaces.length > 0) {
+            hasSmartSchoolWorkspace = true
+            workspaceLogo = smartWorkspaces[0]?.logo_url || ''
         }
     }
 
-    // 3. โหลดข้อมูลโรงเรียนและ school_settings
+    // 3. โหลดข้อมูลโรงเรียนและ school_settings ตามสิทธิ์จริงของผู้ใช้ (Multi-Tenant Isolation)
     let schoolRow: any = null
     if (employee?.school_id) {
-        const { data } = await supabase.schema('core').from('schools').select('*').eq('id', employee.school_id).maybeSingle()
-        schoolRow = data
+        const { data } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('id', employee.school_id)
+            .maybeSingle()
+        schoolRow = data || null
     }
-    if (!schoolRow) {
+
+    if (!schoolRow && ownedSchoolRow) {
+        schoolRow = ownedSchoolRow
+    }
+
+    // ใช้ fallback .limit(1) เฉพาะโหมดพัฒนา (Development) เท่านั้น เพื่อไม่ให้ข้อมูลโรงเรียนรั่วไหลใน Production
+    if (!schoolRow && isDev) {
         const { data } = await supabase.schema('core').from('schools').select('*').limit(1)
         schoolRow = data?.[0] || null
     }
@@ -156,8 +193,14 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
           }
         : null
 
+    const isOwnerOfCurrentSchool = Boolean(
+        authUser &&
+            ((schoolRow?.owner_id && schoolRow.owner_id === authUser.id) ||
+                (!schoolRow && hasSmartSchoolWorkspace))
+    )
+
     // 4. กรณีบัญชีถูกระงับ
-    if (employee && employee.account_status === 'INACTIVE' && !isWorkspaceOwner) {
+    if (employee && employee.account_status === 'INACTIVE' && !isOwnerOfCurrentSchool) {
         return {
             isAuthenticated: true,
             isSuspended: true,
@@ -173,12 +216,12 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
         }
     }
 
-    // 5. กรณีเจ้าของ Workspace หรือพนักงานที่เป็น Admin
+    // 5. กรณีเจ้าของโรงเรียน/Workspace SmartSchool หรือพนักงานที่เป็น Admin
     const isEmpAdmin =
         String(employee?.system_role || '').toLowerCase() === 'admin' ||
         String(employee?.system_role || '').toUpperCase() === 'SCHOOL_ADMIN'
 
-    if (isWorkspaceOwner || isEmpAdmin) {
+    if (isOwnerOfCurrentSchool || isEmpAdmin) {
         const fullName = employee
             ? `${employee.prefix || ''}${employee.first_name || ''} ${employee.last_name || ''}`.trim()
             : authUser?.user_metadata?.full_name || authUser?.email?.split('@')[0] || 'ผู้ดูแลระบบโรงเรียน'
@@ -187,7 +230,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
             isAuthenticated: Boolean(authUser),
             isSuspended: false,
             isAdminOrOwner: true,
-            accessSource: isWorkspaceOwner ? 'OWNER' : 'EMPLOYEE',
+            accessSource: isOwnerOfCurrentSchool ? 'OWNER' : 'EMPLOYEE',
             displayName: fullName,
             positionLabel: employee?.position_title || employee?.role_name || 'ผู้ดูแลระบบสถานศึกษา',
             roleLabel: 'ผู้ดูแลระบบโรงเรียน (Admin)',
@@ -201,11 +244,24 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
     // 6. กรณีพนักงานทั่วไปที่มีแถวใน core.employees
     if (employee) {
         const mapped = mapSystemRoleToPresets(employee.system_role)
-        const customPerms = Array.isArray(employee.custom_permissions) ? employee.custom_permissions : []
+        let customPerms: PermissionKey[] = []
+        if (Array.isArray(employee.custom_permissions)) {
+            customPerms = employee.custom_permissions
+        } else if (typeof employee.custom_permissions === 'string' && employee.custom_permissions.trim()) {
+            try {
+                const parsed = JSON.parse(employee.custom_permissions)
+                if (Array.isArray(parsed)) customPerms = parsed
+            } catch {
+                customPerms = []
+            }
+        }
 
         // ตรวจเพิ่มเติมจาก role_name เผื่อแอดมินตั้งตำแหน่งผู้อำนวยการไว้ใน HR
         const roleText = `${employee.role_name || ''} ${employee.position_title || ''}`
-        const isDirectorByTitle = roleText.includes('ผู้อำนวยการ') && !roleText.includes('รองผู้อำนวยการ')
+        const isDirectorByTitle =
+            roleText.includes('ผู้อำนวยการ') &&
+            !roleText.includes('รองผู้อำนวยการ') &&
+            !roleText.includes('ผู้ช่วยผู้อำนวยการ')
         const effectivePresets: RolePresetCode[] = isDirectorByTitle
             ? Array.from(new Set([...mapped.presets, 'DIRECTOR']))
             : mapped.presets
@@ -232,7 +288,6 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
 
     // 7. กรณีอยู่ระหว่างพัฒนา (ยังไม่ได้ล็อกอินหรือยังไม่มีแถวผูกใน core.employees)
     // บน Development เปิดโหมดผู้ดูแลระบบให้ทดสอบได้เต็มที่ พร้อมแสดงป้ายแจ้งเตือนชัดเจน
-    const isDev = process.env.NODE_ENV !== 'production'
     if (isDev) {
         return {
             isAuthenticated: Boolean(authUser),
@@ -249,7 +304,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
         }
     }
 
-    // Production แต่ล็อกอินแล้วไม่มีแถวใน employees -> ให้สิทธิ์ครูพื้นฐานชั่วคราว
+    // Production แต่ล็อกอินแล้วไม่มีแถวใน employees และไม่ได้เป็นเจ้าของโรงเรียน -> ไม่เปิดเผยข้อมูลโรงเรียนอื่น
     if (authUser) {
         return {
             isAuthenticated: true,
@@ -262,7 +317,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
             roleCode: 'TEACHER',
             email: authUser.email || '',
             permissions: [...ROLE_PRESETS.TEACHER.permissions],
-            school: schoolInfo
+            school: null
         }
     }
 
@@ -277,6 +332,6 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
         roleCode: 'TEACHER',
         email: '',
         permissions: [],
-        school: schoolInfo
+        school: null
     }
 }

@@ -59,7 +59,7 @@ const TUITION_KEYWORDS = [
 ]
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
 
 function round2(val: unknown): number {
@@ -67,6 +67,80 @@ function round2(val: unknown): number {
     if (!Number.isFinite(n)) return 0
     const r = Math.round((n + Number.EPSILON) * 100) / 100
     return Object.is(r, -0) ? 0 : r
+}
+
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(
+    supabase: any
+): Promise<{ id: string; name: string; finance_signatories: any } | null> {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name, finance_signatories')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool?.id
+            ? {
+                  id: ownedSchool.id,
+                  name: ownedSchool.name,
+                  finance_signatories: ownedSchool.finance_signatories || null
+              }
+            : null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('id, name, finance_signatories')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school?.id
+        ? {
+              id: school.id,
+              name: school.name,
+              finance_signatories: school.finance_signatories || null
+          }
+        : null
 }
 
 function getMonthEndDateYMD(fiscalYear: number, month: number): string {
@@ -133,30 +207,34 @@ function inferGroup(name: string, metaMap: Map<string, any>): string {
 export async function getMonthlyBalanceSetup() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name')
-            .limit(1)
-        if (schErr) throw schErr
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const [settingsRes, reportsRes] = await Promise.all([
+            supabase
+                .schema('core')
+                .from('school_settings')
+                .select('school_name')
+                .eq('school_id', school.id)
+                .maybeSingle(),
+            supabase
+                .schema('core')
+                .from('daily_balance_reports')
+                .select('id, report_date, fiscal_year, is_opening_balance, is_verified')
+                .eq('school_id', school.id)
+                .order('report_date', { ascending: false })
+        ])
 
-        const { data: reports, error: repErr } = await supabase
-            .schema('core')
-            .from('daily_balance_reports')
-            .select('id, report_date, fiscal_year, is_opening_balance, is_verified')
-            .eq('school_id', school.id)
-            .order('report_date', { ascending: false })
-
-        if (repErr) throw repErr
+        if (reportsRes.error) throw reportsRes.error
 
         return {
             success: true,
             data: {
-                school,
-                reports: (reports || []) as ReportDateOption[]
+                school: {
+                    id: school.id,
+                    name: settingsRes.data?.school_name || school.name
+                },
+                reports: (reportsRes.data || []) as ReportDateOption[]
             }
         }
     } catch (error: any) {
@@ -175,15 +253,8 @@ export async function getMonthlyFundBalanceReport(params: {
 }) {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name, finance_signatories')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         // ค้นหารายงานเป้าหมาย: จาก reportId โดยตรง หรือรายงานล่าสุดที่ไม่เกินวันสิ้นเดือนที่เลือก
         let targetReport: any = null
@@ -196,7 +267,8 @@ export async function getMonthlyFundBalanceReport(params: {
                 .from('daily_balance_reports')
                 .select('*')
                 .eq('id', params.reportId)
-                .single()
+                .eq('school_id', school.id)
+                .maybeSingle()
             if (error) throw error
             targetReport = data
         } else if (params.fiscalYear && params.month) {
@@ -226,24 +298,31 @@ export async function getMonthlyFundBalanceReport(params: {
             targetReport = data
         }
 
+        const { data: settingsData } = await supabase
+            .schema('core')
+            .from('school_settings')
+            .select('school_name, educational_service_area')
+            .eq('school_id', school.id)
+            .maybeSingle()
+
+        const resolvedSchoolInfo = {
+            ...school,
+            name: settingsData?.school_name || school.name,
+            educational_service_area: settingsData?.educational_service_area || ''
+        }
+
         if (!targetReport) {
             return {
                 success: true,
                 data: {
-                    school,
+                    school: resolvedSchoolInfo,
                     report: null,
                     message: 'ยังไม่พบรายงานเงินคงเหลือประจำวันในช่วงเวลาที่เลือก'
                 }
             }
         }
 
-        const [settingsRes, fundTypesRes, prevMonthReportRes] = await Promise.all([
-            supabase
-                .schema('core')
-                .from('school_settings')
-                .select('educational_service_area')
-                .limit(1)
-                .maybeSingle(),
+        const [fundTypesRes, prevMonthReportRes] = await Promise.all([
             supabase
                 .schema('core')
                 .from('school_fund_types')
@@ -262,6 +341,9 @@ export async function getMonthlyFundBalanceReport(params: {
                 .limit(1)
                 .maybeSingle()
         ])
+
+        if (fundTypesRes.error) throw fundTypesRes.error
+        if (prevMonthReportRes.error) throw prevMonthReportRes.error
 
         const fundMetaMap = new Map<string, any>()
         const sortOrderMap = new Map<string, number>()
@@ -449,14 +531,20 @@ export async function getMonthlyFundBalanceReport(params: {
         const section3Total = round2(treasuryItems.reduce((s, i) => s + i.amount, 0))
         const grandTotalByFund = round2(section1Total + section2Total + section3Total)
 
-        // ยอดเก็บรักษาเงินจริงจากรายงานประจำวัน เพื่อใช้ตรวจสอบสมดุล
+        // ยอดเก็บรักษาเงินจริงจากรายงานประจำวัน เพื่อใช้ตรวจสอบสมดุล (ป้องกันการนับซ้ำบัญชีเงินประกันสัญญา)
         const banks: any[] = targetReport.bank_balances || []
         const loans: any[] = targetReport.outstanding_loans || []
         const cashClosing = round2(targetReport.cash_closing)
         const bankTotal = round2(banks.reduce((s, b) => s + round2(b.closing), 0))
         const loanTotal = round2(loans.reduce((s, l) => s + round2(l.amount), 0))
+
         const guaranteeSum = sumPicked(guaranteePicked)
-        const treasuryDeposit = round2(guaranteeSum.bank_balance)
+        const guaranteeInSchoolBanks = round2(
+            banks
+                .filter((b: any) => String(b.fund_type || '').includes('ประกันสัญญา'))
+                .reduce((s: number, b: any) => s + round2(b.closing), 0)
+        )
+        const treasuryDeposit = round2(Math.max(0, guaranteeSum.bank_balance - guaranteeInSchoolBanks))
         const storageTotal = round2(cashClosing + bankTotal + loanTotal + treasuryDeposit)
 
         // ยอดรวมของงวดก่อนหน้า (สำหรับ KPI บน Dashboard)
@@ -467,10 +555,7 @@ export async function getMonthlyFundBalanceReport(params: {
         return {
             success: true,
             data: {
-                school: {
-                    ...school,
-                    educational_service_area: settingsRes.data?.educational_service_area || ''
-                },
+                school: resolvedSchoolInfo,
                 report: targetReport,
                 prevReportDate: prevMonthReportRes.data?.report_date || null,
                 prevGrandTotal,

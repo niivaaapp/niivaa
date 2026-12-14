@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 
 export type InventoryItemCategory = 'CONSUMABLE' | 'DURABLE' | 'ASSET' | 'SERVICE'
@@ -15,6 +16,10 @@ export interface SyncItemOverride {
     custodian_emp_code?: string
     useful_life_years?: number
 }
+
+// ============================================================================
+// Helpers & Multi-Tenant School Resolver
+// ============================================================================
 
 function getThaiFiscalYear(dateStr?: string | null): number {
     if (dateStr) {
@@ -32,12 +37,82 @@ function getThaiFiscalYear(dateStr?: string | null): number {
 function round2(val: unknown): number {
     const n = Number(val || 0)
     if (!Number.isFinite(n)) return 0
-    return Math.round((n + Number.EPSILON) * 100) / 100
+    const r = Math.round((n + Number.EPSILON) * 100) / 100
+    return Object.is(r, -0) ? 0 : r
 }
 
 function extractTrailingNumber(code?: string | null): number {
     const m = String(code || '').match(/(\d+)$/)
     return m ? Number(m[1]) : 0
+}
+
+function escapeIlikePattern(val: string): string {
+    return val.replace(/[\\%_]/g, '\\$&')
+}
+
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(supabase: any) {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool || null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school || null
+}
+
+function revalidateInventoryPaths() {
+    revalidatePath('/smartschool/inventory')
+    revalidatePath('/smartschool/procurement')
 }
 
 // ============================================================================
@@ -49,11 +124,15 @@ function extractTrailingNumber(code?: string | null): number {
  */
 export async function getSchoolMaterialCatalog(schoolId: string) {
     const supabase = await createClient()
+    const currentSchool = await resolveCurrentSchool(supabase)
+    const targetSchoolId = currentSchool?.id || schoolId
+    if (!targetSchoolId) return { success: false, data: [], error: 'ไม่พบข้อมูลโรงเรียน' }
+
     const { data, error } = await supabase
         .schema('core')
         .from('material_catalog')
         .select('*')
-        .or(`school_id.is.null,school_id.eq.${schoolId}`)
+        .or(`school_id.is.null,school_id.eq.${targetSchoolId}`)
         .order('item_name', { ascending: true })
 
     if (error) return { success: false, data: [], error: error.message }
@@ -74,16 +153,19 @@ export async function accumulateCatalogItemIfNotExists(params: {
     is_frequent_stock?: boolean
 }) {
     const supabase = await createClient()
+    const currentSchool = await resolveCurrentSchool(supabase)
+    const targetSchoolId = currentSchool?.id || params.schoolId
+
     const cleanName = String(params.item_name || '').trim().slice(0, 255)
     const cleanUnit = String(params.unit_name || 'ชิ้น').trim().slice(0, 50)
-    if (!cleanName) return null
+    if (!cleanName || !targetSchoolId) return null
 
     const { data: existingList } = await supabase
         .schema('core')
         .from('material_catalog')
         .select('id, school_id, item_name, unit_name')
-        .or(`school_id.is.null,school_id.eq.${params.schoolId}`)
-        .ilike('item_name', cleanName)
+        .or(`school_id.is.null,school_id.eq.${targetSchoolId}`)
+        .ilike('item_name', escapeIlikePattern(cleanName))
 
     const matched = (existingList || []).find(
         (row: any) =>
@@ -96,7 +178,7 @@ export async function accumulateCatalogItemIfNotExists(params: {
         .schema('core')
         .from('material_catalog')
         .insert({
-            school_id: params.schoolId,
+            school_id: targetSchoolId,
             item_name: cleanName,
             unit_name: cleanUnit,
             category: params.category ? String(params.category).trim().slice(0, 100) : null,
@@ -119,21 +201,24 @@ export async function recalculateMaterialBalance(supabase: any, materialItemId: 
     const { data: logs, error } = await supabase
         .schema('core')
         .from('material_stock_logs')
-        .select('id, qty_in, qty_out')
+        .select('id, movement_type, qty_in, qty_out, balance_qty')
         .eq('material_item_id', materialItemId)
         .order('movement_date', { ascending: true })
+        .order('movement_type', { ascending: true }) // 'IN' มาก่อน 'OUT' ในวันเดียวกัน
         .order('created_at', { ascending: true })
 
     if (error) throw error
 
     let running = 0
     for (const row of logs || []) {
-        running = round2(running + Number(row.qty_in || 0) - Number(row.qty_out || 0))
-        await supabase
-            .schema('core')
-            .from('material_stock_logs')
-            .update({ balance_qty: running })
-            .eq('id', row.id)
+        running = round2(running + round2(row.qty_in) - round2(row.qty_out))
+        if (round2(row.balance_qty) !== running) {
+            await supabase
+                .schema('core')
+                .from('material_stock_logs')
+                .update({ balance_qty: running })
+                .eq('id', row.id)
+        }
     }
 
     await supabase
@@ -157,11 +242,37 @@ export async function syncProcurementToInventory(params: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const [procRes, execRes, itemsRes, reqRes] = await Promise.all([
-            supabase.schema('core').from('procurements').select('*').eq('id', params.procurementId).single(),
-            supabase.schema('core').from('procurement_executions').select('*').eq('procurement_id', params.procurementId).maybeSingle(),
-            supabase.schema('core').from('request_expense_items').select('*').eq('request_id', params.requestId).eq('expense_type', 'MATERIAL').order('seq_no', { ascending: true }),
-            supabase.schema('core').from('activity_requests').select('activity_id').eq('id', params.requestId).single()
+            supabase
+                .schema('core')
+                .from('procurements')
+                .select('*')
+                .eq('id', params.procurementId)
+                .eq('school_id', currentSchool.id)
+                .single(),
+            supabase
+                .schema('core')
+                .from('procurement_executions')
+                .select('*')
+                .eq('procurement_id', params.procurementId)
+                .maybeSingle(),
+            supabase
+                .schema('core')
+                .from('request_expense_items')
+                .select('*')
+                .eq('request_id', params.requestId)
+                .eq('expense_type', 'MATERIAL')
+                .order('seq_no', { ascending: true }),
+            supabase
+                .schema('core')
+                .from('activity_requests')
+                .select('activity_id')
+                .eq('id', params.requestId)
+                .eq('school_id', currentSchool.id)
+                .single()
         ])
 
         if (procRes.error || !procRes.data) return { success: false, error: 'ไม่พบข้อมูลการจัดซื้อจัดจ้าง' }
@@ -169,20 +280,39 @@ export async function syncProcurementToInventory(params: {
 
         const proc = procRes.data
         const exec = execRes.data
-        const schoolId: string = proc.school_id
+        const schoolId: string = currentSchool.id
         const acquiredDate: string = exec.inspection_date || exec.delivery_date || new Date().toISOString().split('T')[0]
         const fiscalYear = getThaiFiscalYear(acquiredDate)
 
         const [actRes, vendorRes, empRes, existingAssetsRes, existingMatsRes] = await Promise.all([
             reqRes.data?.activity_id
-                ? supabase.schema('core').from('activities').select('fund_type').eq('id', reqRes.data.activity_id).maybeSingle()
+                ? supabase
+                      .schema('core')
+                      .from('activities')
+                      .select('fund_type')
+                      .eq('id', reqRes.data.activity_id)
+                      .eq('school_id', schoolId)
+                      .maybeSingle()
                 : Promise.resolve({ data: null }),
             exec.vendor_id
                 ? supabase.schema('core').from('vendors').select('vendor_name').eq('id', exec.vendor_id).maybeSingle()
                 : Promise.resolve({ data: null }),
-            supabase.schema('core').from('employees').select('emp_code, prefix, first_name, last_name').eq('school_id', schoolId),
-            supabase.schema('core').from('fixed_assets').select('asset_class, asset_code').eq('school_id', schoolId).eq('fiscal_year', fiscalYear),
-            supabase.schema('core').from('material_items').select('id, catalog_id, material_code, material_name, unit').eq('school_id', schoolId)
+            supabase
+                .schema('core')
+                .from('employees')
+                .select('emp_code, prefix, first_name, last_name')
+                .eq('school_id', schoolId),
+            supabase
+                .schema('core')
+                .from('fixed_assets')
+                .select('asset_class, asset_code')
+                .eq('school_id', schoolId)
+                .eq('fiscal_year', fiscalYear),
+            supabase
+                .schema('core')
+                .from('material_items')
+                .select('id, catalog_id, material_code, material_name, unit')
+                .eq('school_id', schoolId)
         ])
 
         const fundType = actRes.data?.fund_type || 'เงินอุดหนุนรายหัว'
@@ -220,6 +350,11 @@ export async function syncProcurementToInventory(params: {
             const category = (ov?.item_category || item.item_category || 'CONSUMABLE') as InventoryItemCategory
             let materialItemId = ov?.material_item_id !== undefined ? ov.material_item_id : item.material_item_id
 
+            // ตรวจสอบว่า materialItemId ที่เลือกอยู่ในโรงเรียนนี้จริง
+            if (materialItemId && !schoolMatList.some(m => m.id === materialItemId)) {
+                materialItemId = null
+            }
+
             // สะสมรายการใหม่ที่ไม่ซ้ำเข้า core.material_catalog และผูก catalog_id
             let catalogId: string | null = item.catalog_id || null
             if (!catalogId) {
@@ -230,7 +365,8 @@ export async function syncProcurementToInventory(params: {
                     brand: item.brand || null,
                     default_price: Number(item.unit_price || 0),
                     default_category: category,
-                    is_frequent_stock: category === 'CONSUMABLE' && Boolean(ov?.track_material_stock || ov?.create_new_material_card)
+                    is_frequent_stock:
+                        category === 'CONSUMABLE' && Boolean(ov?.track_material_stock || ov?.create_new_material_card)
                 })
             }
 
@@ -251,17 +387,18 @@ export async function syncProcurementToInventory(params: {
             // --- กรณี 1: ครุภัณฑ์ (ASSET) หรือ วัสดุคงทนถาวร (DURABLE) ---
             if (category === 'ASSET' || category === 'DURABLE') {
                 const qtyCount = Math.max(1, Math.round(Number(item.qty_a) || 1))
-                const unitPrice = round2(item.unit_price || (Number(item.total_price || 0) / qtyCount))
+                const unitPrice = round2(item.unit_price || Number(item.total_price || 0) / qtyCount)
 
                 const { data: existingUnits } = await supabase
                     .schema('core')
                     .from('fixed_assets')
                     .select('item_unit_index')
+                    .eq('school_id', schoolId)
                     .eq('source_item_id', item.id)
 
                 const existingIdxSet = new Set((existingUnits || []).map((u: any) => Number(u.item_unit_index)))
                 const custodianCode = ov?.custodian_emp_code || exec.requester_emp_code || null
-                const custodianName = custodianCode ? (empMap.get(custodianCode) || null) : null
+                const custodianName = custodianCode ? empMap.get(custodianCode) || null : null
 
                 const rowsToInsert: any[] = []
                 for (let uIdx = 1; uIdx <= qtyCount; uIdx++) {
@@ -365,8 +502,10 @@ export async function syncProcurementToInventory(params: {
                 .schema('core')
                 .from('material_stock_logs')
                 .select('id')
+                .eq('school_id', schoolId)
                 .eq('source_item_id', item.id)
                 .eq('movement_type', 'IN')
+                .limit(1)
                 .maybeSingle()
 
             if (!existingIn) {
@@ -396,13 +535,15 @@ export async function syncProcurementToInventory(params: {
                     .schema('core')
                     .from('material_stock_logs')
                     .select('id')
+                    .eq('school_id', schoolId)
                     .eq('source_item_id', item.id)
                     .eq('movement_type', 'OUT')
+                    .limit(1)
                     .maybeSingle()
 
                 if (!existingOut) {
                     const reqEmpCode = exec.requester_emp_code || null
-                    const reqEmpName = reqEmpCode ? (empMap.get(reqEmpCode) || 'ผู้ขอเบิก') : 'ผู้ขอเบิกตามโครงการ'
+                    const reqEmpName = reqEmpCode ? empMap.get(reqEmpCode) || 'ผู้ขอเบิก' : 'ผู้ขอเบิกตามโครงการ'
                     const { error: outErr } = await supabase.schema('core').from('material_stock_logs').insert({
                         school_id: schoolId,
                         fiscal_year: fiscalYear,
@@ -430,6 +571,7 @@ export async function syncProcurementToInventory(params: {
             await recalculateMaterialBalance(supabase, matId)
         }
 
+        revalidateInventoryPaths()
         return {
             success: true,
             assetsCreated,
@@ -450,24 +592,64 @@ export async function syncProcurementToInventory(params: {
 export async function getInventoryDashboard() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase.schema('core').from('schools').select('*').limit(1)
-        if (schErr) throw schErr
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [matItemsRes, stockLogsRes, assetsRes, empRes, settingsRes, catalogRes] = await Promise.all([
-            supabase.schema('core').from('material_items').select('*').eq('school_id', school.id).order('material_code', { ascending: true }),
-            supabase.schema('core').from('material_stock_logs').select('*').eq('school_id', school.id).order('movement_date', { ascending: false }).order('created_at', { ascending: false }).limit(500),
-            supabase.schema('core').from('fixed_assets').select('*').eq('school_id', school.id).order('acquired_date', { ascending: false }).order('asset_code', { ascending: true }),
-            supabase.schema('core').from('employees').select('emp_code, prefix, first_name, last_name, position_title').eq('school_id', school.id).order('first_name', { ascending: true }),
-            supabase.schema('core').from('school_settings').select('educational_service_area').eq('school_id', school.id).maybeSingle(),
-            supabase.schema('core').from('material_catalog').select('*').or(`school_id.is.null,school_id.eq.${school.id}`).order('item_name', { ascending: true })
+            supabase
+                .schema('core')
+                .from('material_items')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('material_code', { ascending: true }),
+            supabase
+                .schema('core')
+                .from('material_stock_logs')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('movement_date', { ascending: false })
+                .order('created_at', { ascending: false })
+                .limit(500),
+            supabase
+                .schema('core')
+                .from('fixed_assets')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('acquired_date', { ascending: false })
+                .order('asset_code', { ascending: true }),
+            supabase
+                .schema('core')
+                .from('employees')
+                .select('emp_code, prefix, first_name, last_name, position_title')
+                .eq('school_id', school.id)
+                .order('first_name', { ascending: true }),
+            supabase
+                .schema('core')
+                .from('school_settings')
+                .select('school_name, educational_service_area, address')
+                .eq('school_id', school.id)
+                .maybeSingle(),
+            supabase
+                .schema('core')
+                .from('material_catalog')
+                .select('*')
+                .or(`school_id.is.null,school_id.eq.${school.id}`)
+                .order('item_name', { ascending: true })
         ])
+
+        if (matItemsRes.error) throw matItemsRes.error
+        if (stockLogsRes.error) throw stockLogsRes.error
+        if (assetsRes.error) throw assetsRes.error
 
         return {
             success: true,
             data: {
-                school: { ...school, educational_service_area: settingsRes.data?.educational_service_area || '' },
+                school: {
+                    ...school,
+                    name: settingsRes.data?.school_name || school.name,
+                    educational_service_area: settingsRes.data?.educational_service_area || '',
+                    address: school.address || settingsRes.data?.address || ''
+                },
                 materialItems: matItemsRes.data || [],
                 stockLogs: stockLogsRes.data || [],
                 fixedAssets: assetsRes.data || [],
@@ -496,15 +678,34 @@ export async function saveMaterialItem(input: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || input.schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         if (!input.material_name?.trim()) return { success: false, error: 'กรุณาระบุชื่อวัสดุ' }
 
         let code = input.material_code?.trim() || ''
-        if (!input.id && !code) {
+
+        if (input.id) {
+            // กรณีแก้ไข: คงรหัสเดิมไว้หากไม่ได้ระบุรหัสใหม่
+            const { data: existingItem, error: exErr } = await supabase
+                .schema('core')
+                .from('material_items')
+                .select('material_code')
+                .eq('id', input.id)
+                .eq('school_id', targetSchoolId)
+                .single()
+
+            if (exErr || !existingItem) {
+                return { success: false, error: 'ไม่พบรายการวัสดุที่ต้องการแก้ไข' }
+            }
+            if (!code) code = existingItem.material_code
+        } else if (!code) {
             const { data: existingCodes } = await supabase
                 .schema('core')
                 .from('material_items')
                 .select('material_code')
-                .eq('school_id', input.schoolId)
+                .eq('school_id', targetSchoolId)
             const maxSeq = (existingCodes || []).reduce(
                 (mx: number, r: any) => Math.max(mx, extractTrailingNumber(r.material_code)),
                 0
@@ -512,10 +713,27 @@ export async function saveMaterialItem(input: {
             code = `ว-${String(maxSeq + 1).padStart(4, '0')}`
         }
 
+        // ตรวจสอบรหัสวัสดุซ้ำภายในโรงเรียนเดียวกัน
+        if (code) {
+            let dupQuery = supabase
+                .schema('core')
+                .from('material_items')
+                .select('id')
+                .eq('school_id', targetSchoolId)
+                .eq('material_code', code)
+
+            if (input.id) dupQuery = dupQuery.neq('id', input.id)
+
+            const { data: dupCode } = await dupQuery.limit(1).maybeSingle()
+            if (dupCode) {
+                return { success: false, error: `รหัสวัสดุ "${code}" มีอยู่ในบัญชีวัสดุแล้ว กรุณาใช้รหัสอื่น` }
+            }
+        }
+
         let catalogId = input.catalog_id || null
         if (!catalogId) {
             catalogId = await accumulateCatalogItemIfNotExists({
-                schoolId: input.schoolId,
+                schoolId: targetSchoolId,
                 item_name: input.material_name,
                 unit_name: input.unit,
                 category: input.category_group || null,
@@ -525,23 +743,37 @@ export async function saveMaterialItem(input: {
         }
 
         const payload = {
-            school_id: input.schoolId,
+            school_id: targetSchoolId,
             catalog_id: catalogId,
             material_code: code,
             material_name: input.material_name.trim(),
             unit: input.unit.trim() || 'ชิ้น',
             category_group: input.category_group?.trim() || 'วัสดุสำนักงาน',
-            min_stock: Number(input.min_stock) || 0,
+            min_stock: Math.max(0, Number(input.min_stock) || 0),
             updated_at: new Date().toISOString()
         }
 
         if (input.id) {
-            const { data, error } = await supabase.schema('core').from('material_items').update(payload).eq('id', input.id).select('*').single()
+            const { data, error } = await supabase
+                .schema('core')
+                .from('material_items')
+                .update(payload)
+                .eq('id', input.id)
+                .eq('school_id', targetSchoolId)
+                .select('*')
+                .single()
             if (error) throw error
+            revalidateInventoryPaths()
             return { success: true, item: data }
         } else {
-            const { data, error } = await supabase.schema('core').from('material_items').insert(payload).select('*').single()
+            const { data, error } = await supabase
+                .schema('core')
+                .from('material_items')
+                .insert(payload)
+                .select('*')
+                .single()
             if (error) throw error
+            revalidateInventoryPaths()
             return { success: true, item: data }
         }
     } catch (error: any) {
@@ -562,12 +794,38 @@ export async function addMaterialStockMovement(input: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || input.schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const qty = round2(input.qty)
         if (qty <= 0) return { success: false, error: 'จำนวนต้องมากกว่า 0' }
 
+        // ตรวจสอบการ์ดวัสดุและยอดคงเหลือปัจจุบัน
+        const { data: matItem, error: matErr } = await supabase
+            .schema('core')
+            .from('material_items')
+            .select('id, material_name, unit, current_balance')
+            .eq('id', input.material_item_id)
+            .eq('school_id', targetSchoolId)
+            .maybeSingle()
+
+        if (matErr) throw matErr
+        if (!matItem) return { success: false, error: 'ไม่พบรายการวัสดุในบัญชีของสถานศึกษา' }
+
+        if (input.movement_type === 'OUT') {
+            const available = round2(matItem.current_balance)
+            if (qty > available + 0.0001) {
+                return {
+                    success: false,
+                    error: `ยอดวัสดุ "${matItem.material_name}" คงเหลือ ${available} ${matItem.unit} ไม่เพียงพอสำหรับการเบิกจ่าย ${qty} ${matItem.unit}`
+                }
+            }
+        }
+
         const unitPrice = round2(input.unit_price || 0)
         const { error } = await supabase.schema('core').from('material_stock_logs').insert({
-            school_id: input.schoolId,
+            school_id: targetSchoolId,
             fiscal_year: getThaiFiscalYear(input.movement_date),
             material_item_id: input.material_item_id,
             movement_date: input.movement_date,
@@ -583,6 +841,7 @@ export async function addMaterialStockMovement(input: {
         if (error) throw error
 
         const newBalance = await recalculateMaterialBalance(supabase, input.material_item_id)
+        revalidateInventoryPaths()
         return { success: true, newBalance }
     } catch (error: any) {
         return { success: false, error: error.message }
@@ -592,10 +851,33 @@ export async function addMaterialStockMovement(input: {
 export async function deleteMaterialStockLog(logId: string) {
     const supabase = await createClient()
     try {
-        const { data: log } = await supabase.schema('core').from('material_stock_logs').select('material_item_id').eq('id', logId).single()
-        const { error } = await supabase.schema('core').from('material_stock_logs').delete().eq('id', logId)
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
+        const { data: log, error: fetchErr } = await supabase
+            .schema('core')
+            .from('material_stock_logs')
+            .select('id, material_item_id')
+            .eq('id', logId)
+            .eq('school_id', currentSchool.id)
+            .maybeSingle()
+
+        if (fetchErr) throw fetchErr
+        if (!log) return { success: false, error: 'ไม่พบรายการเคลื่อนไหววัสดุที่ต้องการลบ' }
+
+        const { error } = await supabase
+            .schema('core')
+            .from('material_stock_logs')
+            .delete()
+            .eq('id', logId)
+            .eq('school_id', currentSchool.id)
         if (error) throw error
-        if (log?.material_item_id) await recalculateMaterialBalance(supabase, log.material_item_id)
+
+        if (log.material_item_id) {
+            await recalculateMaterialBalance(supabase, log.material_item_id)
+        }
+
+        revalidateInventoryPaths()
         return { success: true }
     } catch (error: any) {
         return { success: false, error: error.message }
@@ -632,16 +914,35 @@ export async function saveFixedAsset(input: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        const targetSchoolId = currentSchool?.id || input.schoolId
+        if (!targetSchoolId) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         if (!input.asset_name?.trim()) return { success: false, error: 'กรุณาระบุชื่อครุภัณฑ์/วัสดุคงทน' }
 
         const fy = getThaiFiscalYear(input.acquired_date)
         let code = input.asset_code?.trim() || ''
-        if (!input.id && !code) {
+
+        if (input.id) {
+            // กรณีแก้ไข: คงรหัสเดิมไว้หากไม่ได้ระบุรหัสใหม่
+            const { data: existingAsset, error: exErr } = await supabase
+                .schema('core')
+                .from('fixed_assets')
+                .select('asset_code')
+                .eq('id', input.id)
+                .eq('school_id', targetSchoolId)
+                .single()
+
+            if (exErr || !existingAsset) {
+                return { success: false, error: 'ไม่พบรายการครุภัณฑ์/วัสดุคงทนที่ต้องการแก้ไข' }
+            }
+            if (!code) code = existingAsset.asset_code
+        } else if (!code) {
             const { data: existingCodes } = await supabase
                 .schema('core')
                 .from('fixed_assets')
                 .select('asset_code')
-                .eq('school_id', input.schoolId)
+                .eq('school_id', targetSchoolId)
                 .eq('fiscal_year', fy)
                 .eq('asset_class', input.asset_class)
             const maxSeq = (existingCodes || []).reduce(
@@ -652,10 +953,27 @@ export async function saveFixedAsset(input: {
             code = `${prefix}-${fy}-${String(maxSeq + 1).padStart(4, '0')}`
         }
 
+        // ตรวจสอบรหัสทรัพย์สินซ้ำภายในโรงเรียนเดียวกัน
+        if (code) {
+            let dupQuery = supabase
+                .schema('core')
+                .from('fixed_assets')
+                .select('id')
+                .eq('school_id', targetSchoolId)
+                .eq('asset_code', code)
+
+            if (input.id) dupQuery = dupQuery.neq('id', input.id)
+
+            const { data: dupCode } = await dupQuery.limit(1).maybeSingle()
+            if (dupCode) {
+                return { success: false, error: `รหัสทะเบียน "${code}" มีอยู่ในระบบแล้ว กรุณาใช้รหัสอื่น` }
+            }
+        }
+
         let catalogId = input.catalog_id || null
         if (!catalogId) {
             catalogId = await accumulateCatalogItemIfNotExists({
-                schoolId: input.schoolId,
+                schoolId: targetSchoolId,
                 item_name: input.asset_name,
                 unit_name: input.unit || 'เครื่อง',
                 category: input.asset_type_code || null,
@@ -667,7 +985,7 @@ export async function saveFixedAsset(input: {
         }
 
         const payload = {
-            school_id: input.schoolId,
+            school_id: targetSchoolId,
             fiscal_year: fy,
             catalog_id: catalogId,
             asset_class: input.asset_class,
@@ -693,12 +1011,26 @@ export async function saveFixedAsset(input: {
         }
 
         if (input.id) {
-            const { data, error } = await supabase.schema('core').from('fixed_assets').update(payload).eq('id', input.id).select('*').single()
+            const { data, error } = await supabase
+                .schema('core')
+                .from('fixed_assets')
+                .update(payload)
+                .eq('id', input.id)
+                .eq('school_id', targetSchoolId)
+                .select('*')
+                .single()
             if (error) throw error
+            revalidateInventoryPaths()
             return { success: true, asset: data }
         } else {
-            const { data, error } = await supabase.schema('core').from('fixed_assets').insert(payload).select('*').single()
+            const { data, error } = await supabase
+                .schema('core')
+                .from('fixed_assets')
+                .insert(payload)
+                .select('*')
+                .single()
             if (error) throw error
+            revalidateInventoryPaths()
             return { success: true, asset: data }
         }
     } catch (error: any) {
@@ -709,8 +1041,18 @@ export async function saveFixedAsset(input: {
 export async function deleteFixedAsset(assetId: string) {
     const supabase = await createClient()
     try {
-        const { error } = await supabase.schema('core').from('fixed_assets').delete().eq('id', assetId)
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
+        const { error } = await supabase
+            .schema('core')
+            .from('fixed_assets')
+            .delete()
+            .eq('id', assetId)
+            .eq('school_id', currentSchool.id)
         if (error) throw error
+
+        revalidateInventoryPaths()
         return { success: true }
     } catch (error: any) {
         return { success: false, error: error.message }

@@ -62,6 +62,7 @@ export interface ProjectPrintBundle {
     procurement: any | null
     committees: any[]
     execution: any | null
+    wor119Receipts?: any[]
     vendor: any | null
     employees: any[]
     linkedAssets: any[]
@@ -74,8 +75,15 @@ export interface ProjectPrintBundle {
 }
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
+
+function round2(val: unknown): number {
+    const n = Number(val || 0)
+    if (!Number.isFinite(n)) return 0
+    const r = Math.round((n + Number.EPSILON) * 100) / 100
+    return Object.is(r, -0) ? 0 : r
+}
 
 function getThaiFiscalYear(dateStr?: string | null): number {
     if (dateStr) {
@@ -95,6 +103,66 @@ function formatEmpName(e: any): string {
     return `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.trim()
 }
 
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(supabase: any) {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('*')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool || null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('*')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school || null
+}
+
 // ============================================================================
 // 1. โหลดข้อมูลตั้งต้นของศูนย์กลางการสั่งพิมพ์ (ทั้ง 2 โหมด)
 // ============================================================================
@@ -103,15 +171,8 @@ export async function getPrintCenterSetup() {
     const supabase = await createClient()
     const warnings: string[] = []
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('*')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [
             settingsRes,
@@ -120,7 +181,6 @@ export async function getPrintCenterSetup() {
             projectsRes,
             activitiesRes,
             requestsRes,
-            reqItemsRes,
             procsRes,
             execsRes,
             ordersRes,
@@ -131,18 +191,58 @@ export async function getPrintCenterSetup() {
         ] = await Promise.all([
             supabase.schema('core').from('school_settings').select('*').eq('school_id', school.id).maybeSingle(),
             supabase.schema('core').from('departments').select('*').eq('school_id', school.id),
-            supabase.schema('core').from('employees').select('*').eq('school_id', school.id).order('first_name', { ascending: true }),
+            supabase
+                .schema('core')
+                .from('employees')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('first_name', { ascending: true }),
             supabase.schema('core').from('projects').select('*').eq('school_id', school.id),
             supabase.schema('core').from('activities').select('*').eq('school_id', school.id),
-            supabase.schema('core').from('activity_requests').select('*').eq('school_id', school.id).order('created_at', { ascending: false }).limit(200),
-            supabase.schema('core').from('request_expense_items').select('id, request_id, expense_type, total_price, procurement_id').eq('school_id', school.id),
+            supabase
+                .schema('core')
+                .from('activity_requests')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('created_at', { ascending: false })
+                .limit(200),
             supabase.schema('core').from('procurements').select('*').eq('school_id', school.id),
             supabase.schema('core').from('procurement_executions').select('*').eq('school_id', school.id),
-            supabase.schema('core').from('school_order_logs').select('*').eq('school_id', school.id).order('order_date', { ascending: false }).limit(200),
-            supabase.schema('core').from('payment_vouchers').select('*').eq('school_id', school.id).order('voucher_date', { ascending: false }).limit(200),
-            supabase.schema('core').from('finance_approval_memos').select('*').eq('school_id', school.id).neq('status', 'CANCELLED').order('memo_date', { ascending: false }).limit(200),
-            supabase.schema('core').from('fixed_assets').select('*').eq('school_id', school.id).order('acquired_date', { ascending: false }).limit(300),
-            supabase.schema('core').from('material_items').select('*').eq('school_id', school.id).eq('is_active', true).order('material_code', { ascending: true })
+            supabase
+                .schema('core')
+                .from('school_order_logs')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('order_date', { ascending: false })
+                .limit(200),
+            supabase
+                .schema('core')
+                .from('payment_vouchers')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('voucher_date', { ascending: false })
+                .limit(200),
+            supabase
+                .schema('core')
+                .from('finance_approval_memos')
+                .select('*')
+                .eq('school_id', school.id)
+                .neq('status', 'CANCELLED')
+                .order('memo_date', { ascending: false })
+                .limit(200),
+            supabase
+                .schema('core')
+                .from('fixed_assets')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('acquired_date', { ascending: false })
+                .limit(300),
+            supabase
+                .schema('core')
+                .from('material_items')
+                .select('*')
+                .eq('school_id', school.id)
+                .order('material_code', { ascending: true })
         ])
 
         if (requestsRes.error) warnings.push(`activity_requests: ${requestsRes.error.message}`)
@@ -151,24 +251,44 @@ export async function getPrintCenterSetup() {
         if (assetsRes.error) warnings.push(`fixed_assets: ${assetsRes.error.message}`)
         if (matItemsRes.error) warnings.push(`material_items: ${matItemsRes.error.message}`)
 
+        // ดึงรายการค่าใช้จ่ายเฉพาะของคำขออนุมัติในโรงเรียนนี้ (ปลอดภัยแม้ไม่มีคอลัมน์ school_id บน request_expense_items)
+        const requestIds = (requestsRes.data || []).map((r: any) => r.id).filter(Boolean)
+        let reqItemsData: any[] = []
+        if (requestIds.length > 0) {
+            const { data: itemsData, error: itemsErr } = await supabase
+                .schema('core')
+                .from('request_expense_items')
+                .select('id, request_id, expense_type, total_price, procurement_id')
+                .in('request_id', requestIds)
+            if (itemsErr) warnings.push(`request_expense_items: ${itemsErr.message}`)
+            reqItemsData = itemsData || []
+        }
+
         const deptMap = new Map<string, any>()
+        const deptByMainIdMap = new Map<string, any>()
         ;(deptsRes.data || []).forEach((d: any) => {
             if (d.subdepartment_id) deptMap.set(String(d.subdepartment_id), d)
+            if (d.department_id && !deptByMainIdMap.has(String(d.department_id))) {
+                deptByMainIdMap.set(String(d.department_id), d)
+            }
         })
+
         const projMap = new Map<string, any>((projectsRes.data || []).map((p: any) => [p.id, p]))
         const actMap = new Map<string, any>((activitiesRes.data || []).map((a: any) => [a.id, a]))
         const empMap = new Map<string, any>((employeesRes.data || []).map((e: any) => [e.emp_code, e]))
+
         const procByReqMap = new Map<string, any>()
         ;(procsRes.data || []).forEach((pr: any) => {
             if (pr.request_id && !procByReqMap.has(pr.request_id)) procByReqMap.set(pr.request_id, pr)
         })
+
         const execByProcMap = new Map<string, any>()
         ;(execsRes.data || []).forEach((ex: any) => {
             if (ex.procurement_id) execByProcMap.set(ex.procurement_id, ex)
         })
 
         const itemsByReqMap = new Map<string, any[]>()
-        ;(reqItemsRes.data || []).forEach((it: any) => {
+        reqItemsData.forEach((it: any) => {
             const arr = itemsByReqMap.get(it.request_id) || []
             arr.push(it)
             itemsByReqMap.set(it.request_id, arr)
@@ -184,13 +304,17 @@ export async function getPrintCenterSetup() {
         const projectList: ProjectListSummary[] = (requestsRes.data || []).map((req: any) => {
             const act = actMap.get(req.activity_id) || null
             const proj = projMap.get(req.project_id || act?.project_id) || null
-            const dept = act?.subdepartment_id ? deptMap.get(String(act.subdepartment_id)) : null
+            const dept =
+                (act?.subdepartment_id ? deptMap.get(String(act.subdepartment_id)) : null) ||
+                (req.subdepartment_id ? deptMap.get(String(req.subdepartment_id)) : null) ||
+                (req.department_id ? deptByMainIdMap.get(String(req.department_id)) : null) ||
+                null
             const proc = procByReqMap.get(req.id) || null
-            const exec = proc ? (execByProcMap.get(proc.id) || null) : null
+            const exec = proc ? execByProcMap.get(proc.id) || null : null
             const items = itemsByReqMap.get(req.id) || []
             const reqDate = String(req.request_date || req.doc_date || req.memo_date || req.created_at || '').slice(0, 10)
             const fiscalYear = Number(req.fiscal_year || act?.fiscal_year || getThaiFiscalYear(reqDate))
-            const sumItems = items.reduce((s, x) => s + Number(x.total_price || 0), 0)
+            const sumItems = round2(items.reduce((s, x) => s + Number(x.total_price || 0), 0))
             const empOwner =
                 (req.requester_emp_code ? empMap.get(req.requester_emp_code) : null) ||
                 (req.emp_code ? empMap.get(req.emp_code) : null) ||
@@ -201,7 +325,7 @@ export async function getPrintCenterSetup() {
                 req.proposer_name ||
                 (empOwner ? formatEmpName(empOwner) : '') ||
                 '-'
-            const assetCount = proc ? (assetCountByProc.get(proc.id) || 0) : 0
+            const assetCount = proc ? assetCountByProc.get(proc.id) || 0 : 0
 
             return {
                 request_id: req.id,
@@ -216,7 +340,9 @@ export async function getPrintCenterSetup() {
                 subdepartment_name: dept?.subdepartment_name || '',
                 department_name: dept?.department_name || '',
                 requester_name: reqName,
-                requested_budget: Number(req.requested_budget || req.total_budget || req.budget_amount || proc?.total_budget || sumItems || 0),
+                requested_budget: round2(
+                    req.requested_budget || req.total_budget || req.budget_amount || proc?.total_budget || sumItems || 0
+                ),
                 item_count: items.length,
                 has_procurement: Boolean(proc),
                 procurement_id: proc?.id || null,
@@ -235,35 +361,41 @@ export async function getPrintCenterSetup() {
         })
 
         const procMap = new Map<string, any>((procsRes.data || []).map((p: any) => [p.id, p]))
+        const projectByProcIdMap = new Map<string, ProjectListSummary>()
+        projectList.forEach(p => {
+            if (p.procurement_id) projectByProcIdMap.set(p.procurement_id, p)
+        })
+
         const inspectionList = (execsRes.data || [])
             .filter((ex: any) => ex.inspection_no || ex.inspection_date)
             .map((ex: any) => {
                 const proc = procMap.get(ex.procurement_id) || null
-                const reqSummary = projectList.find(p => p.procurement_id === ex.procurement_id) || null
+                const reqSummary = projectByProcIdMap.get(ex.procurement_id) || null
                 return {
                     id: ex.id,
-                    request_id: reqSummary?.request_id || '',
+                    request_id: reqSummary?.request_id || proc?.request_id || '',
                     procurement_id: ex.procurement_id,
                     fiscal_year: Number(ex.fiscal_year || getThaiFiscalYear(ex.inspection_date)),
                     inspection_no: ex.inspection_no || '-',
                     inspection_date: ex.inspection_date || ex.delivery_date || '',
                     po_no: ex.po_no || '-',
                     requisition_no: ex.requisition_no || null,
-                    activity_name: reqSummary?.activity_name || proc?.reason_text || 'รายการจัดซื้อจัดจ้าง',
-                    net_amount: Number(ex.net_amount || ex.quoted_total || proc?.total_budget || 0),
+                    activity_name: reqSummary?.activity_name || proc?.reason_text || proc?.reason || 'รายการจัดซื้อจัดจ้าง',
+                    net_amount: round2(ex.net_amount || ex.quoted_total || proc?.total_budget || 0),
                     procurement_type: proc?.procurement_type || 'BUY'
                 }
             })
             .sort((a: any, b: any) => String(b.inspection_date).localeCompare(String(a.inspection_date)))
 
         const settings = settingsRes.data || null
+        const activeMaterialItems = (matItemsRes.data || []).filter((m: any) => m.is_active !== false)
 
         return {
             success: true,
             data: {
                 school: {
                     ...school,
-                    name: school.name || settings?.school_name || 'โรงเรียน',
+                    name: settings?.school_name || school.name || 'โรงเรียน',
                     educational_service_area: settings?.educational_service_area || '',
                     address: school.address || settings?.address || '',
                     director_name: settings?.director_name || ''
@@ -275,7 +407,7 @@ export async function getPrintCenterSetup() {
                     vouchers: vouchersRes.data || [],
                     financeMemos: memosRes.data || [],
                     fixedAssets: assetsRes.data || [],
-                    materialItems: matItemsRes.data || []
+                    materialItems: activeMaterialItems
                 },
                 warnings
             }
@@ -296,16 +428,23 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
 }> {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) {
+            return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+        }
+
         const { data: req, error: reqErr } = await supabase
             .schema('core')
             .from('activity_requests')
             .select('*')
             .eq('id', requestId)
-            .single()
-        if (reqErr || !req) throw reqErr || new Error('ไม่พบข้อมูลคำขออนุมัติโครงการ')
+            .eq('school_id', currentSchool.id)
+            .maybeSingle()
+
+        if (reqErr) throw reqErr
+        if (!req) return { success: false, error: 'ไม่พบข้อมูลคำขออนุมัติโครงการในสถานศึกษาของคุณ' }
 
         const [
-            schoolRes,
             settingsRes,
             activityRes,
             projectRes,
@@ -315,25 +454,69 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
             procRes,
             docLogsRes
         ] = await Promise.all([
-            supabase.schema('core').from('schools').select('*').eq('id', req.school_id).single(),
-            supabase.schema('core').from('school_settings').select('*').eq('school_id', req.school_id).maybeSingle(),
+            supabase
+                .schema('core')
+                .from('school_settings')
+                .select('*')
+                .eq('school_id', currentSchool.id)
+                .maybeSingle(),
             req.activity_id
-                ? supabase.schema('core').from('activities').select('*').eq('id', req.activity_id).maybeSingle()
+                ? supabase
+                      .schema('core')
+                      .from('activities')
+                      .select('*')
+                      .eq('id', req.activity_id)
+                      .eq('school_id', currentSchool.id)
+                      .maybeSingle()
                 : Promise.resolve({ data: null }),
             req.project_id
-                ? supabase.schema('core').from('projects').select('*').eq('id', req.project_id).maybeSingle()
+                ? supabase
+                      .schema('core')
+                      .from('projects')
+                      .select('*')
+                      .eq('id', req.project_id)
+                      .eq('school_id', currentSchool.id)
+                      .maybeSingle()
                 : Promise.resolve({ data: null }),
-            supabase.schema('core').from('request_expense_items').select('*').eq('request_id', requestId).order('seq_no', { ascending: true }),
-            supabase.schema('core').from('employees').select('*').eq('school_id', req.school_id).order('first_name', { ascending: true }),
-            supabase.schema('core').from('departments').select('*').eq('school_id', req.school_id),
-            supabase.schema('core').from('procurements').select('*').eq('request_id', requestId).limit(1),
-            supabase.schema('core').from('department_doc_logs').select('*').eq('school_id', req.school_id).order('created_at', { ascending: false }).limit(100)
+            supabase
+                .schema('core')
+                .from('request_expense_items')
+                .select('*')
+                .eq('request_id', requestId)
+                .order('seq_no', { ascending: true }),
+            supabase
+                .schema('core')
+                .from('employees')
+                .select('*')
+                .eq('school_id', currentSchool.id)
+                .order('first_name', { ascending: true }),
+            supabase.schema('core').from('departments').select('*').eq('school_id', currentSchool.id),
+            supabase
+                .schema('core')
+                .from('procurements')
+                .select('*')
+                .eq('request_id', requestId)
+                .eq('school_id', currentSchool.id)
+                .limit(1),
+            supabase
+                .schema('core')
+                .from('department_doc_logs')
+                .select('*')
+                .eq('school_id', currentSchool.id)
+                .order('created_at', { ascending: false })
+                .limit(100)
         ])
 
         const activity = activityRes.data || null
         let project = projectRes.data || null
         if (!project && activity?.project_id) {
-            const { data: p2 } = await supabase.schema('core').from('projects').select('*').eq('id', activity.project_id).maybeSingle()
+            const { data: p2 } = await supabase
+                .schema('core')
+                .from('projects')
+                .select('*')
+                .eq('id', activity.project_id)
+                .eq('school_id', currentSchool.id)
+                .maybeSingle()
             project = p2 || null
         }
 
@@ -345,39 +528,78 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
             (req.subdepartment_id
                 ? allDepts.find((d: any) => String(d.subdepartment_id) === String(req.subdepartment_id))
                 : null) ||
+            (req.department_id
+                ? allDepts.find((d: any) => String(d.department_id) === String(req.department_id))
+                : null) ||
             null
 
         // หาเลขที่บันทึกข้อความ (เช่น ทป.09 001/2570)
         const docLogs = docLogsRes.data || []
         const directDocNo = String(req.doc_no || req.request_no || req.memo_no || req.doc_number || '').trim()
-        const matchedLog = !directDocNo && deptInfo?.doc_prefix
-            ? docLogs.find(
-                  (l: any) =>
-                      l.doc_prefix === deptInfo.doc_prefix &&
-                      (l.subject?.includes(activity?.activity_name || '') || l.doc_date === (req.request_date || req.doc_date))
-              )
-            : null
+        const matchedLog =
+            !directDocNo && deptInfo?.doc_prefix
+                ? docLogs.find(
+                      (l: any) =>
+                          l.doc_prefix === deptInfo.doc_prefix &&
+                          (l.subject?.includes(activity?.activity_name || '') ||
+                              l.doc_date === (req.request_date || req.doc_date))
+                  )
+                : null
         const resolvedDocNo = directDocNo || matchedLog?.full_doc_no || ''
 
         const procurement = procRes.data?.[0] || null
         let committees: any[] = []
         let execution: any = null
+        let wor119Receipts: any[] = []
         let vendor: any = null
         let linkedAssets: any[] = []
         let linkedVoucher: any = null
 
         if (procurement) {
-            const [commRes, execRes, assetsRes] = await Promise.all([
-                supabase.schema('core').from('procurement_committees').select('*').eq('procurement_id', procurement.id).order('seq_no', { ascending: true }),
-                supabase.schema('core').from('procurement_executions').select('*').eq('procurement_id', procurement.id).maybeSingle(),
-                supabase.schema('core').from('fixed_assets').select('*').eq('procurement_id', procurement.id).order('asset_code', { ascending: true })
+            const [commRes, execRes, assetsRes, wor119Res] = await Promise.all([
+                supabase
+                    .schema('core')
+                    .from('procurement_committees')
+                    .select('*')
+                    .eq('procurement_id', procurement.id)
+                    .order('seq_no', { ascending: true }),
+                supabase
+                    .schema('core')
+                    .from('procurement_executions')
+                    .select('*')
+                    .eq('procurement_id', procurement.id)
+                    .eq('school_id', currentSchool.id)
+                    .maybeSingle(),
+                supabase
+                    .schema('core')
+                    .from('fixed_assets')
+                    .select('*')
+                    .eq('procurement_id', procurement.id)
+                    .eq('school_id', currentSchool.id)
+                    .order('asset_code', { ascending: true }),
+                procurement.is_wor_119
+                    ? supabase
+                          .schema('core')
+                          .from('wor119_receipts')
+                          .select('*')
+                          .eq('procurement_id', procurement.id)
+                          .eq('school_id', currentSchool.id)
+                          .order('seq_no', { ascending: true })
+                    : Promise.resolve({ data: [] as any[] })
             ])
             committees = commRes.data || []
             execution = execRes.data || null
             linkedAssets = assetsRes.data || []
+            wor119Receipts = wor119Res.data || []
 
             if (execution?.vendor_id) {
-                const { data: vData } = await supabase.schema('core').from('vendors').select('*').eq('id', execution.vendor_id).maybeSingle()
+                const { data: vData } = await supabase
+                    .schema('core')
+                    .from('vendors')
+                    .select('*')
+                    .eq('id', execution.vendor_id)
+                    .eq('school_id', currentSchool.id)
+                    .maybeSingle()
                 vendor = vData || null
             }
 
@@ -387,7 +609,7 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
                     .schema('core')
                     .from('payment_vouchers')
                     .select('*')
-                    .eq('school_id', req.school_id)
+                    .eq('school_id', currentSchool.id)
                     .eq('voucher_no', vNo)
                     .maybeSingle()
                 linkedVoucher = vRec || null
@@ -416,17 +638,17 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
                 ? employees.find((e: any) => String(e.subdepartment_id) === String(deptInfo.subdepartment_id))
                 : null)
 
-        const requesterName =
-            String(req.requester_name || req.owner_name || req.proposer_name || formatEmpName(reqOwnerEmp) || '').trim()
-        const requesterPosition =
-            String(
-                req.requester_position ||
+        const requesterName = String(
+            req.requester_name || req.owner_name || req.proposer_name || formatEmpName(reqOwnerEmp) || ''
+        ).trim()
+        const requesterPosition = String(
+            req.requester_position ||
                 req.proposer_role ||
                 deptInfo?.subdepartment_role_name ||
                 reqOwnerEmp?.role_name ||
                 reqOwnerEmp?.position_title ||
                 'ผู้รับผิดชอบโครงการ/กิจกรรม'
-            ).trim()
+        ).trim()
 
         // หัวหน้างานต้นสังกัด & รองฯ กลุ่มบริหารต้นสังกัด
         const originSubId = String(deptInfo?.subdepartment_id || activity?.subdepartment_id || '')
@@ -455,7 +677,9 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
                   )
                 : null) ||
             (originDeptName
-                ? employees.find((e: any) => `${e.role_name || ''} ${e.position_title || ''}`.includes(`รองผู้อำนวยการ${originDeptName}`))
+                ? employees.find((e: any) =>
+                      `${e.role_name || ''} ${e.position_title || ''}`.includes(`รองผู้อำนวยการ${originDeptName}`)
+                  )
                 : null) ||
             findByRole(['รองผู้อำนวยการกลุ่มบริหารทั่วไป', 'รองผู้อำนวยการกลุ่มบริหารวิชาการ'])
 
@@ -476,8 +700,12 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
             directorName
         }
 
-        const supplyOfficerEmp = (procurement?.officer_emp_code ? empMap.get(procurement.officer_emp_code) : null) || findByRole(['เจ้าหน้าที่พัสดุ'])
-        const headOfficerEmp = (procurement?.head_officer_emp_code ? empMap.get(procurement.head_officer_emp_code) : null) || findByRole(['หัวหน้าเจ้าหน้าที่'])
+        const supplyOfficerEmp =
+            (procurement?.officer_emp_code ? empMap.get(procurement.officer_emp_code) : null) ||
+            findByRole(['เจ้าหน้าที่พัสดุ'])
+        const headOfficerEmp =
+            (procurement?.head_officer_emp_code ? empMap.get(procurement.head_officer_emp_code) : null) ||
+            findByRole(['หัวหน้าเจ้าหน้าที่'])
         const financeOfficerEmp = findByRole(['เจ้าหน้าที่การเงิน'])
 
         const allExpenseItems = allItemsRes.data || []
@@ -486,7 +714,13 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
         return {
             success: true,
             data: {
-                school: schoolRes.data,
+                school: {
+                    ...currentSchool,
+                    name: settings?.school_name || currentSchool.name || 'โรงเรียน',
+                    educational_service_area: settings?.educational_service_area || '',
+                    address: currentSchool.address || settings?.address || '',
+                    director_name: directorName
+                },
                 settings,
                 req,
                 activity,
@@ -498,6 +732,7 @@ export async function getProjectPrintBundle(requestId: string): Promise<{
                 procurement,
                 committees,
                 execution,
+                wor119Receipts,
                 vendor,
                 employees,
                 linkedAssets,

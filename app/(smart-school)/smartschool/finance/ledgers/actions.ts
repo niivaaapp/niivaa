@@ -63,6 +63,7 @@ const BANK_RECEIPT_TYPES = new Set([
 
 const BANK_PAYMENT_TYPES = new Set([
     'จ่ายเงินโอน',
+    'จ่ายจากบัญชีธนาคาร',
     'จ่ายเช็ค',
     'จ่ายค่าธรรมเนียมธนาคาร',
     'หักค่าธรรมเนียมธนาคาร'
@@ -79,8 +80,67 @@ const LOAN_SETTLE_CASH_TYPES = new Set([
 ])
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
+
+async function resolveCurrentSchool(supabase: any): Promise<{ id: string; name: string } | null> {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool?.id ? { id: ownedSchool.id, name: ownedSchool.name } : null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('id, name')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school?.id ? { id: school.id, name: school.name } : null
+}
 
 function round2(val: unknown): number {
     const n = Number(val || 0)
@@ -113,15 +173,8 @@ function inferReportGroup(fundName: string): string {
 export async function getLedgerBooksSetup() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [fundTypesRes, txFundsRes, recentReportsRes, openingReportRes] = await Promise.all([
             supabase
@@ -262,15 +315,8 @@ export async function getLedgerStatement(params: {
         }
         const fundNameSet = new Set(cleanFundNames)
 
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         // ช่วงปีงบประมาณไทย (1 ต.ค. ปีก่อนหน้า ถึง 30 ก.ย. ปีงบประมาณ)
         const adEndYear = params.fiscalYear - 543
@@ -439,7 +485,7 @@ export async function getLedgerStatement(params: {
                 bankBal = round2(bankBal + amt)
                 transferText = `ฝาก ${fmtThaiMoney(amt)}`
                 notes.push('นำฝากส่วนราชการผู้เบิก')
-            } else if (txCat === 'RECEIPT') {
+            } else if (txCat === 'RECEIPT' || txCat === 'INCOME') {
                 receiptAmt = amt
                 sumReceipt = round2(sumReceipt + amt)
                 totalBal = round2(totalBal + amt)
@@ -451,7 +497,7 @@ export async function getLedgerStatement(params: {
                     cashBal = round2(cashBal + amt)
                     if (tType === 'รับเช็ค') notes.push('รับเช็ค')
                 }
-            } else if (txCat === 'PAYMENT') {
+            } else if (txCat === 'PAYMENT' || txCat === 'EXPENSE') {
                 paymentAmt = amt
                 sumPayment = round2(sumPayment + amt)
                 totalBal = round2(totalBal - amt)

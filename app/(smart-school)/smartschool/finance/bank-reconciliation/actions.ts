@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 
 // ============================================================================
@@ -61,7 +62,8 @@ const CASH_ONLY_TYPES = new Set([
     'เปลี่ยนสภาพจ่ายเงินยืม',
     'เปลี่ยนสภาพรับคืนเงินยืม',
     'รับคืนเงินยืม',
-    '(จ่าย)ส่งใช้คืนเงินยืม'
+    '(จ่าย)ส่งใช้คืนเงินยืม',
+    'เปลี่ยนสภาพนำฝากส่วนราชการผู้เบิก'
 ])
 
 const DEPOSIT_TYPES = new Set([
@@ -75,6 +77,7 @@ const DEPOSIT_TYPES = new Set([
 
 const WITHDRAW_TYPES = new Set([
     'จ่ายเงินโอน',
+    'จ่ายจากบัญชีธนาคาร',
     'จ่ายเช็ค',
     'เปลี่ยนสภาพถอนจากธนาคาร',
     'จ่ายค่าธรรมเนียมธนาคาร',
@@ -82,7 +85,7 @@ const WITHDRAW_TYPES = new Set([
 ])
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
 
 function round2(val: unknown): number {
@@ -105,13 +108,89 @@ function getThaiFiscalYear(dateStr?: string | null): number {
     return (d.getMonth() >= 9 ? d.getFullYear() + 1 : d.getFullYear()) + 543
 }
 
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(
+    supabase: any
+): Promise<{ id: string; name: string; finance_signatories: any } | null> {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name, finance_signatories')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool?.id
+            ? {
+                  id: ownedSchool.id,
+                  name: ownedSchool.name,
+                  finance_signatories: ownedSchool.finance_signatories || null
+              }
+            : null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('id, name, finance_signatories')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school?.id
+        ? {
+              id: school.id,
+              name: school.name,
+              finance_signatories: school.finance_signatories || null
+          }
+        : null
+}
+
 function classifyBankEffect(tx: any): 'DEPOSIT' | 'WITHDRAW' | null {
     const tType = String(tx.trans_type || '').trim()
+    const tCat = String(tx.trans_category || '').trim()
+
     if (CASH_ONLY_TYPES.has(tType)) return null
     if (DEPOSIT_TYPES.has(tType)) return 'DEPOSIT'
     if (WITHDRAW_TYPES.has(tType)) return 'WITHDRAW'
-    if (tx.trans_category === 'RECEIPT') return 'DEPOSIT'
-    if (tx.trans_category === 'PAYMENT') return 'WITHDRAW'
+    if (tCat === 'RECEIPT' || tCat === 'INCOME') return 'DEPOSIT'
+    if (tCat === 'PAYMENT' || tCat === 'EXPENSE') return 'WITHDRAW'
     return null
 }
 
@@ -122,15 +201,8 @@ function classifyBankEffect(tx: any): 'DEPOSIT' | 'WITHDRAW' | null {
 export async function getReconciliationDashboard() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name, finance_signatories')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [banksRes, settingsRes, historyRes] = await Promise.all([
             supabase
@@ -143,8 +215,8 @@ export async function getReconciliationDashboard() {
             supabase
                 .schema('core')
                 .from('school_settings')
-                .select('educational_service_area')
-                .limit(1)
+                .select('school_name, educational_service_area')
+                .eq('school_id', school.id)
                 .maybeSingle(),
             supabase
                 .schema('core')
@@ -162,7 +234,9 @@ export async function getReconciliationDashboard() {
             success: true,
             data: {
                 school: {
-                    ...school,
+                    id: school.id,
+                    name: settingsRes.data?.school_name || school.name,
+                    finance_signatories: school.finance_signatories,
                     educational_service_area: settingsRes.data?.educational_service_area || ''
                 },
                 bankAccounts: (banksRes.data || []).map((b: any) => ({
@@ -192,11 +266,15 @@ export async function getBankBookSnapshot(params: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: bank, error: bankErr } = await supabase
             .schema('core')
             .from('bank_accounts')
             .select('*')
             .eq('id', params.bankAccountId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (bankErr || !bank) return { success: false, error: 'ไม่พบข้อมูลบัญชีธนาคาร' }
@@ -212,7 +290,7 @@ export async function getBankBookSnapshot(params: {
                 .schema('core')
                 .from('daily_balance_reports')
                 .select('report_date, bank_balances')
-                .eq('school_id', bank.school_id)
+                .eq('school_id', currentSchool.id)
                 .lt('report_date', fyStartDate)
                 .order('report_date', { ascending: false })
                 .limit(1)
@@ -221,7 +299,7 @@ export async function getBankBookSnapshot(params: {
                 .schema('core')
                 .from('daily_balance_reports')
                 .select('report_date, bank_balances')
-                .eq('school_id', bank.school_id)
+                .eq('school_id', currentSchool.id)
                 .eq('is_opening_balance', true)
                 .gte('report_date', fyStartDate)
                 .lte('report_date', fyEndDate)
@@ -232,7 +310,7 @@ export async function getBankBookSnapshot(params: {
                 .schema('core')
                 .from('bank_reconciliations')
                 .select('*')
-                .eq('school_id', bank.school_id)
+                .eq('school_id', currentSchool.id)
                 .eq('bank_account_id', bank.id)
                 .eq('as_of_date', params.asOfDate)
                 .maybeSingle(),
@@ -240,13 +318,18 @@ export async function getBankBookSnapshot(params: {
                 .schema('core')
                 .from('financial_transactions')
                 .select('id, trans_date, doc_no, payment_ref, sub_item, related_person, amount, fund_type')
-                .eq('school_id', bank.school_id)
+                .eq('school_id', currentSchool.id)
                 .eq('trans_type', 'รับเช็ค')
                 .gte('trans_date', fyStartDate)
                 .lte('trans_date', params.asOfDate)
                 .order('trans_date', { ascending: false })
                 .limit(30)
         ])
+
+        if (prevYearRepRes.error) throw prevYearRepRes.error
+        if (midYearOpenRes.error) throw midYearOpenRes.error
+        if (existingRecRes.error) throw existingRecRes.error
+        if (receivedChecksRes.error) throw receivedChecksRes.error
 
         const openingReport = prevYearRepRes.data || midYearOpenRes.data || null
         const isMidYearOpening = !prevYearRepRes.data && Boolean(midYearOpenRes.data)
@@ -263,7 +346,7 @@ export async function getBankBookSnapshot(params: {
             .schema('core')
             .from('financial_transactions')
             .select('id, trans_date, trans_type, trans_category, doc_no, payment_ref, sub_item, related_person, amount, fund_type')
-            .eq('school_id', bank.school_id)
+            .eq('school_id', currentSchool.id)
             .eq('bank_account_id', bank.id)
             .lte('trans_date', params.asOfDate)
             .order('trans_date', { ascending: true })
@@ -339,6 +422,23 @@ export async function saveBankReconciliation(input: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
+        // ตรวจสอบว่าบัญชีธนาคารที่เลือกอยู่ในโรงเรียนของผู้ใช้งานจริง
+        const { data: validBank } = await supabase
+            .schema('core')
+            .from('bank_accounts')
+            .select('id')
+            .eq('id', input.bankAccountId)
+            .eq('school_id', currentSchool.id)
+            .maybeSingle()
+
+        if (!validBank) {
+            return { success: false, error: 'ไม่พบข้อมูลบัญชีธนาคารในสถานศึกษาของคุณ' }
+        }
+
+        const targetSchoolId = currentSchool.id
         const fiscalYear = getThaiFiscalYear(input.asOfDate)
 
         const cleanOutChecks = (input.outstandingChecks || [])
@@ -382,7 +482,7 @@ export async function saveBankReconciliation(input: {
             .from('bank_reconciliations')
             .upsert(
                 {
-                    school_id: input.schoolId,
+                    school_id: targetSchoolId,
                     bank_account_id: input.bankAccountId,
                     fiscal_year: fiscalYear,
                     as_of_date: input.asOfDate,
@@ -406,6 +506,8 @@ export async function saveBankReconciliation(input: {
             .single()
 
         if (error) throw error
+
+        revalidatePath('/smartschool/finance/bank-reconciliation')
         return { success: true, id: data?.id }
     } catch (error: any) {
         return { success: false, error: error.message }
@@ -415,13 +517,19 @@ export async function saveBankReconciliation(input: {
 export async function deleteBankReconciliation(id: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { error } = await supabase
             .schema('core')
             .from('bank_reconciliations')
             .delete()
             .eq('id', id)
+            .eq('school_id', currentSchool.id)
 
         if (error) throw error
+
+        revalidatePath('/smartschool/finance/bank-reconciliation')
         return { success: true }
     } catch (error: any) {
         return { success: false, error: error.message }
@@ -435,25 +543,45 @@ export async function deleteBankReconciliation(id: string) {
 export async function getBankReconciliationPrintData(id: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: rec, error: recErr } = await supabase
             .schema('core')
             .from('bank_reconciliations')
             .select('*')
             .eq('id', id)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (recErr || !rec) return { success: false, error: 'ไม่พบข้อมูลงบเทียบยอดเงินฝากธนาคาร' }
 
         const [schoolRes, settingsRes, bankRes] = await Promise.all([
-            supabase.schema('core').from('schools').select('id, name, finance_signatories').eq('id', rec.school_id).single(),
-            supabase.schema('core').from('school_settings').select('educational_service_area').limit(1).maybeSingle(),
+            supabase
+                .schema('core')
+                .from('schools')
+                .select('id, name, finance_signatories')
+                .eq('id', currentSchool.id)
+                .single(),
+            supabase
+                .schema('core')
+                .from('school_settings')
+                .select('school_name, educational_service_area')
+                .eq('school_id', currentSchool.id)
+                .maybeSingle(),
             supabase
                 .schema('core')
                 .from('bank_accounts')
                 .select('id, account_code, alias_name, bank_name, fund_type, account_type')
                 .eq('id', rec.bank_account_id)
+                .eq('school_id', currentSchool.id)
                 .single()
         ])
+
+        if (schoolRes.error) throw schoolRes.error
+        if (bankRes.error || !bankRes.data) {
+            return { success: false, error: 'ไม่พบข้อมูลบัญชีเงินฝากธนาคารที่ผูกกับงบเทียบยอดนี้' }
+        }
 
         return {
             success: true,
@@ -461,6 +589,7 @@ export async function getBankReconciliationPrintData(id: string) {
                 record: rec as BankReconciliationRecord,
                 school: {
                     ...schoolRes.data,
+                    name: settingsRes.data?.school_name || schoolRes.data.name,
                     educational_service_area: settingsRes.data?.educational_service_area || ''
                 },
                 bank: bankRes.data

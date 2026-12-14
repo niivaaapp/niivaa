@@ -18,6 +18,12 @@ export interface ReportSignatories {
     committee: [CommitteeMember, CommitteeMember, CommitteeMember]
 }
 
+interface CurrentSchoolInfo {
+    id: string
+    name: string
+    finance_signatories: ReportSignatories | null
+}
+
 const CASH_IN_TYPES = new Set([
     'รับเงินสด',
     'รับเงินภาษีหัก ณ ที่จ่าย',
@@ -57,8 +63,81 @@ const LOAN_SETTLE_CASH_TYPES = new Set([
 ])
 
 // ============================================================================
-// Helpers
+// Helpers & Multi-Tenant School Resolver
 // ============================================================================
+
+async function resolveCurrentSchool(supabase: any): Promise<CurrentSchoolInfo | null> {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) หากยังไม่พบ ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) หากยังไม่พบ ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name, finance_signatories')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        if (ownedSchool?.id) {
+            return {
+                id: ownedSchool.id,
+                name: ownedSchool.name,
+                finance_signatories: ownedSchool.finance_signatories || null
+            }
+        }
+        return null
+    }
+
+    // ดึงข้อมูลโรงเรียนตาม school_id ที่พบ
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('id, name, finance_signatories')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    if (!school?.id) return null
+
+    return {
+        id: school.id,
+        name: school.name,
+        finance_signatories: school.finance_signatories || null
+    }
+}
 
 function round2(val: unknown): number {
     const n = Number(val || 0)
@@ -94,15 +173,8 @@ function normalizeLoanNo(no?: string | null): string {
 export async function getDailyReportDashboard() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [reportsRes, pendingTxRes] = await Promise.all([
             supabase
@@ -135,7 +207,7 @@ export async function getDailyReportDashboard() {
         return {
             success: true,
             data: {
-                school,
+                school: { id: school.id, name: school.name },
                 reports: reportsRes.data || [],
                 pendingDates: Array.from(pendingMap.values()).sort((a, b) => a.date.localeCompare(b.date))
             }
@@ -152,15 +224,8 @@ export async function getDailyReportDashboard() {
 export async function generateDailyReportForDate(reportDate: string) {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name, finance_signatories')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const fiscalYear = getThaiFiscalYear(reportDate)
 
@@ -249,7 +314,7 @@ export async function generateDailyReportForDate(reportDate: string) {
             }
         })
 
-        // 2.3 ยอดสัญญาการยืมเงินคงค้าง (ยกมาจากรายงานวันก่อนหน้า แล้วบวก/ลบด้วยรายการของวันนี้เท่านั้น)
+        // 2.3 ยอดสัญญาการยืมเงินคงค้าง
         interface LoanState {
             loan_no: string
             borrower_name: string
@@ -278,7 +343,7 @@ export async function generateDailyReportForDate(reportDate: string) {
             return -1
         }
 
-        // 2.4 ยอดยกมาแยกตามประเภทเงิน (เก็บแยก ฝากธนาคาร / เงินสด / ลูกหนี้ยืม / รวม)
+        // 2.4 ยอดยกมาแยกตามประเภทเงิน
         interface FundState {
             fund_type: string
             bank_balance: number
@@ -332,7 +397,7 @@ export async function generateDailyReportForDate(reportDate: string) {
                 entry.cash_balance = round2(entry.cash_balance - amt)
             }
 
-            // ผลกระทบต่อบัญชีเงินฝากธนาคาร (รวมดอกเบี้ยเงินฝากและค่าธรรมเนียมธนาคาร)
+            // ผลกระทบต่อบัญชีเงินฝากธนาคาร
             const isBankDeposit = BANK_DEPOSIT_TYPES.has(tType)
             const isBankWithdraw = BANK_WITHDRAW_TYPES.has(tType)
 
@@ -380,7 +445,7 @@ export async function generateDailyReportForDate(reportDate: string) {
                 }
             }
 
-            // ผลกระทบต่อยอดรวมแยกตามประเภทเงิน (เฉพาะรับจริง / จ่ายจริง)
+            // ผลกระทบต่อยอดรวมแยกตามประเภทเงิน
             if (tx.trans_category === 'RECEIPT') {
                 entry.balance = round2(entry.balance + amt)
             } else if (tx.trans_category === 'PAYMENT' || tx.trans_category === 'LOAN_SETTLE_VOUCHER') {
@@ -388,7 +453,6 @@ export async function generateDailyReportForDate(reportDate: string) {
             }
         })
 
-        // คัดเฉพาะสัญญาเงินยืมที่ยังมียอดคงค้าง ณ สิ้นวันนั้น
         const outstandingLoans = loanList
             .filter(l => l.amount > 0.005)
             .map(l => ({ ...l, amount: round2(l.amount) }))
@@ -403,7 +467,6 @@ export async function generateDailyReportForDate(reportDate: string) {
             }))
             .sort((a, b) => a.fund_type.localeCompare(b.fund_type, 'th'))
 
-        // คงชื่อผู้ลงนามเฉพาะวันเดิมไว้ (หากมี) มิฉะนั้นดึงค่าเริ่มต้นของโรงเรียน
         const resolvedSignatories = existingToday?.signatories ?? school.finance_signatories ?? null
 
         // 2.6 บันทึกหรืออัปเดตรายงานเงินคงเหลือประจำวัน
@@ -456,6 +519,9 @@ export async function generateDailyReportForDate(reportDate: string) {
 export async function toggleVerifyDailyReport(reportId: string, isVerified: boolean) {
     const supabase = await createClient()
     try {
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
+
         const { error } = await supabase
             .schema('core')
             .from('daily_balance_reports')
@@ -464,6 +530,7 @@ export async function toggleVerifyDailyReport(reportId: string, isVerified: bool
                 verified_at: isVerified ? new Date().toISOString() : null
             })
             .eq('id', reportId)
+            .eq('school_id', school.id)
 
         if (error) throw error
         return { success: true }
@@ -475,11 +542,16 @@ export async function toggleVerifyDailyReport(reportId: string, isVerified: bool
 export async function saveCashDenominations(reportId: string, denominations: Record<string, number>) {
     const supabase = await createClient()
     try {
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
+
         const { error } = await supabase
             .schema('core')
             .from('daily_balance_reports')
             .update({ cash_denominations: denominations })
             .eq('id', reportId)
+            .eq('school_id', school.id)
+
         if (error) throw error
         return { success: true }
     } catch (error: any) {
@@ -494,11 +566,15 @@ export async function saveCashDenominations(reportId: string, denominations: Rec
 export async function getDailyReportPrintData(reportId: string) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
+
         const { data: report, error: repErr } = await supabase
             .schema('core')
             .from('daily_balance_reports')
             .select('*')
             .eq('id', reportId)
+            .eq('school_id', currentSchool.id)
             .single()
         if (repErr || !report) return { success: false, error: 'ไม่พบรายงานเงินคงเหลือประจำวัน' }
 
@@ -585,15 +661,8 @@ export async function getDailyReportPrintData(reportId: string) {
 export async function getOpeningBalanceSetup() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [banksRes, schoolFundsRes, existingOpeningRes, loansRes] = await Promise.all([
             supabase
@@ -649,7 +718,7 @@ export async function getOpeningBalanceSetup() {
         return {
             success: true,
             data: {
-                school,
+                school: { id: school.id, name: school.name },
                 bankAccounts: banksRes.data || [],
                 schoolFundTypes: schoolFundsRes.data || [],
                 allFundTypes: Array.from(fundSet),
@@ -672,14 +741,18 @@ export async function saveOpeningBalanceReport(payload: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
+
+        const targetSchoolId = currentSchool.id
         const fiscalYear = getThaiFiscalYear(payload.reportDate)
 
-        // เคลียร์ธง is_opening_balance ของวันอื่น (กรณีเปลี่ยนวันที่ตั้งต้น) เพื่อไม่ให้ซ้ำซ้อน
+        // เคลียร์ธง is_opening_balance ของวันอื่น (กรณีเปลี่ยนวันที่ตั้งต้น)
         await supabase
             .schema('core')
             .from('daily_balance_reports')
             .update({ is_opening_balance: false })
-            .eq('school_id', payload.schoolId)
+            .eq('school_id', targetSchoolId)
             .eq('is_opening_balance', true)
             .neq('report_date', payload.reportDate)
 
@@ -688,7 +761,7 @@ export async function saveOpeningBalanceReport(payload: {
             .from('daily_balance_reports')
             .upsert(
                 {
-                    school_id: payload.schoolId,
+                    school_id: targetSchoolId,
                     fiscal_year: fiscalYear,
                     report_date: payload.reportDate,
                     cash_opening: round2(payload.cashClosing),
@@ -733,7 +806,7 @@ export async function saveOpeningBalanceReport(payload: {
 
         if (saveErr) throw saveErr
 
-        // อัปเดตยอดยกมาของแต่ละบัญชีธนาคารแบบขนาน
+        // อัปเดตยอดยกมาของแต่ละบัญชีธนาคาร (เฉพาะบัญชีของโรงเรียนนี้)
         await Promise.all(
             payload.bankBalances
                 .filter(b => Boolean(b.id))
@@ -743,6 +816,7 @@ export async function saveOpeningBalanceReport(payload: {
                         .from('bank_accounts')
                         .update({ opening_balance: round2(b.closing) })
                         .eq('id', b.id)
+                        .eq('school_id', targetSchoolId)
                 )
         )
 
@@ -759,21 +833,14 @@ export async function saveOpeningBalanceReport(payload: {
 export async function getActiveOutstandingLoans() {
     const supabase = await createClient()
     try {
-        const { data: schools, error: schErr } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id')
-            .limit(1)
-        if (schErr) throw schErr
-
-        const schoolId = schools?.[0]?.id
-        if (!schoolId) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน', data: [] }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้', data: [] }
 
         const { data, error } = await supabase
             .schema('core')
             .from('loan_contracts')
             .select('id, loan_no, borrower_name, borrower_position, loan_date, due_date, loan_amount, settled_amount, fund_type, purpose, loan_type, status')
-            .eq('school_id', schoolId)
+            .eq('school_id', school.id)
             .in('status', ['DISBURSED', 'PARTIAL_SETTLED'])
             .order('due_date', { ascending: true, nullsFirst: false })
 
@@ -807,11 +874,15 @@ export async function saveDailyReportSignatories(params: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
+
         const { error: repErr } = await supabase
             .schema('core')
             .from('daily_balance_reports')
             .update({ signatories: params.signatories })
             .eq('id', params.reportId)
+            .eq('school_id', currentSchool.id)
 
         if (repErr) throw repErr
 
@@ -820,7 +891,7 @@ export async function saveDailyReportSignatories(params: {
                 .schema('core')
                 .from('schools')
                 .update({ finance_signatories: params.signatories })
-                .eq('id', params.schoolId)
+                .eq('id', currentSchool.id)
 
             if (schErr) throw schErr
         }

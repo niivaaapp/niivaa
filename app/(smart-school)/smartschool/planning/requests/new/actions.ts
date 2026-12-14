@@ -1,8 +1,24 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/utils/supabase/server'
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// ============================================================================
+// Helpers & Multi-Tenant School Resolver
+// ============================================================================
+
+function round2(val: unknown): number {
+    const n = Number(val || 0)
+    if (!Number.isFinite(n)) return 0
+    const r = Math.round((n + Number.EPSILON) * 100) / 100
+    return Object.is(r, -0) ? 0 : r
+}
+
+function escapeIlikePattern(val: string): string {
+    return val.replace(/[\\%_]/g, '\\$&')
+}
 
 function getThaiFiscalYear(dateStr?: string | null): number {
     if (dateStr) {
@@ -23,7 +39,16 @@ function formatEmpName(e: any): string {
     return `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.replace(/\s+/g, ' ').trim()
 }
 
-/** ระบุ school_id และ emp_code ของผู้ใช้งานที่ล็อกอินอยู่เท่านั้น (ไม่ใช้ .limit(1) แบบไม่กรอง) */
+function revalidateRequestPaths() {
+    revalidatePath('/smartschool/planning')
+    revalidatePath('/smartschool/planning/requests')
+    revalidatePath('/smartschool/planning/tracking')
+    revalidatePath('/smartschool/print-center')
+    revalidatePath('/smartschool/finance/bank-withdrawal')
+    revalidatePath('/smartschool/finance/payment-memos')
+}
+
+/** ระบุ school_id และ emp_code ของผู้ใช้งานที่ล็อกอินอยู่เท่านั้น (Multi-Tenant Safe) */
 async function resolveCurrentUserSchool(supabase: any): Promise<{
     schoolId: string | null
     schoolName: string
@@ -42,6 +67,7 @@ async function resolveCurrentUserSchool(supabase: any): Promise<{
         .from('employees')
         .select('school_id, emp_code')
         .eq('user_id', user.id)
+        .order('account_status', { ascending: true })
         .limit(1)
         .maybeSingle()
 
@@ -52,7 +78,8 @@ async function resolveCurrentUserSchool(supabase: any): Promise<{
             .schema('core')
             .from('employees')
             .select('school_id, emp_code')
-            .ilike('email', user.email)
+            .ilike('email', escapeIlikePattern(user.email.trim()))
+            .order('account_status', { ascending: true })
             .limit(1)
             .maybeSingle()
         if (empByEmail?.school_id) empRow = empByEmail
@@ -109,11 +136,17 @@ export async function getRequestMasterData() {
         if (!schoolId) return { success: false, data: null }
 
         const [projects, activities, employees, departments, materials] = await Promise.all([
-            supabase.schema('core').from('projects').select('*').eq('school_id', schoolId),
-            supabase.schema('core').from('activities').select('*').eq('school_id', schoolId),
+            supabase.schema('core').from('projects').select('*').eq('school_id', schoolId).order('project_code', { ascending: true }),
+            supabase.schema('core').from('activities').select('*').eq('school_id', schoolId).order('activity_code', { ascending: true }),
             supabase.schema('core').from('employees').select('*').eq('school_id', schoolId).order('emp_code', { ascending: true }),
             supabase.schema('core').from('departments').select('*').eq('school_id', schoolId),
-            supabase.schema('core').from('material_catalog').select('*').eq('school_id', schoolId)
+            // ดึงทั้งคลังพัสดุมาตรฐานกลาง (school_id IS NULL) และรายการสะสมของโรงเรียนนี้
+            supabase
+                .schema('core')
+                .from('material_catalog')
+                .select('*')
+                .or(`school_id.is.null,school_id.eq.${schoolId}`)
+                .order('item_name', { ascending: true })
         ])
 
         return {
@@ -160,6 +193,22 @@ export async function saveActivityRequest(payload: any) {
             return { success: false, error: 'กรุณาเลือกกิจกรรมที่ต้องการดำเนินการ' }
         }
 
+        // ตรวจสอบว่ากิจกรรมที่เลือกอยู่ในโรงเรียนนี้จริง และดึงข้อมูลประกอบสำหรับออกเลขที่หนังสือ
+        const { data: targetActivity, error: actErr } = await supabase
+            .schema('core')
+            .from('activities')
+            .select('id, project_id, subdepartment_id, activity_name, emp_code')
+            .eq('id', formData.activity_id)
+            .eq('school_id', schoolId)
+            .maybeSingle()
+
+        if (actErr) throw new Error(actErr.message)
+        if (!targetActivity) {
+            return { success: false, error: 'ไม่พบข้อมูลกิจกรรมในสถานศึกษาของคุณ' }
+        }
+
+        const resolvedProjectId = projectId || targetActivity.project_id || null
+
         // ตรวจสอบว่ามีส่วนที่เข้าข่ายระเบียบพัสดุหรือไม่ (ตารางพัสดุ หรือ ค่าจ้างเหมาบริการ)
         const hasContractItem = generalExpenses.some(
             (g: any) => String(g.expense_category || '').toUpperCase() === 'CONTRACT'
@@ -183,7 +232,73 @@ export async function saveActivityRequest(payload: any) {
         const computedPaymentMethod =
             formData.payment_method || (computedProcurementMethod === 'WOR804' ? 'BORROW' : 'DIRECT')
 
-        const resolvedEmpCode = loggedInEmpCode || empCode || null
+        // ให้ความสำคัญกับผู้ขอที่เลือกในฟอร์มก่อน แล้วค่อย fallback เป็นผู้ล็อกอิน
+        let resolvedEmpCode = String(empCode || loggedInEmpCode || '').trim() || null
+        if (resolvedEmpCode) {
+            const { data: validEmp } = await supabase
+                .schema('core')
+                .from('employees')
+                .select('emp_code, subdepartment_id')
+                .eq('school_id', schoolId)
+                .eq('emp_code', resolvedEmpCode)
+                .limit(1)
+                .maybeSingle()
+
+            if (!validEmp) {
+                resolvedEmpCode = loggedInEmpCode || null
+            }
+        }
+
+        // ออกเลขที่บันทึกข้อความอัตโนมัติเมื่อส่งขออนุมัติ (ไม่ใช่ DRAFT) และยังไม่มีเลขที่คำขอ
+        const normalizedStatus = String(status || 'DRAFT').trim().toUpperCase()
+        let finalRequestNo = String(formData.request_no || '').trim() || null
+        let pendingDocLog: {
+            department_id: string
+            fiscal_year: number
+            doc_prefix: string
+            running_no: number
+            full_doc_no: string
+        } | null = null
+
+        if (!finalRequestNo && normalizedStatus !== 'DRAFT') {
+            const targetSubDeptId = formData.subdepartment_id || targetActivity.subdepartment_id || null
+            if (targetSubDeptId) {
+                const { data: deptInfo } = await supabase
+                    .schema('core')
+                    .from('departments')
+                    .select('department_id, doc_prefix')
+                    .eq('school_id', schoolId)
+                    .eq('subdepartment_id', targetSubDeptId)
+                    .limit(1)
+                    .maybeSingle()
+
+                if (deptInfo) {
+                    const fiscalYear = getThaiFiscalYear(formData.request_date)
+                    const prefix = String(deptInfo.doc_prefix || deptInfo.department_id || 'ศธ').trim()
+                    const { data: lastLog } = await supabase
+                        .schema('core')
+                        .from('department_doc_logs')
+                        .select('running_no')
+                        .eq('school_id', schoolId)
+                        .eq('department_id', deptInfo.department_id)
+                        .eq('fiscal_year', fiscalYear)
+                        .order('running_no', { ascending: false })
+                        .limit(1)
+                        .maybeSingle()
+
+                    const nextRunning = (lastLog?.running_no || 0) + 1
+                    const fullDocNo = `${prefix} ${String(nextRunning).padStart(3, '0')}/${fiscalYear}`
+                    finalRequestNo = fullDocNo
+                    pendingDocLog = {
+                        department_id: deptInfo.department_id,
+                        fiscal_year: fiscalYear,
+                        doc_prefix: prefix,
+                        running_no: nextRunning,
+                        full_doc_no: fullDocNo
+                    }
+                }
+            }
+        }
 
         const { data: requestData, error: requestError } = await supabase
             .schema('core')
@@ -191,28 +306,29 @@ export async function saveActivityRequest(payload: any) {
             .insert({
                 school_id: schoolId,
                 emp_code: resolvedEmpCode,
-                project_id: projectId,
+                project_id: resolvedProjectId,
                 activity_id: formData.activity_id,
+                request_no: finalRequestNo,
                 request_date: formData.request_date,
                 start_date: formData.start_date || null,
                 end_date: formData.end_date || null,
-                requested_budget: Number(grandTotal) || 0,
-                location_name: formData.location || null,
-                target_executives: Number(formData.target_executives) || 0,
-                target_teachers: Number(formData.target_teachers) || 0,
-                target_students: Number(formData.target_students) || 0,
+                requested_budget: round2(grandTotal),
+                location_name: formData.location?.trim() || null,
+                target_executives: Math.max(0, Math.floor(Number(formData.target_executives) || 0)),
+                target_teachers: Math.max(0, Math.floor(Number(formData.target_teachers) || 0)),
+                target_students: Math.max(0, Math.floor(Number(formData.target_students) || 0)),
                 target_student_level: formData.target_student_level || null,
                 target_others: formData.target_others || null,
-                target_others_count: Number(formData.target_others_count) || 0,
-                status: status || 'DRAFT',
-                request_iteration: Number(formData.request_iteration) || 1,
+                target_others_count: Math.max(0, Math.floor(Number(formData.target_others_count) || 0)),
+                status: normalizedStatus,
+                request_iteration: Math.max(1, Math.floor(Number(formData.request_iteration) || 1)),
                 require_procurement: hasProcurementPart,
                 expense_nature: computedExpenseNature,
                 procurement_method: computedProcurementMethod,
                 payment_method: computedPaymentMethod,
                 buyer_emp_code: formData.buyer_emp_code || null,
-                buyer_name: formData.buyer_name || null,
-                buyer_position: formData.buyer_position || null,
+                buyer_name: formData.buyer_name?.trim() || null,
+                buyer_position: formData.buyer_position?.trim() || null,
                 finance_tags: Array.isArray(formData.finance_tags) ? formData.finance_tags : []
             })
             .select('id')
@@ -226,37 +342,47 @@ export async function saveActivityRequest(payload: any) {
             let seq = 1
 
             for (const mat of materialExpenses) {
+                const qtyA = round2(mat.qty)
+                const unitPrice = round2(mat.unit_price)
+                const totalPrice = round2(mat.total ?? qtyA * unitPrice)
                 expenseItems.push({
                     request_id: requestId,
                     expense_type: 'MATERIAL',
                     expense_category: 'MATERIAL',
                     item_code: mat.item_code || 'NON-CATALOG',
-                    item_name: mat.item_name,
-                    brand: mat.brand || null,
-                    qty_a: Number(mat.qty) || 0,
-                    unit_a: mat.unit || 'ชิ้น',
+                    item_name: String(mat.item_name || '').trim(),
+                    brand: mat.brand?.trim() || null,
+                    qty_a: qtyA,
+                    unit_a: String(mat.unit || 'ชิ้น').trim(),
                     qty_b: null,
                     unit_b: null,
-                    unit_price: Number(mat.unit_price) || 0,
-                    total_price: Number(mat.total) || 0,
+                    unit_price: unitPrice,
+                    total_price: totalPrice,
                     seq_no: seq++
                 })
             }
 
             for (const gen of generalExpenses) {
+                const qtyA = round2(gen.qty_a)
+                const hasQtyB = gen.qty_b !== '' && gen.qty_b !== null && gen.qty_b !== undefined
+                const qtyB = hasQtyB ? round2(gen.qty_b) : null
+                const unitPrice = round2(gen.unit_price)
+                const calcTotal = hasQtyB ? qtyA * (qtyB || 0) * unitPrice : qtyA * unitPrice
+                const totalPrice = round2(gen.total ?? calcTotal)
+
                 expenseItems.push({
                     request_id: requestId,
                     expense_type: 'GENERAL',
                     expense_category: gen.expense_category || 'OTHER',
                     item_code: null,
-                    item_name: gen.item_name,
+                    item_name: String(gen.item_name || '').trim(),
                     brand: null,
-                    qty_a: Number(gen.qty_a) || 0,
-                    unit_a: gen.unit_a || null,
-                    qty_b: gen.qty_b !== '' && gen.qty_b !== null && gen.qty_b !== undefined ? Number(gen.qty_b) : null,
-                    unit_b: gen.unit_b || null,
-                    unit_price: Number(gen.unit_price) || 0,
-                    total_price: Number(gen.total) || 0,
+                    qty_a: qtyA,
+                    unit_a: gen.unit_a?.trim() || null,
+                    qty_b: qtyB,
+                    unit_b: gen.unit_b?.trim() || null,
+                    unit_price: unitPrice,
+                    total_price: totalPrice,
                     seq_no: seq++
                 })
             }
@@ -271,11 +397,11 @@ export async function saveActivityRequest(payload: any) {
 
             if ((requestMode === 2 || requestMode === 3) && Array.isArray(budgetSources) && budgetSources.length > 0) {
                 const transfers = budgetSources
-                    .filter((s: any) => s.fromActivityId && Number(s.amount) > 0)
+                    .filter((s: any) => s.fromActivityId && round2(s.amount) > 0)
                     .map((s: any) => ({
                         request_id: requestId,
                         from_activity_id: s.fromActivityId,
-                        transfer_amount: Number(s.amount)
+                        transfer_amount: round2(s.amount)
                     }))
 
                 if (transfers.length > 0) {
@@ -286,13 +412,32 @@ export async function saveActivityRequest(payload: any) {
                     if (transferError) throw new Error(transferError.message)
                 }
             }
+
+            if (pendingDocLog) {
+                await supabase.schema('core').from('department_doc_logs').insert({
+                    school_id: schoolId,
+                    department_id: pendingDocLog.department_id,
+                    fiscal_year: pendingDocLog.fiscal_year,
+                    doc_prefix: pendingDocLog.doc_prefix,
+                    running_no: pendingDocLog.running_no,
+                    full_doc_no: pendingDocLog.full_doc_no,
+                    doc_date: formData.request_date || new Date().toISOString().split('T')[0],
+                    subject: `ขออนุมัติดำเนินโครงการ/กิจกรรม (${targetActivity.activity_name || ''})`
+                })
+            }
         } catch (childErr) {
             // ลบหัวคำขอคืนหากบันทึกรายการย่อยไม่สำเร็จ เพื่อไม่ให้เกิดคำขอค้างที่ไม่มีรายการ
-            await supabase.schema('core').from('activity_requests').delete().eq('id', requestId)
+            await supabase
+                .schema('core')
+                .from('activity_requests')
+                .delete()
+                .eq('id', requestId)
+                .eq('school_id', schoolId)
             throw childErr
         }
 
-        return { success: true, id: requestId }
+        revalidateRequestPaths()
+        return { success: true, id: requestId, requestNo: finalRequestNo }
     } catch (error: any) {
         console.error('Save Data Error:', error)
         return { success: false, error: error.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล' }
@@ -309,21 +454,26 @@ export async function getActivityRequestById(rawParam: string) {
         if (!cleanParam) return { success: false, error: 'ไม่พบรหัสคำขอ' }
 
         const { schoolId: currentSchoolId } = await resolveCurrentUserSchool(supabase)
+        if (!currentSchoolId) {
+            return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลสถานศึกษา' }
+        }
 
-        // รองรับทั้งการส่ง UUID และเลขที่คำขอ (กรอง school_id ด้วยเมื่อค้นจาก request_no)
-        let reqQuery = supabase.schema('core').from('activity_requests').select('*')
+        // บังคับกรอง school_id ทุกกรณีทั้งค้นหาด้วย UUID และเลขที่คำขอ (Multi-Tenant Isolation)
+        let reqQuery = supabase
+            .schema('core')
+            .from('activity_requests')
+            .select('*')
+            .eq('school_id', currentSchoolId)
+
         if (UUID_REGEX.test(cleanParam)) {
             reqQuery = reqQuery.eq('id', cleanParam)
         } else {
             reqQuery = reqQuery.eq('request_no', cleanParam)
-            if (currentSchoolId) {
-                reqQuery = reqQuery.eq('school_id', currentSchoolId)
-            }
         }
 
-        const { data: req, error: reqError } = await reqQuery.maybeSingle()
+        const { data: req, error: reqError } = await reqQuery.limit(1).maybeSingle()
         if (reqError) throw reqError
-        if (!req) return { success: false, error: `ไม่พบคำขออนุมัติ (${cleanParam})` }
+        if (!req) return { success: false, error: `ไม่พบคำขออนุมัติ (${cleanParam}) ในสถานศึกษาของคุณ` }
 
         const requestId = req.id
 
@@ -339,22 +489,45 @@ export async function getActivityRequestById(rawParam: string) {
             otherReqsRes
         ] = await Promise.all([
             req.activity_id
-                ? supabase.schema('core').from('activities').select('*').eq('id', req.activity_id).maybeSingle()
+                ? supabase
+                      .schema('core')
+                      .from('activities')
+                      .select('*')
+                      .eq('id', req.activity_id)
+                      .eq('school_id', currentSchoolId)
+                      .maybeSingle()
                 : Promise.resolve({ data: null, error: null }),
             req.project_id
-                ? supabase.schema('core').from('projects').select('*').eq('id', req.project_id).maybeSingle()
+                ? supabase
+                      .schema('core')
+                      .from('projects')
+                      .select('*')
+                      .eq('id', req.project_id)
+                      .eq('school_id', currentSchoolId)
+                      .maybeSingle()
                 : Promise.resolve({ data: null, error: null }),
-            supabase.schema('core').from('schools').select('*').eq('id', req.school_id).maybeSingle(),
-            supabase.schema('core').from('school_settings').select('*').eq('school_id', req.school_id).maybeSingle(),
-            supabase.schema('core').from('employees').select('*').eq('school_id', req.school_id).order('first_name', { ascending: true }),
-            supabase.schema('core').from('departments').select('*').eq('school_id', req.school_id),
-            supabase.schema('core').from('request_expense_items').select('*').eq('request_id', requestId).order('seq_no', { ascending: true }),
+            supabase.schema('core').from('schools').select('*').eq('id', currentSchoolId).maybeSingle(),
+            supabase.schema('core').from('school_settings').select('*').eq('school_id', currentSchoolId).maybeSingle(),
+            supabase
+                .schema('core')
+                .from('employees')
+                .select('*')
+                .eq('school_id', currentSchoolId)
+                .order('first_name', { ascending: true }),
+            supabase.schema('core').from('departments').select('*').eq('school_id', currentSchoolId),
+            supabase
+                .schema('core')
+                .from('request_expense_items')
+                .select('*')
+                .eq('request_id', requestId)
+                .order('seq_no', { ascending: true }),
             supabase.schema('core').from('request_budget_transfers').select('*').eq('request_id', requestId),
             req.activity_id
                 ? supabase
                       .schema('core')
                       .from('activity_requests')
                       .select('id, requested_budget, status')
+                      .eq('school_id', currentSchoolId)
                       .eq('activity_id', req.activity_id)
                       .neq('id', requestId)
                 : Promise.resolve({ data: [], error: null })
@@ -392,7 +565,7 @@ export async function getActivityRequestById(rawParam: string) {
                 .schema('core')
                 .from('department_doc_logs')
                 .select('running_no')
-                .eq('school_id', req.school_id)
+                .eq('school_id', currentSchoolId)
                 .eq('department_id', deptInfo.department_id)
                 .eq('fiscal_year', fiscalYear)
                 .order('running_no', { ascending: false })
@@ -410,7 +583,12 @@ export async function getActivityRequestById(rawParam: string) {
             const activityIds = transfers.map((t: any) => t.from_activity_id).filter(Boolean)
             const { data: transferActivities } =
                 activityIds.length > 0
-                    ? await supabase.schema('core').from('activities').select('id, activity_name').in('id', activityIds)
+                    ? await supabase
+                          .schema('core')
+                          .from('activities')
+                          .select('id, activity_name')
+                          .eq('school_id', currentSchoolId)
+                          .in('id', activityIds)
                     : { data: [] }
             transferDetails = transfers.map((t: any) => ({
                 ...t,
@@ -419,11 +597,13 @@ export async function getActivityRequestById(rawParam: string) {
         }
 
         // คำนวณงบคงเหลือก่อนขอครั้งนี้ (หักเฉพาะคำขออื่นที่ไม่ใช่ DRAFT/CANCELLED/REJECTED)
-        const priorUsedBudget = (otherReqsRes.data || [])
-            .filter((r: any) => !['DRAFT', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(String(r.status || '').toUpperCase()))
-            .reduce((sum: number, r: any) => sum + Number(r.requested_budget || 0), 0)
-        const allocatedBudget = Number(activity?.budget_allocated || 0)
-        const remainingBeforeThis = Math.max(0, allocatedBudget - priorUsedBudget)
+        const priorUsedBudget = round2(
+            (otherReqsRes.data || [])
+                .filter((r: any) => !['DRAFT', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(String(r.status || '').toUpperCase()))
+                .reduce((sum: number, r: any) => sum + Number(r.requested_budget || 0), 0)
+        )
+        const allocatedBudget = round2(activity?.budget_allocated)
+        const remainingBeforeThis = round2(Math.max(0, allocatedBudget - priorUsedBudget))
 
         // ค้นหาผู้ลงนามทั้ง 6 ขั้นตอนแบบยืดหยุ่น
         const findEmpByKeywords = (keywords: string[], excludeDeputy = false) => {
@@ -436,7 +616,9 @@ export async function getActivityRequestById(rawParam: string) {
 
             return employees.find((e: any) => {
                 const text = `${e.role_name || ''} ${e.position_title || ''} ${e.academic_standing || ''}`.trim()
-                if (excludeDeputy && text.includes('รองผู้อำนวยการ')) return false
+                if (excludeDeputy && (text.includes('รองผู้อำนวยการ') || text.includes('ผู้ช่วยผู้อำนวยการ'))) {
+                    return false
+                }
                 return (
                     (e.subdepartment_id && subIds.includes(String(e.subdepartment_id))) ||
                     deptEmpCodes.includes(e.emp_code) ||
@@ -465,6 +647,7 @@ export async function getActivityRequestById(rawParam: string) {
             const text = `${e.role_name || ''} ${e.position_title || ''}`.trim()
             return (
                 !text.includes('รองผู้อำนวยการ') &&
+                !text.includes('ผู้ช่วยผู้อำนวยการ') &&
                 (text.includes('ผู้อำนวยการโรงเรียน') ||
                     text.includes('ผู้อำนวยการสถานศึกษา') ||
                     e.position_title === 'ผู้อำนวยการ')
@@ -506,7 +689,12 @@ export async function getActivityRequestById(rawParam: string) {
                 activity,
                 project,
                 employee,
-                school,
+                school: school
+                    ? {
+                          ...school,
+                          name: schoolSettings?.school_name || school.name
+                      }
+                    : null,
                 schoolSettings,
                 expenses: expensesRes.data || [],
                 transfers: transferDetails,

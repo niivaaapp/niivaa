@@ -34,7 +34,8 @@ const CASH_ONLY_TYPES = new Set([
     'เปลี่ยนสภาพจ่ายเงินยืม',
     'เปลี่ยนสภาพรับคืนเงินยืม',
     'รับคืนเงินยืม',
-    '(จ่าย)ส่งใช้คืนเงินยืม'
+    '(จ่าย)ส่งใช้คืนเงินยืม',
+    'เปลี่ยนสภาพนำฝากส่วนราชการผู้เบิก'
 ])
 
 const DEPOSIT_TYPES = new Set([
@@ -48,19 +49,89 @@ const DEPOSIT_TYPES = new Set([
 
 const WITHDRAW_TYPES = new Set([
     'จ่ายเงินโอน',
+    'จ่ายจากบัญชีธนาคาร',
     'จ่ายเช็ค',
     'เปลี่ยนสภาพถอนจากธนาคาร',
     'จ่ายค่าธรรมเนียมธนาคาร',
     'หักค่าธรรมเนียมธนาคาร'
 ])
 
+function round2(val: unknown): number {
+    const n = Number(val || 0)
+    if (!Number.isFinite(n)) return 0
+    const r = Math.round((n + Number.EPSILON) * 100) / 100
+    return Object.is(r, -0) ? 0 : r
+}
+
+/** หาโรงเรียนของผู้ใช้ที่ล็อกอินอยู่จริง (Multi-Tenant Safe) */
+async function resolveCurrentSchool(supabase: any): Promise<{ id: string; name: string } | null> {
+    const { data: authData } = await supabase.auth.getUser()
+    const user = authData?.user
+    if (!user) return null
+
+    let schoolId: string | null = null
+
+    // 1) ค้นหาจากตารางบุคลากรด้วย user_id
+    const { data: empByUid } = await supabase
+        .schema('core')
+        .from('employees')
+        .select('school_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle()
+
+    if (empByUid?.school_id) {
+        schoolId = empByUid.school_id
+    }
+
+    // 2) ค้นหาจากอีเมลในตารางบุคลากร
+    if (!schoolId && user.email) {
+        const { data: empByEmail } = await supabase
+            .schema('core')
+            .from('employees')
+            .select('school_id')
+            .ilike('email', user.email)
+            .limit(1)
+            .maybeSingle()
+
+        if (empByEmail?.school_id) {
+            schoolId = empByEmail.school_id
+        }
+    }
+
+    // 3) ค้นหาจากผู้สร้าง/เจ้าของโรงเรียน (owner_id)
+    if (!schoolId) {
+        const { data: ownedSchool } = await supabase
+            .schema('core')
+            .from('schools')
+            .select('id, name')
+            .eq('owner_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+
+        return ownedSchool?.id ? { id: ownedSchool.id, name: ownedSchool.name } : null
+    }
+
+    const { data: school } = await supabase
+        .schema('core')
+        .from('schools')
+        .select('id, name')
+        .eq('id', schoolId)
+        .maybeSingle()
+
+    return school?.id ? { id: school.id, name: school.name } : null
+}
+
 function classifyBankEffect(tx: any): 'DEPOSIT' | 'WITHDRAW' | null {
     const tType = String(tx.trans_type || '').trim()
+    const tCat = String(tx.trans_category || '').trim()
+
     if (CASH_ONLY_TYPES.has(tType)) return null
     if (DEPOSIT_TYPES.has(tType)) return 'DEPOSIT'
     if (WITHDRAW_TYPES.has(tType)) return 'WITHDRAW'
-    if (tx.trans_category === 'RECEIPT') return 'DEPOSIT'
-    if (tx.trans_category === 'PAYMENT') return 'WITHDRAW'
+    if (tCat === 'RECEIPT' || tCat === 'INCOME') return 'DEPOSIT'
+    if (tCat === 'PAYMENT' || tCat === 'EXPENSE') return 'WITHDRAW'
     return null
 }
 
@@ -68,14 +139,8 @@ function classifyBankEffect(tx: any): 'DEPOSIT' | 'WITHDRAW' | null {
 export async function getBankLedgerSetup() {
     const supabase = await createClient()
     try {
-        const { data: schools } = await supabase
-            .schema('core')
-            .from('schools')
-            .select('id, name')
-            .limit(1)
-
-        const school = schools?.[0] || null
-        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียน' }
+        const school = await resolveCurrentSchool(supabase)
+        if (!school) return { success: false, error: 'ไม่พบข้อมูลโรงเรียนของผู้ใช้งานนี้' }
 
         const [banksRes, settingsRes] = await Promise.all([
             supabase
@@ -88,8 +153,8 @@ export async function getBankLedgerSetup() {
             supabase
                 .schema('core')
                 .from('school_settings')
-                .select('educational_service_area')
-                .limit(1)
+                .select('school_name, educational_service_area')
+                .eq('school_id', school.id)
                 .maybeSingle()
         ])
 
@@ -99,7 +164,8 @@ export async function getBankLedgerSetup() {
             success: true,
             data: {
                 school: {
-                    ...school,
+                    id: school.id,
+                    name: settingsRes.data?.school_name || school.name,
                     educational_service_area: settingsRes.data?.educational_service_area || ''
                 },
                 bankAccounts: (banksRes.data || []).map((b: any) => ({
@@ -108,7 +174,7 @@ export async function getBankLedgerSetup() {
                     alias_name: b.alias_name,
                     bank_name: b.bank_name || '',
                     fund_type: b.fund_type || '',
-                    opening_balance: Number(b.opening_balance || 0)
+                    opening_balance: round2(b.opening_balance)
                 })) as BankAccountItem[]
             }
         }
@@ -126,11 +192,15 @@ export async function getBankLedgerStatement(params: {
 }) {
     const supabase = await createClient()
     try {
+        const currentSchool = await resolveCurrentSchool(supabase)
+        if (!currentSchool) return { success: false, error: 'ไม่พบสิทธิ์เข้าถึงข้อมูลโรงเรียน' }
+
         const { data: bank, error: bankErr } = await supabase
             .schema('core')
             .from('bank_accounts')
             .select('*')
             .eq('id', params.bankAccountId)
+            .eq('school_id', currentSchool.id)
             .single()
 
         if (bankErr || !bank) return { success: false, error: 'ไม่พบข้อมูลบัญชีเงินฝากธนาคาร' }
@@ -152,13 +222,18 @@ export async function getBankLedgerStatement(params: {
         }
 
         const [schoolRes, settingsRes, prevYearRepRes, midYearOpenRes] = await Promise.all([
-            supabase.schema('core').from('schools').select('id, name').eq('id', bank.school_id).single(),
-            supabase.schema('core').from('school_settings').select('educational_service_area').limit(1).maybeSingle(),
+            supabase.schema('core').from('schools').select('id, name').eq('id', currentSchool.id).single(),
+            supabase
+                .schema('core')
+                .from('school_settings')
+                .select('school_name, educational_service_area')
+                .eq('school_id', currentSchool.id)
+                .maybeSingle(),
             supabase
                 .schema('core')
                 .from('daily_balance_reports')
                 .select('report_date, bank_balances')
-                .eq('school_id', bank.school_id)
+                .eq('school_id', currentSchool.id)
                 .lt('report_date', fyStartDate)
                 .order('report_date', { ascending: false })
                 .limit(1)
@@ -167,7 +242,7 @@ export async function getBankLedgerStatement(params: {
                 .schema('core')
                 .from('daily_balance_reports')
                 .select('report_date, bank_balances')
-                .eq('school_id', bank.school_id)
+                .eq('school_id', currentSchool.id)
                 .eq('is_opening_balance', true)
                 .gte('report_date', fyStartDate)
                 .lte('report_date', fyEndDate)
@@ -176,24 +251,27 @@ export async function getBankLedgerStatement(params: {
                 .maybeSingle()
         ])
 
+        if (prevYearRepRes.error) throw prevYearRepRes.error
+        if (midYearOpenRes.error) throw midYearOpenRes.error
+
         const openingReport = prevYearRepRes.data || midYearOpenRes.data || null
         const isMidYearOpening = !prevYearRepRes.data && Boolean(midYearOpenRes.data)
         const baseOpeningDate = openingReport?.report_date || fyStartDate
+        const effectiveOpeningDate = isMidYearOpening ? baseOpeningDate : fyStartDate
 
         // ดึงยอดยกมาเริ่มต้นของบัญชีนี้
-        let runningBalance = Number(bank.opening_balance || 0)
+        let runningBalance = round2(bank.opening_balance)
         if (openingReport?.bank_balances?.length) {
             const matched = openingReport.bank_balances.find((b: any) => b.account_code === bank.account_code)
-            if (matched) runningBalance = Number(matched.closing || 0)
+            if (matched) runningBalance = round2(matched.closing)
         }
-        runningBalance = Number(runningBalance.toFixed(2))
 
         // ดึงรายการทางการเงินทั้งหมดที่ผูกกับบัญชีนี้จนถึงวันสิ้นสุดงวด
         let txQuery = supabase
             .schema('core')
             .from('financial_transactions')
             .select('*')
-            .eq('school_id', bank.school_id)
+            .eq('school_id', currentSchool.id)
             .eq('bank_account_id', bank.id)
             .lte('trans_date', filterEnd)
             .order('trans_date', { ascending: true })
@@ -217,17 +295,18 @@ export async function getBankLedgerStatement(params: {
         ;(allTxs || []).forEach((tx: any) => {
             const effect = classifyBankEffect(tx)
             if (!effect) return
-            const amt = Number(tx.amount || 0)
+            const amt = round2(tx.amount)
 
             if (params.monthFilter && tx.trans_date < filterStart) {
-                runningBalance = Number((effect === 'DEPOSIT' ? runningBalance + amt : runningBalance - amt).toFixed(2))
+                runningBalance = round2(effect === 'DEPOSIT' ? runningBalance + amt : runningBalance - amt)
             } else {
                 displayTxs.push({ ...tx, _effect: effect })
             }
         })
 
         const openingBalance = runningBalance
-        const displayOpeningDate = params.monthFilter && filterStart > baseOpeningDate ? filterStart : baseOpeningDate
+        const displayOpeningDate =
+            params.monthFilter && filterStart > effectiveOpeningDate ? filterStart : effectiveOpeningDate
 
         const rows: BankLedgerRow[] = [
             {
@@ -254,24 +333,24 @@ export async function getBankLedgerStatement(params: {
         const fundMoveMap = new Map<string, { fund_type: string; deposit: number; withdraw: number }>()
 
         displayTxs.forEach((tx: any) => {
-            const amt = Number(tx.amount || 0)
+            const amt = round2(tx.amount)
             const isDeposit = tx._effect === 'DEPOSIT'
 
             if (isDeposit) {
-                runningBalance = Number((runningBalance + amt).toFixed(2))
-                totalDeposit = Number((totalDeposit + amt).toFixed(2))
+                runningBalance = round2(runningBalance + amt)
+                totalDeposit = round2(totalDeposit + amt)
             } else {
-                runningBalance = Number((runningBalance - amt).toFixed(2))
-                totalWithdraw = Number((totalWithdraw + amt).toFixed(2))
+                runningBalance = round2(runningBalance - amt)
+                totalWithdraw = round2(totalWithdraw + amt)
             }
 
             if (runningBalance < -0.005) hasNegativeBalance = true
 
-            const ft = (tx.fund_type || 'ไม่ระบุ').trim()
+            const ft = String(tx.fund_type || 'ไม่ระบุ').trim()
             if (!fundMoveMap.has(ft)) fundMoveMap.set(ft, { fund_type: ft, deposit: 0, withdraw: 0 })
             const fm = fundMoveMap.get(ft)!
-            if (isDeposit) fm.deposit = Number((fm.deposit + amt).toFixed(2))
-            else fm.withdraw = Number((fm.withdraw + amt).toFixed(2))
+            if (isDeposit) fm.deposit = round2(fm.deposit + amt)
+            else fm.withdraw = round2(fm.withdraw + amt)
 
             // ประกอบคำอธิบายในช่อง "รายการ"
             const descText = [tx.sub_item, tx.purpose]
@@ -281,9 +360,13 @@ export async function getBankLedgerStatement(params: {
 
             // ช่อง "หมายเหตุ": แสดงประเภทเงิน + เลขเช็ค/อ้างอิง (ถ้ามี)
             const noteParts = [ft]
-            if (tx.payment_ref) noteParts.push(tx.payment_ref)
-            else if (tx.trans_type && !['รับเงินโอน', 'จ่ายเงินโอน'].includes(tx.trans_type)) {
-                noteParts.push(tx.trans_type.replace(/^เปลี่ยนสภาพ/, ''))
+            if (tx.payment_ref) {
+                noteParts.push(tx.payment_ref)
+            } else if (
+                tx.trans_type &&
+                !['รับเงินโอน', 'จ่ายเงินโอน', 'จ่ายจากบัญชีธนาคาร'].includes(tx.trans_type)
+            ) {
+                noteParts.push(String(tx.trans_type).replace(/^เปลี่ยนสภาพ/, ''))
             }
 
             rows.push({
@@ -305,7 +388,8 @@ export async function getBankLedgerStatement(params: {
             success: true,
             data: {
                 school: {
-                    ...schoolRes.data,
+                    id: currentSchool.id,
+                    name: settingsRes.data?.school_name || schoolRes.data?.name || currentSchool.name,
                     educational_service_area: settingsRes.data?.educational_service_area || ''
                 },
                 bank: {
