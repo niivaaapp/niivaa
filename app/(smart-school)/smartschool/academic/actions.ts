@@ -59,16 +59,26 @@ export async function getAcademicOverviewData(academicYearParam?: string) {
     const supabase = await createClient()
     try {
         const schoolId = await resolveCurrentSchoolId(supabase)
-        if (!schoolId) return { success: false, error: 'ไม่พบข้อมูลสถานศึกษา' }
+        if (!schoolId) return { success: false as const, error: 'ไม่พบข้อมูลสถานศึกษา' }
 
         const [schoolRes, settingsRes, employeesRes, deptsRes] = await Promise.all([
-            supabase.schema('core').from('schools').select('id, name').eq('id', schoolId).maybeSingle(),
+            supabase.schema('core').from('schools').select('*').eq('id', schoolId).maybeSingle(),
             supabase.schema('core').from('school_settings').select('*').eq('school_id', schoolId).maybeSingle(),
             supabase.schema('core').from('employees').select('*').eq('school_id', schoolId).order('emp_code', { ascending: true }),
             supabase.schema('core').from('departments').select('*').eq('school_id', schoolId)
         ])
 
-        const settings = settingsRes.data
+        const schoolRow = schoolRes.data as any
+        const settings = settingsRes.data as any
+        const currentPlan = String(
+            settings?.subscription_tier ||
+            settings?.plan ||
+            settings?.subscription_plan ||
+            schoolRow?.subscription_tier ||
+            schoolRow?.plan ||
+            schoolRow?.subscription_plan ||
+            'FREE'
+        )
         const activeAcademicYear =
             academicYearParam || String(settings?.academic_year || (new Date().getFullYear() + 543))
 
@@ -192,14 +202,18 @@ export async function getAcademicOverviewData(academicYearParam?: string) {
         const mediaItems = mediaRes.error ? [] : mediaRes.data || []
 
         return {
-            success: true,
+            success: true as const,
             data: {
                 school: {
                     id: schoolId,
-                    name: settings?.school_name || schoolRes.data?.name || 'สถานศึกษา',
+                    name: settings?.school_name || schoolRow?.name || 'สถานศึกษา',
                     serviceArea: settings?.educational_service_area || '',
                     logoUrl: settings?.logo_url || '',
-                    academicYear: activeAcademicYear
+                    academicYear: activeAcademicYear,
+                    plan: currentPlan,
+                    subscription_tier: currentPlan,
+                    subscription_plan: currentPlan,
+                    tier: currentPlan
                 },
                 staffSummary: {
                     totalEmployees: employees.length,
@@ -224,7 +238,7 @@ export async function getAcademicOverviewData(academicYearParam?: string) {
         }
     } catch (error: any) {
         console.error('getAcademicOverviewData Error:', error)
-        return { success: false, error: error.message || 'ไม่สามารถโหลดข้อมูลงานบริหารวิชาการได้' }
+        return { success: false as const, error: error.message || 'ไม่สามารถโหลดข้อมูลงานบริหารวิชาการได้' }
     }
 }
 
@@ -256,7 +270,7 @@ export async function importStudentsAndHomerooms(payload: {
     const supabase = await createClient()
     try {
         const schoolId = await resolveCurrentSchoolId(supabase)
-        if (!schoolId) return { success: false, error: 'ไม่พบข้อมูลสถานศึกษา' }
+        if (!schoolId) return { success: false as const, error: 'ไม่พบข้อมูลสถานศึกษา' }
 
         if (payload.replaceExisting) {
             await supabase
@@ -316,9 +330,9 @@ export async function importStudentsAndHomerooms(payload: {
 
         revalidatePath('/smartschool/academic')
         revalidatePath('/smartschool/academic/students')
-        return { success: true, importedCount: payload.students.length }
+        return { success: true as const, importedCount: payload.students.length }
     } catch (error: any) {
-        return { success: false, error: error.message || 'นำเข้าข้อมูลไม่สำเร็จ' }
+        return { success: false as const, error: error.message || 'นำเข้าข้อมูลไม่สำเร็จ' }
     }
 }
 
@@ -336,7 +350,7 @@ export async function saveHomeroomAdvisors(payload: {
     const supabase = await createClient()
     try {
         const schoolId = await resolveCurrentSchoolId(supabase)
-        if (!schoolId) return { success: false, error: 'ไม่พบข้อมูลสถานศึกษา' }
+        if (!schoolId) return { success: false as const, error: 'ไม่พบข้อมูลสถานศึกษา' }
 
         const { error } = await supabase
             .schema('core')
@@ -360,8 +374,8 @@ export async function saveHomeroomAdvisors(payload: {
 
         if (error) throw error
         revalidatePath('/smartschool/academic/students')
-        return { success: true }
+        return { success: true as const }
     } catch (error: any) {
-        return { success: false, error: error.message || 'บันทึกครูที่ปรึกษาไม่สำเร็จ' }
+        return { success: false as const, error: error.message || 'บันทึกครูที่ปรึกษาไม่สำเร็จ' }
     }
 }

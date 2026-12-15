@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import {
     ArrowLeft, BookOpen, Plus, Search, QrCode, PlayCircle,
-    ClipboardCheck, BarChart3, Star, Calendar, Users, ExternalLink, X
+    ClipboardCheck, BarChart3, Star, Calendar, ExternalLink, X, MessageSquareQuote
 } from 'lucide-react'
 import {
     DESIRABLE_CHARACTERISTICS_8,
@@ -16,6 +16,7 @@ import {
     MediaFormatCode
 } from './mediaConfig'
 import { createAcademicMedia, getAcademicMediaHubData, logMediaUsage } from './actions'
+import MediaShareEvalModal, { type MediaShareTarget } from './MediaShareEvalModal'
 
 export default function AcademicTeachingMediaPage() {
     const [isLoading, setIsLoading] = useState(true)
@@ -34,7 +35,7 @@ export default function AcademicTeachingMediaPage() {
     const [showAddModal, setShowAddModal] = useState(false)
     const [usageModalMedia, setUsageModalMedia] = useState<any>(null)
     const [previewMedia, setPreviewMedia] = useState<any>(null)
-    const [qrMedia, setQrMedia] = useState<any>(null)
+    const [shareEvalMedia, setShareEvalMedia] = useState<MediaShareTarget | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
 
     // ฟอร์มเพิ่มสื่อใหม่
@@ -70,10 +71,10 @@ export default function AcademicTeachingMediaPage() {
             setUsageLogs(res.data.recentUsageLogs || [])
             setEvaluations(res.data.recentEvaluations || [])
             setEmployees(res.data.employees || [])
-            // ✅ โค้ดที่แก้ไขแล้ว
+
             const defaultEmpCode = res.data.context?.empCode
             if (defaultEmpCode) {
-                setNewMedia(p => ({ ...p, owner_emp_code: defaultEmpCode }))
+                setNewMedia(p => ({ ...p, owner_emp_code: p.owner_emp_code || defaultEmpCode }))
             }
         }
         setIsLoading(false)
@@ -107,12 +108,37 @@ export default function AcademicTeachingMediaPage() {
         const ratedItems = mediaList.filter(m => Number(m.eval_count) > 0)
         const avgSatisfaction =
             ratedItems.length > 0
-                ? ratedItems.reduce((s, m) => s + Number(m.avg_rating || 0), 0) / ratedItems.length
+                ? ratedItems.reduce((s, m) => s + Number(m.avg_rating || m.avg_score || 0), 0) / ratedItems.length
                 : 0
         const uniqueTeachers = new Set(mediaList.map(m => m.owner_name).filter(Boolean)).size
+        const totalEvalsFromMedia = mediaList.reduce((s, m) => s + (Number(m.eval_count) || 0), 0)
 
-        return { totalMedia, totalUsages, avgSatisfaction, uniqueTeachers, totalEvals: evaluations.length }
+        return {
+            totalMedia,
+            totalUsages,
+            avgSatisfaction,
+            uniqueTeachers,
+            totalEvals: Math.max(evaluations.length, totalEvalsFromMedia)
+        }
     }, [mediaList, evaluations])
+
+    const buildShareTarget = (item: any): MediaShareTarget => {
+        const formatObj = MEDIA_FORMATS.find(f => f.code === item.media_format)
+        const subjectLabel = item.subject_name
+            ? `${item.subject_code ? `[${item.subject_code}] ` : ''}${item.subject_name}`
+            : item.learning_area || ''
+
+        return {
+            id: item.id,
+            title: item.topic_title,
+            subject_name: subjectLabel,
+            grade_level: item.grade_level || '',
+            media_type: formatObj?.shortLabel || item.media_format || '',
+            media_url: item.embed_url || item.media_url || '',
+            creator_name: item.owner_name || '',
+            creator_emp_code: item.owner_emp_code || ''
+        }
+    }
 
     const handleCreateMedia = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -161,11 +187,6 @@ export default function AcademicTeachingMediaPage() {
         }
     }
 
-    const getEvalPublicUrl = (mediaId: string) => {
-        if (typeof window === 'undefined') return `/media-eval/${mediaId}`
-        return `${window.location.origin}/media-eval/${mediaId}`
-    }
-
     if (isLoading) {
         return (
             <div className="min-h-screen bg-[#0B1325] text-teal-300 flex items-center justify-center font-bold">
@@ -189,7 +210,7 @@ export default function AcademicTeachingMediaPage() {
                         <BookOpen className="w-6 h-6" /> ระบบทะเบียนสื่อการเรียนการสอน & การประเมินคุณภาพสื่อ
                     </h1>
                     <p className="text-xs text-gray-300 mt-1">
-                        {ctx?.schoolName} — จำแนกตามกลุ่มสาระฯ ระดับชั้น รายวิชา กิจกรรมพัฒนาผู้เรียน และคุณลักษณะอันพึงประสงค์ พร้อมสถิติการใช้และผลประเมินจากผู้เรียน
+                        {ctx?.schoolName} — จำแนกตามกลุ่มสาระฯ ระดับชั้น รายวิชา กิจกรรมพัฒนาผู้เรียน และคุณลักษณะอันพึงประสงค์ พร้อมแชร์ QR Code ให้นักเรียนและเพื่อนครูประเมิน
                     </p>
                 </div>
 
@@ -222,13 +243,13 @@ export default function AcademicTeachingMediaPage() {
 
                 <div className="bg-[#111A2E] border border-amber-500/40 rounded-2xl p-4 shadow">
                     <div className="text-xs text-amber-300 font-bold flex items-center gap-1">
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> คะแนนคุณภาพสื่อเฉลี่ย (ผู้เรียนประเมิน)
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> คะแนนคุณภาพสื่อเฉลี่ย (นักเรียน/ครู)
                     </div>
                     <div className="text-3xl font-black text-amber-300 font-mono mt-1">
                         {execStats.avgSatisfaction > 0 ? execStats.avgSatisfaction.toFixed(2) : '0.00'}{' '}
                         <span className="text-xs font-normal text-gray-400">/ 5.00</span>
                     </div>
-                    <div className="text-[11px] text-gray-400 mt-1">จากแบบประเมินผู้เรียน {execStats.totalEvals} ครั้ง</div>
+                    <div className="text-[11px] text-gray-400 mt-1">จากแบบประเมินผ่าน QR / ลิงก์ {execStats.totalEvals} ครั้ง</div>
                 </div>
 
                 <div className="bg-[#111A2E] border border-emerald-500/40 rounded-2xl p-4 shadow">
@@ -238,7 +259,7 @@ export default function AcademicTeachingMediaPage() {
                     <div className="text-sm font-bold text-white mt-2">
                         Hybrid Cloud (Google Drive / YouTube / Canva / Direct)
                     </div>
-                    <div className="text-[11px] text-gray-400 mt-1">เปิดพรีวิวในแอปและสแกน QR ประเมินได้ทันที</div>
+                    <div className="text-[11px] text-gray-400 mt-1">เปิดพรีวิวในแอปและแชร์ QR ประเมินได้ทันที</div>
                 </div>
             </section>
 
@@ -305,6 +326,7 @@ export default function AcademicTeachingMediaPage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                     {filteredMedia.map(item => {
                         const formatObj = MEDIA_FORMATS.find(f => f.code === item.media_format)
+                        const ratingVal = Number(item.avg_rating || item.avg_score || 0)
                         return (
                             <div
                                 key={item.id}
@@ -324,7 +346,9 @@ export default function AcademicTeachingMediaPage() {
 
                                     <div className="text-xs text-teal-300 font-medium">
                                         {item.learning_area}
-                                        {item.subject_name ? ` • วิชา ${item.subject_code ? `[${item.subject_code}] ` : ''}${item.subject_name}` : ''}
+                                        {item.subject_name
+                                            ? ` • วิชา ${item.subject_code ? `[${item.subject_code}] ` : ''}${item.subject_name}`
+                                            : ''}
                                     </div>
 
                                     {item.description && (
@@ -332,7 +356,9 @@ export default function AcademicTeachingMediaPage() {
                                     )}
 
                                     <div className="pt-2 border-t border-gray-800 flex items-center justify-between text-[11px] text-gray-300">
-                                        <span>ผู้จัดทำ: <strong className="text-white">{item.owner_name}</strong></span>
+                                        <span>
+                                            ผู้จัดทำ: <strong className="text-white">{item.owner_name}</strong>
+                                        </span>
                                         <span className="font-mono text-gray-400">{item.storage_provider}</span>
                                     </div>
                                 </div>
@@ -344,13 +370,20 @@ export default function AcademicTeachingMediaPage() {
                                             <span className="text-[10px] text-gray-400 block">นำไปใช้สอนแล้ว</span>
                                             <span className="font-mono font-bold text-cyan-300">{item.usage_count} ครั้ง</span>
                                         </div>
-                                        <div className="text-right">
-                                            <span className="text-[10px] text-gray-400 block">ผลประเมินผู้เรียน ({item.eval_count})</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShareEvalMedia(buildShareTarget(item))}
+                                            className="text-right hover:opacity-80 transition"
+                                            title="คลิกเพื่อดูสรุปผลประเมินและแชร์ QR Code"
+                                        >
+                                            <span className="text-[10px] text-gray-400 block">
+                                                ผลประเมิน ({item.eval_count || 0} คน)
+                                            </span>
                                             <span className="font-mono font-bold text-amber-300 inline-flex items-center gap-1">
                                                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                                                {Number(item.avg_rating || 0).toFixed(2)} / 5.00
+                                                {ratingVal.toFixed(2)} / 5.00
                                             </span>
-                                        </div>
+                                        </button>
                                     </div>
 
                                     {/* ปุ่มดำเนินการ 3 ปุ่ม */}
@@ -379,10 +412,10 @@ export default function AcademicTeachingMediaPage() {
 
                                         <button
                                             type="button"
-                                            onClick={() => setQrMedia(item)}
+                                            onClick={() => setShareEvalMedia(buildShareTarget(item))}
                                             className="py-2 px-2 rounded-lg bg-[#002B49] hover:bg-amber-900/60 border border-amber-500/40 text-amber-300 flex items-center justify-center gap-1"
                                         >
-                                            <QrCode className="w-3.5 h-3.5" /> QR ประเมิน
+                                            <QrCode className="w-3.5 h-3.5" /> QR / แชร์
                                         </button>
                                     </div>
                                 </div>
@@ -438,9 +471,73 @@ export default function AcademicTeachingMediaPage() {
                 </div>
             </section>
 
+            {/* ตารางผลประเมินและข้อเสนอแนะล่าสุด (นักเรียน & เพื่อนครู) */}
+            <section className="bg-[#111A2E] border border-gray-800 rounded-2xl p-5 shadow-xl space-y-3">
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <MessageSquareQuote className="w-4 h-4 text-amber-300" /> ผลการประเมินคุณภาพสื่อและข้อเสนอแนะล่าสุด (นักเรียน & เพื่อนครู)
+                </h2>
+                <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border-collapse">
+                        <thead className="bg-[#0B1325] text-amber-300 border-b border-gray-800">
+                            <tr>
+                                <th className="p-2.5">สื่อการสอน</th>
+                                <th className="p-2.5">สถานะผู้ประเมิน</th>
+                                <th className="p-2.5">ผู้ประเมิน / ชั้นเรียน</th>
+                                <th className="p-2.5 text-center">คะแนนเฉลี่ย</th>
+                                <th className="p-2.5">ข้อเสนอแนะ</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-800">
+                            {evaluations.length === 0 ? (
+                                <tr>
+                                    <td colSpan={5} className="p-6 text-center text-gray-400">
+                                        ยังไม่มีรายการประเมินสื่อ — กดปุ่ม &quot;QR / แชร์&quot; บนการ์ดสื่อเพื่อสร้างลิงก์ให้นักเรียนหรือเพื่อนครูประเมิน
+                                    </td>
+                                </tr>
+                            ) : (
+                                evaluations.map((ev: any) => {
+                                    const mObj = mediaList.find(m => m.id === ev.media_id)
+                                    const isTeacher = ev.evaluator_role === 'TEACHER'
+                                    const scoreVal = Number(ev.avg_score || ev.rating || 0)
+                                    return (
+                                        <tr key={ev.id} className="hover:bg-[#0B1325]/60">
+                                            <td className="p-2.5 font-bold text-[#98FB98]">
+                                                {mObj?.topic_title || ev.media_title || '-'}
+                                            </td>
+                                            <td className="p-2.5">
+                                                <span
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                                        isTeacher
+                                                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                                    }`}
+                                                >
+                                                    {isTeacher ? 'เพื่อนครู' : 'นักเรียน'}
+                                                </span>
+                                            </td>
+                                            <td className="p-2.5 text-gray-200">
+                                                {ev.evaluator_name || ev.student_name || 'ไม่ระบุชื่อ'}
+                                                {ev.evaluator_detail ? ` (${ev.evaluator_detail})` : ''}
+                                            </td>
+                                            <td className="p-2.5 text-center font-mono font-bold text-amber-300">
+                                                {scoreVal.toFixed(2)} / 5.00
+                                            </td>
+                                            <td className="p-2.5 text-gray-300">{ev.comment || '-'}</td>
+                                        </tr>
+                                    )
+                                })
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
             {/* MODAL 1: ลงทะเบียนสื่อการสอนใหม่ */}
             {showAddModal && (
-                <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setShowAddModal(false)}>
+                <div
+                    className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+                    onClick={() => setShowAddModal(false)}
+                >
                     <form
                         onSubmit={handleCreateMedia}
                         onClick={e => e.stopPropagation()}
@@ -448,7 +545,11 @@ export default function AcademicTeachingMediaPage() {
                     >
                         <div className="flex justify-between items-center border-b border-teal-500/30 pb-3">
                             <h2 className="text-base font-bold text-[#98FB98]">ลงทะเบียนสื่อการเรียนการสอนใหม่</h2>
-                            <button type="button" onClick={() => setShowAddModal(false)} className="text-gray-300 hover:text-white">
+                            <button
+                                type="button"
+                                onClick={() => setShowAddModal(false)}
+                                className="text-gray-300 hover:text-white"
+                            >
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -463,7 +564,8 @@ export default function AcademicTeachingMediaPage() {
                                 >
                                     {employees.map(emp => (
                                         <option key={emp.emp_code} value={emp.emp_code}>
-                                            {emp.prefix}{emp.first_name} {emp.last_name}
+                                            {emp.prefix}
+                                            {emp.first_name} {emp.last_name}
                                         </option>
                                     ))}
                                 </select>
@@ -492,14 +594,18 @@ export default function AcademicTeachingMediaPage() {
                             </div>
 
                             <div className="md:col-span-2">
-                                <label className="text-gray-300 block mb-1">กลุ่มสาระฯ / กิจกรรม / คุณลักษณะอันพึงประสงค์</label>
+                                <label className="text-gray-300 block mb-1">
+                                    กลุ่มสาระฯ / กิจกรรม / คุณลักษณะอันพึงประสงค์
+                                </label>
                                 <select
                                     value={newMedia.learning_area}
                                     onChange={e => setNewMedia(p => ({ ...p, learning_area: e.target.value }))}
                                     className="w-full bg-[#0B1528] border border-gray-600 rounded-lg px-3 py-2 text-white"
                                 >
                                     {learningAreaOptions.map(opt => (
-                                        <option key={opt} value={opt}>{opt}</option>
+                                        <option key={opt} value={opt}>
+                                            {opt}
+                                        </option>
                                     ))}
                                 </select>
                             </div>
@@ -512,7 +618,9 @@ export default function AcademicTeachingMediaPage() {
                                     className="w-full bg-[#0B1528] border border-gray-600 rounded-lg px-3 py-2 text-white"
                                 >
                                     {GRADE_LEVEL_OPTIONS.map(g => (
-                                        <option key={g} value={g}>{g}</option>
+                                        <option key={g} value={g}>
+                                            {g}
+                                        </option>
                                     ))}
                                 </select>
                             </div>
@@ -521,11 +629,15 @@ export default function AcademicTeachingMediaPage() {
                                 <label className="text-gray-300 block mb-1">ลักษณะรูปแบบสื่อ (ตามหลัก EdTech)</label>
                                 <select
                                     value={newMedia.media_format}
-                                    onChange={e => setNewMedia(p => ({ ...p, media_format: e.target.value as MediaFormatCode }))}
+                                    onChange={e =>
+                                        setNewMedia(p => ({ ...p, media_format: e.target.value as MediaFormatCode }))
+                                    }
                                     className="w-full bg-[#0B1528] border border-amber-500/50 rounded-lg px-3 py-2 text-amber-200 font-bold"
                                 >
                                     {MEDIA_FORMATS.map(f => (
-                                        <option key={f.code} value={f.code}>{f.label}</option>
+                                        <option key={f.code} value={f.code}>
+                                            {f.label}
+                                        </option>
                                     ))}
                                 </select>
                             </div>
@@ -565,6 +677,17 @@ export default function AcademicTeachingMediaPage() {
                             </div>
 
                             <div className="md:col-span-2">
+                                <label className="text-gray-300 block mb-1">คำอธิบายสื่อ / จุดประสงค์การเรียนรู้ (ถ้ามี)</label>
+                                <input
+                                    type="text"
+                                    value={newMedia.description}
+                                    onChange={e => setNewMedia(p => ({ ...p, description: e.target.value }))}
+                                    placeholder="อธิบายวิธีใช้สื่อหรือสาระสำคัญโดยย่อ"
+                                    className="w-full bg-[#0B1528] border border-gray-600 rounded-lg px-3 py-2 text-white"
+                                />
+                            </div>
+
+                            <div className="md:col-span-2">
                                 <label className="text-teal-300 font-bold block mb-1">
                                     ลิงก์สื่อ (วางลิงก์ Google Drive / YouTube / Canva / Google Slides / เว็บเพจ) *
                                 </label>
@@ -577,7 +700,7 @@ export default function AcademicTeachingMediaPage() {
                                     className="w-full bg-[#0B1528] border border-teal-500/60 rounded-lg px-3 py-2 text-[#98FB98]"
                                 />
                                 <p className="text-[11px] text-gray-400 mt-1">
-                                    * หากใช้ Google Drive กรุณาตั้งค่าแชร์เป็น &quot;ทุกคนที่มีลิงก์สามารถดูได้&quot; ระบบจะแปลงเป็นหน้าพรีวิวให้อัตโนมัติ
+                                    หากใช้ Google Drive กรุณาตั้งค่าแชร์เป็น &quot;ทุกคนที่มีลิงก์สามารถดูได้&quot; ระบบจะแปลงเป็นหน้าพรีวิวให้อัตโนมัติ
                                 </p>
                             </div>
                         </div>
@@ -604,7 +727,10 @@ export default function AcademicTeachingMediaPage() {
 
             {/* MODAL 2: บันทึกการใช้สื่อ (ชั้นใด วิชาใด วันใด) */}
             {usageModalMedia && (
-                <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setUsageModalMedia(null)}>
+                <div
+                    className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+                    onClick={() => setUsageModalMedia(null)}
+                >
                     <form
                         onSubmit={handleLogUsageSubmit}
                         onClick={e => e.stopPropagation()}
@@ -615,7 +741,11 @@ export default function AcademicTeachingMediaPage() {
                                 <h2 className="text-base font-bold text-sky-300">บันทึกสถิติการใช้สื่อการสอน</h2>
                                 <p className="text-[11px] text-gray-300 mt-0.5">{usageModalMedia.topic_title}</p>
                             </div>
-                            <button type="button" onClick={() => setUsageModalMedia(null)} className="text-gray-300 hover:text-white">
+                            <button
+                                type="button"
+                                onClick={() => setUsageModalMedia(null)}
+                                className="text-gray-300 hover:text-white"
+                            >
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -658,7 +788,9 @@ export default function AcademicTeachingMediaPage() {
                                     type="number"
                                     min={0}
                                     value={usageForm.student_count}
-                                    onChange={e => setUsageForm(p => ({ ...p, student_count: Number(e.target.value) || 0 }))}
+                                    onChange={e =>
+                                        setUsageForm(p => ({ ...p, student_count: Number(e.target.value) || 0 }))
+                                    }
                                     className="w-full bg-[#0B1528] border border-gray-600 rounded-lg px-3 py-2 text-white"
                                 />
                             </div>
@@ -674,10 +806,18 @@ export default function AcademicTeachingMediaPage() {
                         </div>
 
                         <div className="flex justify-end gap-2 pt-3 border-t border-sky-500/25">
-                            <button type="button" onClick={() => setUsageModalMedia(null)} className="px-4 py-2 rounded-lg bg-gray-700 font-bold">
+                            <button
+                                type="button"
+                                onClick={() => setUsageModalMedia(null)}
+                                className="px-4 py-2 rounded-lg bg-gray-700 font-bold"
+                            >
                                 ยกเลิก
                             </button>
-                            <button type="submit" disabled={isSubmitting} className="px-5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 font-bold text-white">
+                            <button
+                                type="submit"
+                                disabled={isSubmitting}
+                                className="px-5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 font-bold text-white"
+                            >
                                 {isSubmitting ? 'กำลังบันทึก...' : 'บันทึกสถิติการใช้สื่อ'}
                             </button>
                         </div>
@@ -687,12 +827,15 @@ export default function AcademicTeachingMediaPage() {
 
             {/* MODAL 3: พรีวิวสื่อในแอป (Google Drive / YouTube / Canva Embed) */}
             {previewMedia && (
-                <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setPreviewMedia(null)}>
+                <div
+                    className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+                    onClick={() => setPreviewMedia(null)}
+                >
                     <div
                         onClick={e => e.stopPropagation()}
                         className="bg-[#0B1325] border border-teal-500/60 rounded-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden shadow-2xl"
                     >
-                        <div className="px-5 py-3.5 bg-[#002B49] border-b border-teal-500/40 flex items-center justify-between gap-3">
+                        <div className="px-5 py-3.5 bg-[#002B49] border-b border-teal-500/40 flex flex-wrap items-center justify-between gap-3">
                             <div className="min-w-0">
                                 <h3 className="text-sm font-bold text-[#98FB98] truncate">{previewMedia.topic_title}</h3>
                                 <p className="text-[11px] text-gray-300">
@@ -700,6 +843,17 @@ export default function AcademicTeachingMediaPage() {
                                 </p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const target = buildShareTarget(previewMedia)
+                                        setPreviewMedia(null)
+                                        setShareEvalMedia(target)
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white inline-flex items-center gap-1"
+                                >
+                                    <QrCode className="w-3.5 h-3.5" /> QR ประเมินสื่อนี้
+                                </button>
                                 <a
                                     href={previewMedia.media_url}
                                     target="_blank"
@@ -708,7 +862,11 @@ export default function AcademicTeachingMediaPage() {
                                 >
                                     เปิดแท็บใหม่ <ExternalLink className="w-3.5 h-3.5" />
                                 </a>
-                                <button type="button" onClick={() => setPreviewMedia(null)} className="p-1.5 text-gray-300 hover:text-white">
+                                <button
+                                    type="button"
+                                    onClick={() => setPreviewMedia(null)}
+                                    className="p-1.5 text-gray-300 hover:text-white"
+                                >
                                     <X className="w-5 h-5" />
                                 </button>
                             </div>
@@ -724,52 +882,14 @@ export default function AcademicTeachingMediaPage() {
                 </div>
             )}
 
-            {/* MODAL 4: แสดง QR Code ให้ผู้เรียนสแกนประเมินหลังใช้งานทันที */}
-            {qrMedia && (
-                <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setQrMedia(null)}>
-                    <div
-                        onClick={e => e.stopPropagation()}
-                        className="bg-[#002B49] border border-amber-500/60 rounded-2xl w-full max-w-md p-6 text-center space-y-4 shadow-2xl"
-                    >
-                        <div className="flex justify-between items-center">
-                            <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">Student Instant Feedback</span>
-                            <button type="button" onClick={() => setQrMedia(null)} className="text-gray-300 hover:text-white">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-
-                        <h3 className="text-base font-bold text-white">{qrMedia.topic_title}</h3>
-                        <p className="text-xs text-gray-300">
-                            ให้นักเรียนใช้กล้องมือถือสแกน QR Code นี้หลังเรียนเสร็จ เพื่อประเมินคุณภาพสื่อทันที (ไม่ต้องล็อกอิน)
-                        </p>
-
-                        <div className="bg-white p-4 rounded-2xl inline-block mx-auto shadow-lg">
-                            <img
-                                src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
-                                    getEvalPublicUrl(qrMedia.id)
-                                )}`}
-                                alt="QR Code ประเมินสื่อการสอน"
-                                className="w-52 h-52"
-                            />
-                        </div>
-
-                        <div className="bg-[#0B1528] border border-gray-700 rounded-lg p-2.5 text-[11px] text-teal-300 break-all font-mono">
-                            {getEvalPublicUrl(qrMedia.id)}
-                        </div>
-
-                        <div className="flex justify-center gap-2">
-                            <a
-                                href={getEvalPublicUrl(qrMedia.id)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white inline-flex items-center gap-1.5"
-                            >
-                                เปิดหน้าแบบประเมินผู้เรียน <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {/* MODAL 4: ระบบแชร์ QR Code, Shared Link และสรุปผลประเมินแยกนักเรียน/เพื่อนครู */}
+            <MediaShareEvalModal
+                media={shareEvalMedia}
+                onClose={() => {
+                    setShareEvalMedia(null)
+                    loadAll()
+                }}
+            />
         </div>
     )
 }

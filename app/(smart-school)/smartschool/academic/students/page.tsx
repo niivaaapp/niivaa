@@ -4,14 +4,34 @@ import { useState, useEffect, useMemo, Suspense } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import {
-    ArrowLeft, Upload, Printer, Users, UserCheck, Plus, Trash2,
-    Save, FileSpreadsheet, Image as ImageIcon, CheckSquare, Search
+    ArrowLeft, Upload, Printer, Users, UserCheck,
+    Save, FileSpreadsheet, Image as ImageIcon, Search,
+    Download, HelpCircle, BookOpen, X,
+    Plus, Trash2, Type, Crown
 } from 'lucide-react'
+import { createClient } from '@/utils/supabase/client'
 import {
     getAcademicOverviewData,
     importStudentsAndHomerooms,
     saveHomeroomAdvisors
 } from '../actions'
+
+type FontNumeralMode = 'TH_IT9' | 'TH_NEW'
+
+const THAI_DIGITS = ['๐', '๑', '๒', '๓', '๔', '๕', '๖', '๗', '๘', '๙']
+
+/** แปลงตัวเลขในข้อความให้เป็นเลขไทย (๐-๙) หรือเลขอารบิก (0-9) ตามโหมดฟอนต์ที่เลือก */
+function formatNumeralText(value: string | number | null | undefined, mode: FontNumeralMode): string {
+    if (value === null || value === undefined) return ''
+    const str = String(value)
+    if (mode === 'TH_IT9') {
+        return str.replace(/[0-9]/g, d => THAI_DIGITS[Number(d)])
+    }
+    return str.replace(/[๐-๙]/g, d => {
+        const idx = THAI_DIGITS.indexOf(d)
+        return idx >= 0 ? String(idx) : d
+    })
+}
 
 function formatThaiDate(dateStr?: string): string {
     if (!dateStr) return '....................'
@@ -24,23 +44,39 @@ function formatThaiDate(dateStr?: string): string {
     return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear() + 543}`
 }
 
-/** แยกชั้นและห้องอัตโนมัติ รองรับทั้งแยกคอลัมน์ ("ม.1", "1") และรวมคอลัมน์ ("ม.1/1") */
-function parseGradeAndRoom(rawGrade: any, rawRoom: any): { grade_level: string; room_no: number } {
+function parseGradeAndRoom(rawGrade: unknown, rawRoom: unknown): { grade_level: string; room_no: number } {
     const gStr = String(rawGrade || '').trim()
     const rStr = String(rawRoom || '').trim()
 
     if (gStr.includes('/')) {
         const [gPart, rPart] = gStr.split('/')
+        const cleanRoom = String(rPart || '').replace(/\D/g, '')
         return {
             grade_level: gPart.trim() || 'ม.1',
-            room_no: parseInt(rPart, 10) || 1
+            room_no: parseInt(cleanRoom, 10) || 1
         }
     }
 
+    const cleanRoom = rStr.replace(/\D/g, '')
     return {
         grade_level: gStr || 'ม.1',
-        room_no: parseInt(rStr, 10) || 1
+        room_no: parseInt(cleanRoom, 10) || 1
     }
+}
+
+function isPaidProOrPremiumPlan(rawPlan: unknown): boolean {
+    const p = String(rawPlan || '').trim().toUpperCase()
+    return (
+        p.includes('PRO') ||
+        p.includes('PREMIUM') ||
+        p.includes('ENTERPRISE')
+    )
+}
+
+interface ExtraColumn {
+    id: string
+    header: string
+    width: number // px
 }
 
 function AcademicStudentsManagerContent() {
@@ -50,6 +86,17 @@ function AcademicStudentsManagerContent() {
     const [activeTab, setActiveTab] = useState<'PRINT' | 'IMPORT'>(initialTab)
     const [isLoading, setIsLoading] = useState(true)
     const [data, setData] = useState<any>(null)
+
+    // สถานะแพ็กเกจ (ซ่อนลายน้ำอัตโนมัติเมื่ออัปเกรดเป็น Pro หรือ Premium)
+    const [isProOrPremium, setIsProOrPremium] = useState(false)
+    const [previewHideWatermark, setPreviewHideWatermark] = useState(false)
+
+    // Slide-Over Manual Drawer
+    const [isManualOpen, setIsManualOpen] = useState(false)
+
+    // การตั้งค่ากระดาษ (แนวตั้ง / แนวนอน) และฟอนต์ (เลขไทย / เลขอารบิก)
+    const [paperOrientation, setPaperOrientation] = useState<'PORTRAIT' | 'LANDSCAPE'>('PORTRAIT')
+    const [fontNumeralMode, setFontNumeralMode] = useState<FontNumeralMode>('TH_IT9')
 
     // ตัวกรองและโหมดรายชื่อ
     const [rosterMode, setRosterMode] = useState<'ROOM' | 'MIXED'>('ROOM')
@@ -62,28 +109,40 @@ function AcademicStudentsManagerContent() {
     const [pickedStudentIds, setPickedStudentIds] = useState<string[]>([])
     const [customListHeading, setCustomListHeading] = useState('รายชื่อนักเรียนเข้าร่วมกิจกรรมชุมนุม')
 
-    // ตั้งค่าใบรายชื่อ A4
+    // ตั้งค่าหัวกระดาษ
     const todayIso = new Date().toISOString().split('T')[0]
     const [showLogo, setShowLogo] = useState(true)
     const [customLogoUrl, setCustomLogoUrl] = useState('')
     const [academicYearText, setAcademicYearText] = useState('2569')
 
-    // เรื่อง/หัวข้อสำหรับใช้รายชื่อ (เปิด/ปิดได้)
-    const [includeTopicRow, setIncludeTopicRow] = useState(false)
+    // เรื่อง/หัวข้อ และ วันที่ (แยกแถวได้)
+    const [includeTopic, setIncludeTopic] = useState(true)
     const [topicText, setTopicText] = useState('นักเรียนเข้าร่วมกิจกรรมวันเข้าพรรษา ณ วัด........................................')
+    const [includeDate, setIncludeDate] = useState(true)
     const [activityDate, setActivityDate] = useState(todayIso)
-    const [appendDateToTopic, setAppendDateToTopic] = useState(true)
+    const [headerLayout, setHeaderLayout] = useState<'SEPARATE_ROWS' | 'SAME_ROW'>('SEPARATE_ROWS')
 
-    // ครูที่ปรึกษา 2 คนในแถวเดียวกัน
+    // ครูที่ปรึกษา 2 คน
     const [showAdvisorRow, setShowAdvisorRow] = useState(true)
     const [advisor1Name, setAdvisor1Name] = useState('')
     const [advisor1Phone, setAdvisor1Phone] = useState('')
     const [advisor2Name, setAdvisor2Name] = useState('')
     const [advisor2Phone, setAdvisor2Phone] = useState('')
+    const [isAdvisorAutoSynced, setIsAdvisorAutoSynced] = useState(false)
 
-    // ช่องคอลัมน์ว่างทางขวา (กำหนดจำนวนช่องและชื่อหัวคอลัมน์ได้)
-    const [extraColCount, setExtraColCount] = useState<number>(3)
-    const [extraColHeaders, setExtraColHeaders] = useState<string[]>(['ลงชื่อ', 'หมายเหตุ', ''])
+    // ตั้งค่าคอลัมน์ตามความต้องการ
+    const col1Width = 45 // เลขที่
+    const col2Width = 90 // เลขประจำตัว
+    const [showStudentCode, setShowStudentCode] = useState(true)
+    const [nameColWidth, setNameColWidth] = useState<number>(210)
+
+    const [extraCols, setExtraCols] = useState<ExtraColumn[]>([
+        { id: 'col_1', header: 'ลงชื่อ', width: 75 },
+        { id: 'col_2', header: 'คะแนน', width: 60 },
+        { id: 'col_3', header: 'หมายเหตุ', width: 90 }
+    ])
+
+    const maxExtraCols = paperOrientation === 'PORTRAIT' ? 9 : 16
 
     // ส่วนท้ายตาราง: เส้นประลงนาม 2 ลักษณะ
     const [signatureMode, setSignatureMode] = useState<'ADVISORS_PAIR' | 'CUSTOM_ROLE'>('ADVISORS_PAIR')
@@ -106,26 +165,62 @@ function AcademicStudentsManagerContent() {
     const [hrPhone2, setHrPhone2] = useState('')
     const [isSavingHr, setIsSavingHr] = useState(false)
 
+    const fmt = (val: string | number | null | undefined) => formatNumeralText(val, fontNumeralMode)
+
     const loadData = async () => {
         setIsLoading(true)
-        const res = await getAcademicOverviewData()
-        if (res.success && res.data) {
-            setData(res.data)
-            setAcademicYearText(res.data.school?.academicYear || '2569')
-            if (res.data.school?.logoUrl) {
-                setCustomLogoUrl(res.data.school.logoUrl)
+        try {
+            const res = await getAcademicOverviewData()
+            if (res.success && 'data' in res && res.data) {
+                const overviewData = res.data as any
+                setData(overviewData)
+                setAcademicYearText(overviewData.school?.academicYear || '2569')
+                if (overviewData.school?.logoUrl) {
+                    setCustomLogoUrl(overviewData.school.logoUrl)
+                }
+
+                // ตรวจสอบแพ็กเกจ Pro / Premium จากข้อมูลโรงเรียนหรือ Workspace
+                const planCandidate =
+                    overviewData.school?.plan ||
+                    overviewData.school?.subscription_tier ||
+                    overviewData.school?.subscription_plan ||
+                    overviewData.school?.tier ||
+                    overviewData.workspace?.plan ||
+                    overviewData.workspace?.subscription_tier
+                if (isPaidProOrPremiumPlan(planCandidate)) {
+                    setIsProOrPremium(true)
+                } else {
+                    try {
+                        const supabase = createClient()
+                        const { data: authData } = await supabase.auth.getUser()
+                        if (authData?.user) {
+                            const { data: wsList } = await supabase
+                                .from('workspaces')
+                                .select('*')
+                                .eq('owner_id', authData.user.id)
+                            const hasPaidWs = (wsList || []).some((w: any) =>
+                                isPaidProOrPremiumPlan(w.plan || w.plan_code || w.subscription_tier || w.tier)
+                            )
+                            if (hasPaidWs) setIsProOrPremium(true)
+                        }
+                    } catch {
+                        // หากยังไม่มีตาราง/คอลัมน์แพ็กเกจ ให้แสดงลายน้ำตามค่าเริ่มต้น
+                    }
+                }
+
+                const firstGrade: string = overviewData.studentSummary?.gradeStats?.[0]?.gradeLevel || ''
+                if (firstGrade && !selectedGrade) {
+                    setSelectedGrade(firstGrade)
+                    const roomsForFirst: number[] = (overviewData.students || [])
+                        .filter((s: any) => s.grade_level === firstGrade)
+                        .map((s: any) => Number(s.room_no) || 1)
+                    const minRoom = roomsForFirst.length > 0 ? Math.min(...roomsForFirst) : 1
+                    setSelectedRoom(String(minRoom))
+                }
             }
-            const firstGrade = res.data.studentSummary?.gradeStats?.[0]?.gradeLevel || ''
-            if (firstGrade && !selectedGrade) {
-                setSelectedGrade(firstGrade)
-                const roomsForFirst = (res.data.students || [])
-                    .filter((s: any) => s.grade_level === firstGrade)
-                    .map((s: any) => Number(s.room_no))
-                const minRoom = roomsForFirst.length > 0 ? Math.min(...roomsForFirst) : 1
-                setSelectedRoom(String(minRoom))
-            }
+        } finally {
+            setIsLoading(false)
         }
-        setIsLoading(false)
     }
 
     useEffect(() => {
@@ -133,45 +228,105 @@ function AcademicStudentsManagerContent() {
     }, [])
 
     const availableGrades: string[] = useMemo(
-        () => (data?.studentSummary?.gradeStats || []).map((g: any) => g.gradeLevel),
+        () => (data?.studentSummary?.gradeStats || []).map((g: any) => String(g.gradeLevel)),
         [data]
     )
 
     const availableRooms: number[] = useMemo(() => {
-        const list = (data?.students || []).filter((s: any) => !selectedGrade || s.grade_level === selectedGrade)
+        const list = (data?.students || []).filter(
+            (s: any) => !selectedGrade || selectedGrade === 'ALL' || s.grade_level === selectedGrade
+        )
         const set = new Set<number>(list.map((s: any) => Number(s.room_no) || 1))
         return Array.from(set).sort((a, b) => a - b)
     }, [data, selectedGrade])
 
     // ซิงก์ครูที่ปรึกษา 2 คนอัตโนมัติเมื่อเปลี่ยนชั้น/ห้อง
     useEffect(() => {
-        if (!data?.homerooms || !selectedGrade || !selectedRoom || selectedRoom === 'ALL') return
+        if (!data?.homerooms || !selectedGrade || selectedGrade === 'ALL' || !selectedRoom || selectedRoom === 'ALL') {
+            setAdvisor1Name('')
+            setAdvisor1Phone('')
+            setAdvisor2Name('')
+            setAdvisor2Phone('')
+            setIsAdvisorAutoSynced(false)
+            return
+        }
         const hr = data.homerooms.find(
             (h: any) => h.grade_level === selectedGrade && Number(h.room_no) === Number(selectedRoom)
         )
-        setAdvisor1Name(hr?.advisor_1_name || '')
-        setAdvisor1Phone(hr?.advisor_1_phone || '')
-        setAdvisor2Name(hr?.advisor_2_name || '')
-        setAdvisor2Phone(hr?.advisor_2_phone || '')
-
-        setHrEmp1(hr?.advisor_1_emp_code || '')
-        setHrPhone1(hr?.advisor_1_phone || '')
-        setHrEmp2(hr?.advisor_2_emp_code || '')
-        setHrPhone2(hr?.advisor_2_phone || '')
+        if (hr) {
+            setAdvisor1Name(hr.advisor_1_name || '')
+            setAdvisor1Phone(hr.advisor_1_phone || '')
+            setAdvisor2Name(hr.advisor_2_name || '')
+            setAdvisor2Phone(hr.advisor_2_phone || '')
+            setHrEmp1(hr.advisor_1_emp_code || '')
+            setHrPhone1(hr.advisor_1_phone || '')
+            setHrEmp2(hr.advisor_2_emp_code || '')
+            setHrPhone2(hr.advisor_2_phone || '')
+            setIsAdvisorAutoSynced(true)
+        } else {
+            setAdvisor1Name('')
+            setAdvisor1Phone('')
+            setAdvisor2Name('')
+            setAdvisor2Phone('')
+            setIsAdvisorAutoSynced(false)
+        }
     }, [data, selectedGrade, selectedRoom])
 
-    // ปรับขนาด array หัวคอลัมน์ว่างเมื่อเปลี่ยนจำนวนช่อง
-    const handleExtraColCountChange = (count: number) => {
-        const safeCount = Math.max(0, Math.min(15, count))
-        setExtraColCount(safeCount)
-        setExtraColHeaders(prev => {
-            const next = [...prev]
-            while (next.length < safeCount) next.push('')
-            return next.slice(0, safeCount)
-        })
+    // จัดการเพิ่ม-ลด คอลัมน์อื่นๆ
+    const handleAddExtraColumn = () => {
+        if (extraCols.length >= maxExtraCols) {
+            alert(`ขนาดกระดาษ ${paperOrientation === 'PORTRAIT' ? 'แนวตั้ง' : 'แนวนอน'} แนะนำจำนวนคอลัมน์เพิ่มเติมไม่เกิน ${maxExtraCols} คอลัมน์ เพื่อความสวยงามและไม่ล้นหน้ากระดาษ`)
+            return
+        }
+        const newId = `col_${Date.now()}`
+        setExtraCols(prev => [...prev, { id: newId, header: `ช่องที่ ${prev.length + 1}`, width: 70 }])
     }
 
-    // รายชื่อนักเรียนที่จะแสดงและพิมพ์
+    const handleRemoveExtraColumn = (index: number) => {
+        setExtraCols(prev => prev.filter((_, i) => i !== index))
+    }
+
+    const handleUpdateExtraCol = <K extends keyof ExtraColumn>(index: number, key: K, value: ExtraColumn[K]) => {
+        setExtraCols(prev => prev.map((col, i) => (i === index ? { ...col, [key]: value } : col)))
+    }
+
+    // Preset คอลัมน์ด่วน
+    const applyColumnPreset = (presetType: 'CHECKLIST' | 'SCORES' | 'WEEKLY') => {
+        if (presetType === 'CHECKLIST') {
+            setExtraCols([
+                { id: 'c1', header: 'มาเรียน', width: 65 },
+                { id: 'c2', header: 'ลา', width: 55 },
+                { id: 'c3', header: 'ขาด', width: 55 },
+                { id: 'c4', header: 'หมายเหตุ', width: 100 }
+            ])
+        } else if (presetType === 'SCORES') {
+            setExtraCols([
+                { id: 's1', header: 'ครั้งที่ 1', width: 55 },
+                { id: 's2', header: 'ครั้งที่ 2', width: 55 },
+                { id: 's3', header: 'ครั้งที่ 3', width: 55 },
+                { id: 's4', header: 'รวม (30)', width: 65 },
+                { id: 's5', header: 'หมายเหตุ', width: 90 }
+            ])
+        } else if (presetType === 'WEEKLY') {
+            const days = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสฯ', 'ศุกร์']
+            const cols: ExtraColumn[] = days.map((d, i) => ({ id: `w_${i}`, header: d, width: 55 }))
+            cols.push({ id: 'w_note', header: 'สรุป/หมายเหตุ', width: 95 })
+            setExtraCols(cols)
+        }
+    }
+
+    // ค้นหาและคัดเลือกรายชื่อ
+    const filteredMixedCandidates = useMemo(() => {
+        const q = mixedSearch.trim().toLowerCase()
+        return (data?.students || []).filter((s: any) => {
+            if (selectedGender !== 'ALL' && s.gender !== selectedGender) return false
+            if (!q) return true
+            return `${s.grade_level}/${s.room_no} ${s.prefix}${s.first_name} ${s.last_name} ${s.student_code || ''} ${s.club_name || ''}`
+                .toLowerCase()
+                .includes(q)
+        })
+    }, [data, mixedSearch, selectedGender])
+
     const displayStudents = useMemo(() => {
         const all = data?.students || []
         if (rosterMode === 'MIXED') {
@@ -190,10 +345,103 @@ function AcademicStudentsManagerContent() {
         })
     }, [data, rosterMode, pickedStudentIds, selectedGrade, selectedRoom, selectedGender])
 
-    // แสดงคอลัมน์ "ห้อง" อัตโนมัติเมื่อพิมพ์คละชั้น/คละห้อง หรือเลือกทุกห้อง
     const showRoomColumn = rosterMode === 'MIXED' || selectedRoom === 'ALL' || selectedGrade === 'ALL'
+    const shouldShowWatermark = !isProOrPremium && !previewHideWatermark
+    const totalColumnCount = 1 + (showStudentCode ? 1 : 0) + (showRoomColumn ? 1 : 0) + 1 + extraCols.length
 
-    // อ่านไฟล์ Excel (.xlsx / .xls / .csv)
+    // สั่งพิมพ์เอกสาร A4
+    const handlePrintRoster = () => {
+        const previewEl = document.getElementById('student-roster-preview-scroll')
+        if (previewEl) previewEl.scrollTop = 0
+        window.scrollTo(0, 0)
+        window.print()
+    }
+
+    // ดาวน์โหลด Excel Template
+    const handleDownloadExcelTemplate = async () => {
+        try {
+            const XLSX = await import('xlsx')
+            const wb = XLSX.utils.book_new()
+
+            const emps: any[] = data?.employees || []
+            const emp1 = emps[0]
+            const emp2 = emps[1]
+            const emp1FullName = emp1
+                ? `${emp1.prefix || ''}${emp1.first_name || ''} ${emp1.last_name || ''}`.trim()
+                : 'นายตัวอย่าง ใจดี'
+            const emp2FullName = emp2
+                ? `${emp2.prefix || ''}${emp2.first_name || ''} ${emp2.last_name || ''}`.trim()
+                : 'นางสาวสมหญิง รักเรียน'
+
+            const studentRows = [
+                {
+                    'ระดับชั้น': 'ม.1',
+                    'ห้อง': 1,
+                    'เลขที่': 1,
+                    'เลขประจำตัวนักเรียน': '69001',
+                    'คำนำหน้า': 'เด็กชาย',
+                    'ชื่อ': 'รักเรียน',
+                    'สกุล': 'เพียรศึกษา',
+                    'เพศ': 'ชาย',
+                    'ชุมนุม': 'คอมพิวเตอร์และหุ่นยนต์'
+                },
+                {
+                    'ระดับชั้น': 'ม.1',
+                    'ห้อง': 1,
+                    'เลขที่': 2,
+                    'เลขประจำตัวนักเรียน': '69002',
+                    'คำนำหน้า': 'เด็กหญิง',
+                    'ชื่อ': 'มานี',
+                    'สกุล': 'มีวินัย',
+                    'เพศ': 'หญิง',
+                    'ชุมนุม': 'รักษ์ภาษาไทย'
+                }
+            ]
+            const ws1 = XLSX.utils.json_to_sheet(studentRows)
+            ws1['!cols'] = [
+                { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 22 },
+                { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 26 }
+            ]
+            XLSX.utils.book_append_sheet(wb, ws1, 'รายชื่อนักเรียน')
+
+            const homeroomRows = [
+                {
+                    'ระดับชั้น': 'ม.1',
+                    'ห้อง': 1,
+                    'รหัสบุคลากร_1 (ถ้ามี)': emp1?.emp_code || 'EMP001',
+                    'ชื่อ-สกุล ครูที่ปรึกษาคนที่ 1': emp1FullName,
+                    'เบอร์โทรศัพท์_1': emp1?.phone || '081-234-5678',
+                    'รหัสบุคลากร_2 (ถ้ามี)': emp2?.emp_code || 'EMP002',
+                    'ชื่อ-สกุล ครูที่ปรึกษาคนที่ 2': emp2FullName,
+                    'เบอร์โทรศัพท์_2': emp2?.phone || '089-876-5432'
+                }
+            ]
+            const ws2 = XLSX.utils.json_to_sheet(homeroomRows)
+            ws2['!cols'] = [
+                { wch: 12 }, { wch: 8 }, { wch: 22 }, { wch: 28 },
+                { wch: 18 }, { wch: 22 }, { wch: 28 }, { wch: 18 }
+            ]
+            XLSX.utils.book_append_sheet(wb, ws2, 'ครูที่ปรึกษาประจำห้อง')
+
+            XLSX.utils.book_append_sheet(
+                wb,
+                XLSX.utils.json_to_sheet(
+                    emps.map((e: any) => ({
+                        'รหัสบุคลากร (emp_code)': e.emp_code || '',
+                        'ชื่อ-สกุล': `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.trim(),
+                        'ตำแหน่ง': e.position_title || e.role_name || '',
+                        'เบอร์โทรศัพท์': e.phone || ''
+                    }))
+                ),
+                'รายชื่อบุคลากรอ้างอิง'
+            )
+
+            XLSX.writeFile(wb, 'NiiVaa_SmartSchool_Student_Import_Template.xlsx')
+        } catch (err: any) {
+            alert('ไม่สามารถสร้างไฟล์เทมเพลต Excel ได้: ' + (err?.message || 'เกิดข้อผิดพลาด'))
+        }
+    }
+
     const handleExcelFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
         if (!file) return
@@ -203,8 +451,9 @@ function AcademicStudentsManagerContent() {
             const buffer = await file.arrayBuffer()
             const workbook = XLSX.read(buffer, { type: 'array' })
 
-            // ชีตที่ 1: รายชื่อนักเรียน
             const sheet1Name = workbook.SheetNames.find(n => n.includes('นักเรียน')) || workbook.SheetNames[0]
+            if (!sheet1Name) throw new Error('ไม่พบชีตข้อมูลในไฟล์ Excel')
+
             const rawRows1 = XLSX.utils.sheet_to_json<any>(workbook.Sheets[sheet1Name], { defval: '' })
 
             const studentsParsed = rawRows1
@@ -237,7 +486,6 @@ function AcademicStudentsManagerContent() {
 
             setParsedStudents(studentsParsed)
 
-            // ชีตที่ 2: ครูที่ปรึกษาประจำห้อง (ถ้ามี)
             const sheet2Name = workbook.SheetNames.find(n => n.includes('ที่ปรึกษา'))
             if (sheet2Name) {
                 const rawRows2 = XLSX.utils.sheet_to_json<any>(workbook.Sheets[sheet2Name], { defval: '' })
@@ -265,7 +513,7 @@ function AcademicStudentsManagerContent() {
                 setParsedHomerooms([])
             }
         } catch (err: any) {
-            alert('ไม่สามารถอ่านไฟล์ Excel ได้ (ตรวจสอบว่าติดตั้งแพ็กเกจ xlsx แล้ว): ' + err.message)
+            alert('ไม่สามารถอ่านไฟล์ Excel ได้: ' + (err?.message || 'เกิดข้อผิดพลาด'))
         }
     }
 
@@ -280,13 +528,15 @@ function AcademicStudentsManagerContent() {
                 homerooms: parsedHomerooms
             })
             if (res.success) {
-                alert(`นำเข้ารายชื่อนักเรียนสำเร็จ ${res.importedCount} คน`)
+                const importedCount = 'importedCount' in res ? res.importedCount : parsedStudents.length
+                alert(`นำเข้ารายชื่อนักเรียนสำเร็จ ${importedCount} คน`)
                 setParsedStudents([])
                 setParsedHomerooms([])
                 setActiveTab('PRINT')
                 await loadData()
             } else {
-                alert('นำเข้าไม่สำเร็จ: ' + res.error)
+                const errMsg = 'error' in res ? res.error : 'ไม่สามารถนำเข้าข้อมูลได้'
+                alert('นำเข้าไม่สำเร็จ: ' + errMsg)
             }
         } finally {
             setIsImporting(false)
@@ -294,7 +544,7 @@ function AcademicStudentsManagerContent() {
     }
 
     const handleSaveRoomAdvisors = async () => {
-        if (!selectedGrade || !selectedRoom || selectedRoom === 'ALL') return
+        if (!selectedGrade || selectedGrade === 'ALL' || !selectedRoom || selectedRoom === 'ALL') return
         setIsSavingHr(true)
         try {
             const emp1Obj = (data?.employees || []).find((e: any) => e.emp_code === hrEmp1)
@@ -323,7 +573,8 @@ function AcademicStudentsManagerContent() {
                 alert(`บันทึกครูที่ปรึกษาห้อง ${selectedGrade}/${selectedRoom} เรียบร้อยแล้ว`)
                 await loadData()
             } else {
-                alert('บันทึกไม่สำเร็จ: ' + res.error)
+                const errMsg = 'error' in res ? res.error : 'ไม่สามารถบันทึกข้อมูลได้'
+                alert('บันทึกไม่สำเร็จ: ' + errMsg)
             }
         } finally {
             setIsSavingHr(false)
@@ -349,9 +600,94 @@ function AcademicStudentsManagerContent() {
     }
 
     const schoolName = data?.school?.name || 'โรงเรียน........................................'
+    const selectedFontFamily =
+        fontNumeralMode === 'TH_IT9'
+            ? "'TH Sarabun IT๙', 'TH Sarabun New', sans-serif"
+            : "'TH Sarabun New', 'Sarabun', sans-serif"
 
     return (
-        <div className="p-4 md:p-6 max-w-[1520px] mx-auto text-white space-y-5 print:p-0 print:bg-white">
+        <div className="p-4 md:p-6 max-w-[1600px] mx-auto text-white space-y-5 print:p-0 print:m-0 print:max-w-none print:bg-white">
+            {/* กฎ CSS สำหรับการสั่งพิมพ์ A4: ตัดพื้นหลังและระยะเว้นด้านบนของ Layout หลักออกทั้งหมด + แสดงลายน้ำชิดขอบล่างกลางหน้า */}
+            <style jsx global>{`
+                @media print {
+                    @page {
+                        size: A4 ${paperOrientation.toLowerCase()};
+                        margin: 1cm 1cm 1.15cm 1cm;
+                    }
+
+                    html,
+                    body,
+                    body div,
+                    main,
+                    section {
+                        overflow: visible !important;
+                        height: auto !important;
+                        max-height: none !important;
+                        min-height: 0 !important;
+                    }
+
+                    html,
+                    body,
+                    body *:not(#student-roster-print-sheet):not(#student-roster-print-sheet *) {
+                        background: transparent !important;
+                        background-color: transparent !important;
+                        background-image: none !important;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                        border: none !important;
+                        box-shadow: none !important;
+                    }
+
+                    html,
+                    body {
+                        background: #ffffff !important;
+                        color: #000000 !important;
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
+
+                    /* ซ่อนแถบเมนู แบนเนอร์แจ้งเตือนทดลองใช้ และองค์ประกอบอื่นทั้งหมดที่อยู่นอกแผ่นใบรายชื่อ */
+                    body *:not(:has(#student-roster-print-sheet)):not(#student-roster-print-sheet):not(#student-roster-print-sheet *) {
+                        display: none !important;
+                    }
+
+                    #student-roster-print-sheet {
+                        position: static !important;
+                        display: block !important;
+                        width: 100% !important;
+                        max-width: none !important;
+                        min-height: auto !important;
+                        margin: 0 !important;
+                        padding: 0 0 18px 0 !important;
+                        background: #ffffff !important;
+                        color: #000000 !important;
+                        box-shadow: none !important;
+                        border: none !important;
+                    }
+
+                    #student-roster-print-sheet thead {
+                        display: table-header-group !important;
+                    }
+
+                    #student-roster-print-sheet tr {
+                        break-inside: avoid !important;
+                        page-break-inside: avoid !important;
+                    }
+
+                    #student-roster-watermark {
+                        position: fixed !important;
+                        bottom: 0 !important;
+                        left: 0 !important;
+                        right: 0 !important;
+                        width: 100% !important;
+                        text-align: center !important;
+                        background: transparent !important;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                    }
+                }
+            `}</style>
+
             {/* TOP HEADER (ซ่อนตอนพิมพ์) */}
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-500/30 pb-4 print:hidden">
                 <div>
@@ -362,11 +698,11 @@ function AcademicStudentsManagerContent() {
                         <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าภาพรวมงานบริหารวิชาการ
                     </Link>
                     <h1 className="text-xl md:text-2xl font-black text-[#98FB98] flex items-center gap-2">
-                        <Users className="w-6 h-6" /> ทะเบียนรายชื่อนักเรียน & พิมพ์ใบรายชื่อ A4
+                        <Users className="w-6 h-6" /> ทะเบียนรายชื่อนักเรียน &amp; พิมพ์ใบรายชื่อ A4
                     </h1>
                 </div>
 
-                {/* สลับ 2 แท็บหลัก */}
+                {/* สลับ 2 แท็บหลัก + ปุ่มเปิดคู่มือ */}
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                     <button
                         type="button"
@@ -388,26 +724,34 @@ function AcademicStudentsManagerContent() {
                                 : 'bg-[#111A2E] border-gray-700 text-gray-300 hover:border-amber-500'
                         }`}
                     >
-                        <Upload className="w-4 h-4" /> นำเข้า Excel & ตั้งค่าครูที่ปรึกษา
+                        <Upload className="w-4 h-4" /> นำเข้า Excel &amp; ตั้งค่าครูที่ปรึกษา
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setIsManualOpen(true)}
+                        className="px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 border border-sky-400/50 bg-sky-950/70 hover:bg-sky-900/70 text-sky-200 transition"
+                    >
+                        <HelpCircle className="w-4 h-4 text-sky-300" /> คู่มือการใช้งาน
                     </button>
                 </div>
             </header>
 
-            {/* ======================================================================== */}
-            {/* แท็บที่ 1: นำเข้า Excel & ตั้งค่าครูที่ปรึกษาประจำห้อง (2 คน/ห้อง)        */}
-            {/* ======================================================================== */}
+            {/* แท็บที่ 1: นำเข้า Excel & ตั้งค่าครูที่ปรึกษา */}
             {activeTab === 'IMPORT' && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 print:hidden text-xs">
-                    {/* กล่องซ้าย: นำเข้าไฟล์ Excel */}
                     <div className="lg:col-span-7 bg-[#111A2E] border border-teal-500/40 rounded-2xl p-6 space-y-4 shadow-xl">
-                        <div className="flex items-center gap-2.5 text-base font-bold text-[#98FB98]">
-                            <FileSpreadsheet className="w-5 h-5" /> 1. นำเข้ารายชื่อนักเรียนและครูที่ปรึกษาจากไฟล์ Excel (.xlsx)
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 text-base font-bold text-[#98FB98]">
+                                <FileSpreadsheet className="w-5 h-5" /> 1. นำเข้ารายชื่อนักเรียนและครูที่ปรึกษาจากไฟล์ Excel (.xlsx)
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleDownloadExcelTemplate}
+                                className="px-3.5 py-2 rounded-xl border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-bold inline-flex items-center gap-1.5 transition shadow"
+                            >
+                                <Download className="w-4 h-4" /> ดาวน์โหลดเทมเพลต Excel (.xlsx)
+                            </button>
                         </div>
-
-                        <p className="text-gray-300 leading-relaxed">
-                            รองรับไฟล์ต้นแบบ <code className="text-amber-300">NiiVaa_SmartSchool_Student_Import_Template.xlsx</code>{' '}
-                            (อ่านทั้งชีต <strong>รายชื่อนักเรียน</strong> และชีต <strong>ครูที่ปรึกษาประจำห้อง</strong> พร้อมกันในครั้งเดียว)
-                        </p>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0B1325] p-4 rounded-xl border border-gray-800">
                             <div>
@@ -445,10 +789,9 @@ function AcademicStudentsManagerContent() {
 
                         {parsedStudents.length > 0 && (
                             <div className="space-y-3 pt-2">
-                                <div className="flex items-center justify-between bg-emerald-950/60 border border-emerald-500/40 rounded-xl p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-950/60 border border-emerald-500/40 rounded-xl p-3">
                                     <span className="font-bold text-[#98FB98]">
                                         พร้อมนำเข้า: นักเรียน {parsedStudents.length} คน
-                                        {parsedHomerooms.length > 0 ? ` • ครูที่ปรึกษา ${parsedHomerooms.length} ห้อง` : ''}
                                     </span>
                                     <button
                                         type="button"
@@ -459,50 +802,28 @@ function AcademicStudentsManagerContent() {
                                         {isImporting ? 'กำลังนำเข้า...' : 'ยืนยันนำเข้าสู่ฐานข้อมูล'}
                                     </button>
                                 </div>
-
-                                <div className="max-h-64 overflow-y-auto border border-gray-800 rounded-xl">
-                                    <table className="w-full text-left border-collapse">
-                                        <thead className="bg-[#0B1325] text-teal-300 sticky top-0">
-                                            <tr>
-                                                <th className="p-2">ชั้น/ห้อง</th>
-                                                <th className="p-2 text-center">เลขที่</th>
-                                                <th className="p-2">รหัสประจำตัว</th>
-                                                <th className="p-2">ชื่อ - สกุล</th>
-                                                <th className="p-2 text-center">เพศ</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-gray-800 bg-[#0B1325]/40">
-                                            {parsedStudents.slice(0, 30).map((st, i) => (
-                                                <tr key={i}>
-                                                    <td className="p-2 font-bold text-cyan-300">{st.grade_level}/{st.room_no}</td>
-                                                    <td className="p-2 text-center">{st.seat_no}</td>
-                                                    <td className="p-2 font-mono">{st.student_code || '-'}</td>
-                                                    <td className="p-2">{st.prefix}{st.first_name} {st.last_name}</td>
-                                                    <td className="p-2 text-center">{st.gender}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
                             </div>
                         )}
                     </div>
 
-                    {/* กล่องขวา: ตั้งค่าครูที่ปรึกษา 2 คนต่อห้องจากรายชื่อบุคลากร HR */}
+                    {/* กล่องขวา: ตั้งค่าครูที่ปรึกษาประจำห้อง */}
                     <div className="lg:col-span-5 bg-[#111A2E] border border-amber-500/40 rounded-2xl p-6 space-y-4 shadow-xl">
                         <div className="flex items-center gap-2 text-base font-bold text-amber-300">
                             <UserCheck className="w-5 h-5" /> 2. ตั้งค่าครูที่ปรึกษาประจำห้อง (ห้องละ 2 คน)
                         </div>
                         <p className="text-gray-300">
-                            เลือกห้องเรียนและระบุครูที่ปรึกษาคนที่ 1 และ 2 พร้อมหมายเลขโทรศัพท์ เพื่อดึงขึ้นหัวใบรายชื่อ A4 อัตโนมัติ
+                            เลือกระดับชั้นและห้องเรียนเพื่อจับคู่ครูที่ปรึกษา 2 คน สำหรับระบบดึงอัตโนมัติ
                         </p>
 
                         <div className="grid grid-cols-2 gap-3">
                             <div>
                                 <label className="text-gray-300 block mb-1">ระดับชั้น</label>
                                 <select
-                                    value={selectedGrade}
-                                    onChange={e => setSelectedGrade(e.target.value)}
+                                    value={selectedGrade === 'ALL' ? (availableGrades[0] || '') : selectedGrade}
+                                    onChange={e => {
+                                        setSelectedGrade(e.target.value)
+                                        setSelectedRoom('1')
+                                    }}
                                     className="w-full bg-[#0B1325] border border-gray-700 rounded-lg px-3 py-2 text-white font-bold"
                                 >
                                     {availableGrades.map(g => (
@@ -513,7 +834,7 @@ function AcademicStudentsManagerContent() {
                             <div>
                                 <label className="text-gray-300 block mb-1">ห้อง</label>
                                 <select
-                                    value={selectedRoom}
+                                    value={selectedRoom === 'ALL' ? String(availableRooms[0] || 1) : selectedRoom}
                                     onChange={e => setSelectedRoom(e.target.value)}
                                     className="w-full bg-[#0B1325] border border-gray-700 rounded-lg px-3 py-2 text-white font-bold"
                                 >
@@ -590,7 +911,7 @@ function AcademicStudentsManagerContent() {
 
                         <button
                             type="button"
-                            disabled={isSavingHr || !selectedGrade || !selectedRoom || selectedRoom === 'ALL'}
+                            disabled={isSavingHr || !selectedGrade || selectedGrade === 'ALL' || !selectedRoom || selectedRoom === 'ALL'}
                             onClick={handleSaveRoomAdvisors}
                             className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 font-bold text-white flex items-center justify-center gap-1.5 shadow"
                         >
@@ -601,14 +922,113 @@ function AcademicStudentsManagerContent() {
                 </div>
             )}
 
-            {/* ======================================================================== */}
-            {/* แท็บที่ 2: ตั้งค่า แก้ไข และพิมพ์ใบรายชื่อ A4 (ซ้ายตั้งค่า / ขวาพรีวิว A4)  */}
-            {/* ======================================================================== */}
+            {/* แท็บที่ 2: ตั้งค่า แก้ไข และพิมพ์ใบรายชื่อ A4 */}
             {activeTab === 'PRINT' && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start print:block">
                     {/* ================= แผงควบคุมฝั่งซ้าย (ซ่อนตอนพิมพ์) ================= */}
                     <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-7.5rem)] lg:overflow-y-auto lg:pr-1.5 pb-6 print:hidden text-xs">
-                        {/* 1. เลือกลักษณะการจัดกลุ่มรายชื่อ */}
+                        {/* ตั้งค่าขนาดกระดาษ (แนวตั้ง / แนวนอน) และฟอนต์ (เลขไทย / เลขอารบิก) */}
+                        <div className="bg-[#111A2E] border border-teal-500/50 rounded-xl p-4 space-y-3">
+                            <div className="font-bold text-sm text-[#98FB98] flex items-center justify-between">
+                                <span>ตั้งค่าหน้ากระดาษ A4 &amp; ฟอนต์</span>
+                                <span className="text-[10px] bg-teal-950 px-2 py-0.5 rounded text-teal-300 border border-teal-500/30">
+                                    {paperOrientation === 'PORTRAIT' ? 'แนวตั้ง' : 'แนวนอน'} • {fontNumeralMode === 'TH_IT9' ? 'เลขไทย' : 'เลขอารบิก'}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setPaperOrientation('PORTRAIT')}
+                                    className={`p-2.5 rounded-xl border font-bold flex flex-col items-center gap-1 transition ${
+                                        paperOrientation === 'PORTRAIT'
+                                            ? 'bg-teal-900/80 border-[#98FB98] text-[#98FB98] shadow'
+                                            : 'bg-[#0B1325] border-gray-700 text-gray-400 hover:border-gray-600'
+                                    }`}
+                                >
+                                    <div className="w-6 h-8 border-2 border-current rounded-sm opacity-80 flex items-center justify-center text-[8px]">A4</div>
+                                    <span>แนวตั้ง (Portrait)</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setPaperOrientation('LANDSCAPE')}
+                                    className={`p-2.5 rounded-xl border font-bold flex flex-col items-center gap-1 transition ${
+                                        paperOrientation === 'LANDSCAPE'
+                                            ? 'bg-teal-900/80 border-[#98FB98] text-[#98FB98] shadow'
+                                            : 'bg-[#0B1325] border-gray-700 text-gray-400 hover:border-gray-600'
+                                    }`}
+                                >
+                                    <div className="w-8 h-6 border-2 border-current rounded-sm opacity-80 flex items-center justify-center text-[8px]">A4</div>
+                                    <span>แนวนอน (Landscape)</span>
+                                </button>
+                            </div>
+
+                            {/* ปุ่มเลือกฟอนต์สลับเลขไทย / เลขอารบิก */}
+                            <div className="pt-2 border-t border-gray-800 space-y-1.5">
+                                <div className="text-gray-300 font-bold flex items-center gap-1.5">
+                                    <Type className="w-3.5 h-3.5 text-amber-300" />
+                                    <span>รูปแบบฟอนต์และตัวเลขในเอกสาร:</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFontNumeralMode('TH_IT9')}
+                                        className={`p-2 rounded-xl border font-bold text-center transition ${
+                                            fontNumeralMode === 'TH_IT9'
+                                                ? 'bg-amber-950/70 border-amber-400 text-amber-200 shadow'
+                                                : 'bg-[#0B1325] border-gray-700 text-gray-400 hover:border-gray-600'
+                                        }`}
+                                    >
+                                        <div className="text-xs">TH Sarabun IT๙</div>
+                                        <div className="text-[10px] opacity-85 mt-0.5">ตัวเลขไทย (๑ ๒ ๓)</div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFontNumeralMode('TH_NEW')}
+                                        className={`p-2 rounded-xl border font-bold text-center transition ${
+                                            fontNumeralMode === 'TH_NEW'
+                                                ? 'bg-amber-950/70 border-amber-400 text-amber-200 shadow'
+                                                : 'bg-[#0B1325] border-gray-700 text-gray-400 hover:border-gray-600'
+                                        }`}
+                                    >
+                                        <div className="text-xs">TH Sarabun New</div>
+                                        <div className="text-[10px] opacity-85 mt-0.5">เลขอารบิก (1 2 3)</div>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* สถานะลายน้ำท้ายกระดาษ (ตัดออกอัตโนมัติเมื่ออัปเกรด Pro / Premium) */}
+                            <div className="pt-2 border-t border-gray-800 space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-gray-300 font-bold flex items-center gap-1.5">
+                                        <Crown className="w-3.5 h-3.5 text-amber-300" />
+                                        <span>ลายน้ำท้ายกระดาษ:</span>
+                                    </span>
+                                    <span
+                                        className={`text-[10px] px-2 py-0.5 rounded font-bold border ${
+                                            isProOrPremium
+                                                ? 'bg-emerald-950 border-emerald-500/40 text-emerald-300'
+                                                : 'bg-slate-900 border-slate-700 text-slate-300'
+                                        }`}
+                                    >
+                                        {isProOrPremium ? 'Pro / Premium (ซ่อนอัตโนมัติ)' : 'แผนพื้นฐาน (แสดงลายน้ำ)'}
+                                    </span>
+                                </div>
+                                {!isProOrPremium && (
+                                    <label className="inline-flex items-center gap-2 text-[11px] text-gray-400 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={previewHideWatermark}
+                                            onChange={e => setPreviewHideWatermark(e.target.checked)}
+                                            className="accent-amber-400"
+                                        />
+                                        <span>จำลองมุมมองเมื่ออัปเกรด Pro / Premium (ซ่อนลายน้ำ)</span>
+                                    </label>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* เลือกกลุ่มรายชื่อ */}
                         <div className="bg-[#111A2E] border border-teal-500/50 rounded-xl p-4 space-y-3">
                             <div className="font-bold text-sm text-[#98FB98]">
                                 1. เลือกกลุ่มรายชื่อนักเรียน ({displayStudents.length} คน)
@@ -646,8 +1066,9 @@ function AcademicStudentsManagerContent() {
                                         <select
                                             value={selectedGrade}
                                             onChange={e => {
-                                                setSelectedGrade(e.target.value)
-                                                setSelectedRoom('1')
+                                                const nextGrade = e.target.value
+                                                setSelectedGrade(nextGrade)
+                                                setSelectedRoom(nextGrade === 'ALL' ? 'ALL' : '1')
                                             }}
                                             className="w-full bg-[#0B1325] border border-gray-700 rounded-lg px-2 py-1.5 text-white font-bold"
                                         >
@@ -674,7 +1095,7 @@ function AcademicStudentsManagerContent() {
                                         <label className="text-gray-400 block mb-1">เพศ</label>
                                         <select
                                             value={selectedGender}
-                                            onChange={e => setSelectedGender(e.target.value as any)}
+                                            onChange={e => setSelectedGender(e.target.value as 'ALL' | 'ชาย' | 'หญิง')}
                                             className="w-full bg-[#0B1325] border border-gray-700 rounded-lg px-2 py-1.5 text-amber-200 font-bold"
                                         >
                                             <option value="ALL">ทั้งหมด</option>
@@ -707,7 +1128,7 @@ function AcademicStudentsManagerContent() {
                                         </div>
                                         <select
                                             value={selectedGender}
-                                            onChange={e => setSelectedGender(e.target.value as any)}
+                                            onChange={e => setSelectedGender(e.target.value as 'ALL' | 'ชาย' | 'หญิง')}
                                             className="bg-[#0B1325] border border-gray-700 rounded-lg px-2 py-1.5 text-amber-200 font-bold"
                                         >
                                             <option value="ALL">เพศ: ทั้งหมด</option>
@@ -717,53 +1138,46 @@ function AcademicStudentsManagerContent() {
                                     </div>
 
                                     <div className="max-h-40 overflow-y-auto space-y-1 bg-[#0B1325] p-2 rounded-lg border border-gray-800">
-                                        {(data?.students || [])
-                                            .filter((s: any) =>
-                                                `${s.grade_level}/${s.room_no} ${s.prefix}${s.first_name} ${s.last_name} ${s.student_code || ''}`
-                                                    .toLowerCase()
-                                                    .includes(mixedSearch.toLowerCase())
-                                            )
-                                            .slice(0, 60)
-                                            .map((s: any) => {
-                                                const checked = pickedStudentIds.includes(s.id)
-                                                return (
-                                                    <label
-                                                        key={s.id}
-                                                        className="flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-[#111A2E] cursor-pointer"
-                                                    >
-                                                        <div className="flex items-center gap-2 truncate">
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={checked}
-                                                                onChange={e => {
-                                                                    if (e.target.checked) {
-                                                                        setPickedStudentIds(p => [...p, s.id])
-                                                                    } else {
-                                                                        setPickedStudentIds(p => p.filter(id => id !== s.id))
-                                                                    }
-                                                                }}
-                                                                className="accent-teal-400"
-                                                            />
-                                                            <span className="text-white truncate">
-                                                                {s.prefix}{s.first_name} {s.last_name}
-                                                            </span>
-                                                        </div>
-                                                        <span className="text-[10px] text-cyan-300 font-mono shrink-0">
-                                                            {s.grade_level}/{s.room_no}
+                                        {filteredMixedCandidates.slice(0, 50).map((s: any) => {
+                                            const checked = pickedStudentIds.includes(s.id)
+                                            return (
+                                                <label
+                                                    key={s.id}
+                                                    className="flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-[#111A2E] cursor-pointer"
+                                                >
+                                                    <div className="flex items-center gap-2 truncate">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={e => {
+                                                                if (e.target.checked) {
+                                                                    setPickedStudentIds(p => [...p, s.id])
+                                                                } else {
+                                                                    setPickedStudentIds(p => p.filter(id => id !== s.id))
+                                                                }
+                                                            }}
+                                                            className="accent-teal-400"
+                                                        />
+                                                        <span className="text-white truncate">
+                                                            {s.prefix}{s.first_name} {s.last_name}
                                                         </span>
-                                                    </label>
-                                                )
-                                            })}
+                                                    </div>
+                                                    <span className="text-[10px] text-cyan-300 font-mono shrink-0">
+                                                        {s.grade_level}/{s.room_no}
+                                                    </span>
+                                                </label>
+                                            )
+                                        })}
                                     </div>
                                 </div>
                             )}
                         </div>
 
-                        {/* 2. ตั้งค่าหัวเอกสาร โลโก้ หัวข้อใช้งาน และครูที่ปรึกษา */}
+                        {/* 2. ตั้งค่าหัวกระดาษ โลโก้ หัวข้อ และ วันที่ (แยกแถวได้) */}
                         <div className="bg-[#111A2E] border border-teal-500/50 rounded-xl p-4 space-y-3">
-                            <div className="font-bold text-sm text-[#98FB98]">2. ตั้งค่าหัวกระดาษ โลโก้ & ครูที่ปรึกษา</div>
+                            <div className="font-bold text-sm text-[#98FB98]">2. ตั้งค่าหัวกระดาษ โลโก้ &amp; หัวข้อกิจกรรม</div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B1325] p-2.5 rounded-lg border border-gray-800">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B1325] p-2 rounded-lg border border-gray-800">
                                 <label className="inline-flex items-center gap-2 cursor-pointer">
                                     <input
                                         type="checkbox"
@@ -774,7 +1188,7 @@ function AcademicStudentsManagerContent() {
                                     <span className="font-bold text-white">แสดงโลโก้โรงเรียน</span>
                                 </label>
                                 <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#111A2E] border border-gray-700 text-teal-300 cursor-pointer hover:border-teal-400">
-                                    <ImageIcon className="w-3.5 h-3.5" /> เลือกไฟล์โลโก้
+                                    <ImageIcon className="w-3.5 h-3.5" /> โลโก้
                                     <input type="file" accept="image/*" onChange={handleLocalLogoUpload} className="hidden" />
                                 </label>
                             </div>
@@ -789,62 +1203,103 @@ function AcademicStudentsManagerContent() {
                                 />
                             </div>
 
-                            {/* เรื่องหรือหัวข้อสำหรับใช้รายชื่อนั้น (เปิด/ปิดได้) */}
-                            <div className="p-3 rounded-lg bg-[#0B1325] border border-gray-800 space-y-2">
-                                <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-amber-300">
-                                    <input
-                                        type="checkbox"
-                                        checked={includeTopicRow}
-                                        onChange={e => setIncludeTopicRow(e.target.checked)}
-                                        className="accent-amber-400"
-                                    />
-                                    <span>ระบุเรื่อง / หัวข้อกิจกรรมที่ใช้รายชื่อ (ถ้ามี)</span>
-                                </label>
-
-                                {includeTopicRow && (
-                                    <div className="space-y-2 pt-1">
-                                        <input
-                                            type="text"
-                                            value={topicText}
-                                            onChange={e => setTopicText(e.target.value)}
-                                            placeholder="เช่น นักเรียนเข้าร่วมกิจกรรมวันเข้าพรรษา ณ วัด..."
-                                            className="w-full bg-[#111A2E] border border-amber-500/50 rounded-lg px-2.5 py-1.5 text-white"
-                                        />
-                                        <div className="grid grid-cols-2 gap-2 items-center">
+                            {/* ตั้งค่าเรื่อง / หัวข้อ และ วันที่ (แยกแถวได้) */}
+                            <div className="p-3 rounded-lg bg-[#0B1325] border border-gray-800 space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <span className="font-bold text-amber-300">ตั้งค่าหัวข้อ &amp; วันที่</span>
+                                    <div className="flex items-center gap-2">
+                                        <label className="inline-flex items-center gap-1 cursor-pointer text-gray-300">
                                             <input
-                                                type="date"
-                                                value={activityDate}
-                                                onChange={e => setActivityDate(e.target.value)}
-                                                className="bg-[#111A2E] border border-gray-700 rounded-lg px-2 py-1 text-white"
+                                                type="checkbox"
+                                                checked={includeTopic}
+                                                onChange={e => setIncludeTopic(e.target.checked)}
+                                                className="accent-teal-400"
                                             />
-                                            <label className="inline-flex items-center gap-1.5 text-gray-300 cursor-pointer">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={appendDateToTopic}
-                                                    onChange={e => setAppendDateToTopic(e.target.checked)}
-                                                    className="accent-teal-400"
-                                                />
-                                                <span>ต่อท้ายด้วย &quot;วันที่ ...&quot;</span>
-                                            </label>
+                                            <span>หัวข้อ</span>
+                                        </label>
+                                        <label className="inline-flex items-center gap-1 cursor-pointer text-gray-300">
+                                            <input
+                                                type="checkbox"
+                                                checked={includeDate}
+                                                onChange={e => setIncludeDate(e.target.checked)}
+                                                className="accent-teal-400"
+                                            />
+                                            <span>วันที่</span>
+                                        </label>
+                                    </div>
+                                </div>
+
+                                {includeTopic && (
+                                    <input
+                                        type="text"
+                                        value={topicText}
+                                        onChange={e => setTopicText(e.target.value)}
+                                        placeholder="เช่น นักเรียนเข้าร่วมกิจกรรมวันเข้าพรรษา..."
+                                        className="w-full bg-[#111A2E] border border-gray-700 rounded-lg px-2 py-1.5 text-white"
+                                    />
+                                )}
+
+                                {includeDate && (
+                                    <input
+                                        type="date"
+                                        value={activityDate}
+                                        onChange={e => setActivityDate(e.target.value)}
+                                        className="w-full bg-[#111A2E] border border-gray-700 rounded-lg px-2 py-1.5 text-white"
+                                    />
+                                )}
+
+                                {includeTopic && includeDate && (
+                                    <div className="pt-1 border-t border-gray-800 space-y-1">
+                                        <div className="text-gray-400 text-[10px]">รูปแบบการแสดงผล:</div>
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => setHeaderLayout('SEPARATE_ROWS')}
+                                                className={`py-1.5 rounded text-center border font-bold ${
+                                                    headerLayout === 'SEPARATE_ROWS'
+                                                        ? 'bg-teal-900 border-[#98FB98] text-[#98FB98]'
+                                                        : 'bg-[#111A2E] border-gray-700 text-gray-300'
+                                                }`}
+                                            >
+                                                แยกแถว (2 แถว)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setHeaderLayout('SAME_ROW')}
+                                                className={`py-1.5 rounded text-center border font-bold ${
+                                                    headerLayout === 'SAME_ROW'
+                                                        ? 'bg-teal-900 border-[#98FB98] text-[#98FB98]'
+                                                        : 'bg-[#111A2E] border-gray-700 text-gray-300'
+                                                }`}
+                                            >
+                                                ต่อท้ายแถวเดียวกัน
+                                            </button>
                                         </div>
                                     </div>
                                 )}
                             </div>
 
-                            {/* ครูที่ปรึกษา 2 คนในแถวเดียวกัน */}
+                            {/* ครูที่ปรึกษาและเบอร์โทร */}
                             <div className="p-3 rounded-lg bg-[#0B1325] border border-gray-800 space-y-2">
-                                <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-teal-300">
-                                    <input
-                                        type="checkbox"
-                                        checked={showAdvisorRow}
-                                        onChange={e => setShowAdvisorRow(e.target.checked)}
-                                        className="accent-teal-400"
-                                    />
-                                    <span>แสดงแถวครูที่ปรึกษาและเบอร์โทร (2 คน)</span>
-                                </label>
+                                <div className="flex items-center justify-between">
+                                    <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-teal-300">
+                                        <input
+                                            type="checkbox"
+                                            checked={showAdvisorRow}
+                                            onChange={e => setShowAdvisorRow(e.target.checked)}
+                                            className="accent-teal-400"
+                                        />
+                                        <span>แสดงแถวครูที่ปรึกษา (2 คน)</span>
+                                    </label>
+                                    {isAdvisorAutoSynced && (
+                                        <span className="text-[9px] bg-emerald-950 text-[#98FB98] px-1.5 py-0.5 rounded border border-emerald-500/30">
+                                            ดึงจากระบบอัตโนมัติ
+                                        </span>
+                                    )}
+                                </div>
 
                                 {showAdvisorRow && (
-                                    <div className="space-y-2 pt-1">
+                                    <div className="space-y-2 pt-1 text-[11px]">
                                         <div className="grid grid-cols-12 gap-1.5">
                                             <input
                                                 type="text"
@@ -882,113 +1337,208 @@ function AcademicStudentsManagerContent() {
                             </div>
                         </div>
 
-                        {/* 3. ช่องคอลัมน์ว่างทางขวา & ส่วนลงนามท้ายตาราง */}
+                        {/* 3. การจัดการคอลัมน์ (ความกว้าง และ เพิ่ม/ลด คอลัมน์) */}
                         <div className="bg-[#111A2E] border border-teal-500/50 rounded-xl p-4 space-y-3">
-                            <div className="font-bold text-sm text-[#98FB98]">3. ช่องคอลัมน์ว่างทางขวา & ส่วนลงนามท้ายตาราง</div>
-
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="text-gray-300">จำนวนช่องว่างต่อท้ายชื่อ:</span>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    max={15}
-                                    value={extraColCount}
-                                    onChange={e => handleExtraColCountChange(Number(e.target.value))}
-                                    className="w-20 bg-[#0B1325] border border-teal-500/50 rounded-lg px-2 py-1 text-center font-mono font-bold text-[#98FB98]"
-                                />
+                            <div className="font-bold text-sm text-[#98FB98] flex items-center justify-between">
+                                <span>3. จัดการคอลัมน์ตาราง</span>
+                                <span className="text-[10px] text-teal-300">
+                                    ทั้งหมด {totalColumnCount} คอลัมน์
+                                </span>
                             </div>
 
-                            {extraColCount > 0 && (
-                                <div className="grid grid-cols-2 gap-1.5 bg-[#0B1325] p-2.5 rounded-lg border border-gray-800">
-                                    {Array.from({ length: extraColCount }).map((_, idx) => (
+                            {/* คอลัมน์ 1 & 2 */}
+                            <div className="p-2.5 bg-[#0B1325] border border-gray-800 rounded-lg space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-gray-300 font-bold">คอลัมน์ 1: เลขที่</span>
+                                    <span className="text-[10px] text-gray-500">Fix ขนาดเหมาะสม ({col1Width}px)</span>
+                                </div>
+                                <div className="flex items-center justify-between border-t border-gray-800 pt-2">
+                                    <label className="inline-flex items-center gap-2 cursor-pointer text-white font-bold">
                                         <input
-                                            key={idx}
-                                            type="text"
-                                            value={extraColHeaders[idx] ?? ''}
-                                            onChange={e => {
-                                                const copy = [...extraColHeaders]
-                                                copy[idx] = e.target.value
-                                                setExtraColHeaders(copy)
-                                            }}
-                                            placeholder={`หัวคอลัมน์ช่องที่ ${idx + 1}`}
-                                            className="bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-white"
+                                            type="checkbox"
+                                            checked={showStudentCode}
+                                            onChange={e => setShowStudentCode(e.target.checked)}
+                                            className="accent-teal-400"
                                         />
+                                        <span>คอลัมน์ 2: เลขประจำตัว</span>
+                                    </label>
+                                    <span className="text-[10px] text-gray-500">
+                                        {showStudentCode ? `แสดง (${col2Width}px)` : 'ซ่อน'}
+                                    </span>
+                                </div>
+                            </div>
+
+                            {/* คอลัมน์ 3: ชื่อ-สกุล (ปรับขนาดได้) */}
+                            <div className="p-2.5 bg-[#0B1325] border border-gray-800 rounded-lg space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                    <span className="font-bold text-white">คอลัมน์ 3: ชื่อ - สกุล</span>
+                                    <span className="text-[10px] text-cyan-300 font-mono">กว้าง: {nameColWidth}px</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="range"
+                                        min={150}
+                                        max={400}
+                                        value={nameColWidth}
+                                        onChange={e => setNameColWidth(Number(e.target.value))}
+                                        className="w-full accent-teal-400"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setNameColWidth(210)}
+                                        className="text-[9px] bg-gray-800 hover:bg-gray-700 px-1.5 py-0.5 rounded text-gray-300 shrink-0"
+                                    >
+                                        รีเซ็ต (210)
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* คอลัมน์อื่นๆ (เพิ่ม-ลด, ระบุหัวคอลัมน์, ปรับขนาดอิสระ) */}
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="font-bold text-gray-300">คอลัมน์อื่นๆ (ปรับอิสระ):</span>
+                                    <div className="flex items-center gap-1.5 text-[10px]">
+                                        <button
+                                            type="button"
+                                            onClick={() => applyColumnPreset('CHECKLIST')}
+                                            className="text-cyan-300 hover:underline"
+                                        >
+                                            เช็กชื่อ
+                                        </button>
+                                        <span className="text-gray-600">•</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => applyColumnPreset('SCORES')}
+                                            className="text-cyan-300 hover:underline"
+                                        >
+                                            ลงคะแนน
+                                        </button>
+                                        <span className="text-gray-600">•</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => applyColumnPreset('WEEKLY')}
+                                            className="text-cyan-300 hover:underline"
+                                        >
+                                            จ.-ศ.
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                                    {extraCols.map((col, idx) => (
+                                        <div key={col.id} className="p-2 bg-[#0B1325] border border-gray-800 rounded-lg space-y-1.5">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-1.5 flex-1">
+                                                    <span className="text-gray-500 font-mono text-[10px] shrink-0">#{idx + 1}</span>
+                                                    <input
+                                                        type="text"
+                                                        value={col.header}
+                                                        onChange={e => handleUpdateExtraCol(idx, 'header', e.target.value)}
+                                                        placeholder="หัวคอลัมน์"
+                                                        className="w-full bg-[#111A2E] border border-gray-700 rounded px-2 py-0.5 text-white font-bold"
+                                                    />
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveExtraColumn(idx)}
+                                                    className="p-1 text-red-400 hover:text-red-300 rounded hover:bg-red-950/40"
+                                                    title="ลบคอลัมน์"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                            </div>
+
+                                            <div className="flex items-center gap-2 text-[10px]">
+                                                <span className="text-gray-400 shrink-0">ความกว้าง:</span>
+                                                <input
+                                                    type="range"
+                                                    min={30}
+                                                    max={220}
+                                                    value={col.width}
+                                                    onChange={e => handleUpdateExtraCol(idx, 'width', Number(e.target.value))}
+                                                    className="w-full accent-teal-400"
+                                                />
+                                                <span className="font-mono text-cyan-300 shrink-0 w-8 text-right">{col.width}px</span>
+                                            </div>
+                                        </div>
                                     ))}
                                 </div>
-                            )}
 
-                            {/* รูปแบบส่วนลงนามท้ายตาราง */}
+                                <button
+                                    type="button"
+                                    onClick={handleAddExtraColumn}
+                                    className="w-full py-1.5 border border-dashed border-teal-500/50 hover:border-[#98FB98] bg-[#0B1325] hover:bg-teal-950/20 text-[#98FB98] font-bold rounded-lg flex items-center justify-center gap-1.5 transition"
+                                >
+                                    <Plus className="w-3.5 h-3.5" /> เพิ่มคอลัมน์ (สูงสุด {maxExtraCols} ช่อง)
+                                </button>
+                            </div>
+
+                            {/* ส่วนท้ายตาราง: ลงนาม */}
                             <div className="space-y-2 pt-2 border-t border-gray-800">
                                 <div className="text-gray-300 font-bold">ส่วนท้ายตาราง (เส้นประสำหรับลงนาม):</div>
                                 <div className="grid grid-cols-2 gap-2">
                                     <button
                                         type="button"
                                         onClick={() => setSignatureMode('ADVISORS_PAIR')}
-                                        className={`p-2 rounded-lg border font-bold text-center ${
+                                        className={`p-1.5 rounded-lg border font-bold text-center ${
                                             signatureMode === 'ADVISORS_PAIR'
                                                 ? 'bg-teal-900 border-[#98FB98] text-[#98FB98]'
                                                 : 'bg-[#0B1325] border-gray-700 text-gray-300'
                                         }`}
                                     >
-                                        แบบ 1: ครูที่ปรึกษา 2 คนคู่กัน
+                                        ครูที่ปรึกษา 2 คน
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => setSignatureMode('CUSTOM_ROLE')}
-                                        className={`p-2 rounded-lg border font-bold text-center ${
+                                        className={`p-1.5 rounded-lg border font-bold text-center ${
                                             signatureMode === 'CUSTOM_ROLE'
                                                 ? 'bg-teal-900 border-[#98FB98] text-[#98FB98]'
                                                 : 'bg-[#0B1325] border-gray-700 text-gray-300'
                                         }`}
                                     >
-                                        แบบ 2: กำหนดตำแหน่งเอง
+                                        ระบุตำแหน่งเอง
                                     </button>
                                 </div>
 
                                 {signatureMode === 'CUSTOM_ROLE' && (
                                     <div className="space-y-2 bg-[#0B1325] p-2.5 rounded-lg border border-gray-800">
-                                        <div className="flex items-center justify-between">
+                                        <div className="flex items-center justify-between mb-1">
                                             <span className="text-gray-400">จำนวนผู้ลงนาม:</span>
                                             <select
                                                 value={customSignerCount}
                                                 onChange={e => setCustomSignerCount(Number(e.target.value) as 1 | 2)}
-                                                className="bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-white"
+                                                className="bg-[#111A2E] border border-gray-700 rounded px-2 py-0.5 text-white"
                                             >
                                                 <option value={1}>1 คน (จัดขวา)</option>
-                                                <option value={2}>2 คน (ซ้าย - ขวา คู่กัน)</option>
+                                                <option value={2}>2 คน (ซ้าย - ขวา)</option>
                                             </select>
                                         </div>
-
-                                        <div className="space-y-1.5">
-                                            <input
-                                                type="text"
-                                                value={signer1Name}
-                                                onChange={e => setSigner1Name(e.target.value)}
-                                                placeholder="ชื่อ-สกุล ผู้ลงนามคนที่ 1 (เว้นว่าง = เส้นประ)"
-                                                className="w-full bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-white"
-                                            />
-                                            <input
-                                                type="text"
-                                                list="signer-role-presets"
-                                                value={signer1Role}
-                                                onChange={e => setSigner1Role(e.target.value)}
-                                                placeholder="ตำแหน่ง เช่น ครูผู้สอนประจำวิชา"
-                                                className="w-full bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-amber-200"
-                                            />
-                                        </div>
-
+                                        <input
+                                            type="text"
+                                            value={signer1Name}
+                                            onChange={e => setSigner1Name(e.target.value)}
+                                            placeholder="ชื่อผู้ลงนามคนที่ 1"
+                                            className="w-full bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-white"
+                                        />
+                                        <input
+                                            type="text"
+                                            value={signer1Role}
+                                            onChange={e => setSigner1Role(e.target.value)}
+                                            placeholder="ตำแหน่ง เช่น ครูผู้สอนประจำวิชา"
+                                            className="w-full bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-amber-200"
+                                        />
                                         {customSignerCount === 2 && (
-                                            <div className="space-y-1.5 pt-1 border-t border-gray-800">
+                                            <div className="space-y-1.5 pt-1.5 border-t border-gray-800">
                                                 <input
                                                     type="text"
                                                     value={signer2Name}
                                                     onChange={e => setSigner2Name(e.target.value)}
-                                                    placeholder="ชื่อ-สกุล ผู้ลงนามคนที่ 2"
+                                                    placeholder="ชื่อผู้ลงนามคนที่ 2"
                                                     className="w-full bg-[#111A2E] border border-gray-700 rounded px-2 py-1 text-white"
                                                 />
                                                 <input
                                                     type="text"
-                                                    list="signer-role-presets"
                                                     value={signer2Role}
                                                     onChange={e => setSigner2Role(e.target.value)}
                                                     placeholder="ตำแหน่ง เช่น ครูผู้ควบคุม"
@@ -996,22 +1546,14 @@ function AcademicStudentsManagerContent() {
                                                 />
                                             </div>
                                         )}
-
-                                        <datalist id="signer-role-presets">
-                                            <option value="ครูผู้สอนประจำวิชา" />
-                                            <option value="ครูผู้ควบคุม" />
-                                            <option value="ครูที่ปรึกษาชมรม/ชุมนุม" />
-                                            <option value="ผู้รับผิดชอบกิจกรรม" />
-                                            <option value="หัวหน้างานทะเบียนและวัดผล" />
-                                        </datalist>
                                     </div>
                                 )}
                             </div>
 
                             <button
                                 type="button"
-                                onClick={() => window.print()}
-                                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-white flex items-center justify-center gap-2 shadow-lg text-sm"
+                                onClick={handlePrintRoster}
+                                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-white flex items-center justify-center gap-2 shadow-lg text-sm transition"
                             >
                                 <Printer className="w-4 h-4" /> สั่งพิมพ์ใบรายชื่อ A4 / บันทึก PDF
                             </button>
@@ -1019,159 +1561,355 @@ function AcademicStudentsManagerContent() {
                     </div>
 
                     {/* ================= พรีวิวกระดาษ A4 ฝั่งขวา (พิมพ์ออกกระดาษตรงนี้) ================= */}
-                    <div className="lg:col-span-8 print:w-full">
-                        <article
-                            className="bg-white text-black shadow-2xl mx-auto p-[1.2cm] w-full max-w-[210mm] min-h-[297mm] print:shadow-none print:p-[1cm]"
-                            style={{ fontFamily: "'TH Sarabun IT๙', 'TH Sarabun New', sans-serif", fontSize: '15pt', lineHeight: 1.28 }}
-                        >
-                            {/* ส่วนหัว: โลโก้โรงเรียน + ชื่อโรงเรียนจัดกึ่งกลาง */}
-                            <div className="text-center space-y-0.5 mb-2">
-                                {showLogo && customLogoUrl && (
-                                    <img
-                                        src={customLogoUrl}
-                                        alt="โลโก้โรงเรียน"
-                                        className="w-16 h-16 object-contain mx-auto mb-1"
-                                    />
-                                )}
-                                <div className="text-[18pt] font-bold">{schoolName}</div>
+                    <div
+                        id="student-roster-preview-scroll"
+                        className="lg:col-span-8 lg:max-h-[calc(100dvh-7.5rem)] lg:overflow-y-auto overflow-x-auto pb-8 space-y-2.5 print:max-h-none print:overflow-visible print:w-full print:p-0 print:m-0"
+                    >
+                        {/* แถบสลับฟอนต์ด่วนเหนือพรีวิว A4 (ซ่อนตอนพิมพ์) */}
+                        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-[#111A2E]/95 backdrop-blur border border-teal-500/40 rounded-xl px-4 py-2 text-xs shadow-lg print:hidden">
+                            <span className="text-gray-300 font-medium flex items-center gap-1.5">
+                                <Type className="w-4 h-4 text-amber-300" />
+                                ฟอนต์เอกสาร:{' '}
+                                <strong className="text-[#98FB98]">
+                                    {fontNumeralMode === 'TH_IT9' ? 'TH Sarabun IT๙ (เลขไทย)' : 'TH Sarabun New (เลขอารบิก)'}
+                                </strong>
+                            </span>
+                            <div className="flex items-center gap-2">
+                                <div className="inline-flex rounded-lg bg-[#0B1325] p-0.5 border border-gray-700">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFontNumeralMode('TH_IT9')}
+                                        className={`px-3 py-1 rounded-md font-bold transition ${
+                                            fontNumeralMode === 'TH_IT9'
+                                                ? 'bg-amber-500 text-slate-950'
+                                                : 'text-gray-300 hover:text-white'
+                                        }`}
+                                    >
+                                        เลขไทย (๑ ๒ ๓)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFontNumeralMode('TH_NEW')}
+                                        className={`px-3 py-1 rounded-md font-bold transition ${
+                                            fontNumeralMode === 'TH_NEW'
+                                                ? 'bg-amber-500 text-slate-950'
+                                                : 'text-gray-300 hover:text-white'
+                                        }`}
+                                    >
+                                        เลขอารบิก (1 2 3)
+                                    </button>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handlePrintRoster}
+                                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center gap-1"
+                                >
+                                    <Printer className="w-3.5 h-3.5" /> พิมพ์ A4
+                                </button>
+                            </div>
+                        </div>
 
-                                <div className="text-[16pt] font-bold">
-                                    {rosterMode === 'ROOM' ? (
-                                        <>
-                                            รายชื่อนักเรียนชั้น{' '}
-                                            {selectedGrade === 'ALL'
-                                                ? 'ทุกระดับชั้น'
-                                                : selectedRoom === 'ALL'
-                                                  ? `${selectedGrade} (ทุกห้อง)`
-                                                  : `${selectedGrade}/${selectedRoom}`}{' '}
-                                            ปีการศึกษา {academicYearText}
-                                            {selectedGender !== 'ALL' ? ` (เฉพาะนักเรียน${selectedGender})` : ''}
-                                        </>
+                        <article
+                            id="student-roster-print-sheet"
+                            className={`bg-white text-black shadow-2xl mx-auto p-[1.2cm] flex flex-col justify-between print:shadow-none print:p-0 print:max-w-none print:w-full ${
+                                paperOrientation === 'PORTRAIT'
+                                    ? 'w-full max-w-[210mm] min-h-[297mm]'
+                                    : 'w-full max-w-[297mm] min-h-[210mm]'
+                            }`}
+                            style={{
+                                fontFamily: selectedFontFamily,
+                                fontSize: '15pt',
+                                lineHeight: 1.25
+                            }}
+                        >
+                            <div>
+                                {/* ส่วนหัว: โลโก้ + ชื่อโรงเรียน */}
+                                <div className="text-center space-y-0.5 mb-2">
+                                    {showLogo && customLogoUrl && (
+                                        <img
+                                            src={customLogoUrl}
+                                            alt="โลโก้โรงเรียน"
+                                            className="w-16 h-16 object-contain mx-auto mb-1 print:w-14 print:h-14"
+                                        />
+                                    )}
+                                    <div className="text-[17pt] font-bold">{fmt(schoolName)}</div>
+
+                                    <div className="text-[15pt] font-bold">
+                                        {rosterMode === 'ROOM' ? (
+                                            <>
+                                                รายชื่อนักเรียนชั้น{' '}
+                                                {selectedGrade === 'ALL'
+                                                    ? 'ทุกระดับชั้น'
+                                                    : selectedRoom === 'ALL'
+                                                      ? `${fmt(selectedGrade)} (ทุกห้อง)`
+                                                      : fmt(`${selectedGrade}/${selectedRoom}`)}{' '}
+                                                ปีการศึกษา {fmt(academicYearText)}
+                                                {selectedGender !== 'ALL' ? ` (เฉพาะนักเรียน${selectedGender})` : ''}
+                                            </>
+                                        ) : (
+                                            <>
+                                                {fmt(customListHeading)} ปีการศึกษา {fmt(academicYearText)}
+                                            </>
+                                        )}
+                                    </div>
+
+                                    {/* แสดงเรื่อง/หัวข้อ และ วันที่ แบบแยกแถวหรือแถวเดียวกัน */}
+                                    {includeTopic && includeDate ? (
+                                        headerLayout === 'SEPARATE_ROWS' ? (
+                                            <div className="space-y-0.5 text-[14pt]">
+                                                <div className="font-bold">{fmt(topicText)}</div>
+                                                <div className="font-bold">วันที่ {fmt(formatThaiDate(activityDate))}</div>
+                                            </div>
+                                        ) : (
+                                            <div className="text-[14pt] font-bold">
+                                                {fmt(topicText)} &nbsp;&nbsp; วันที่ {fmt(formatThaiDate(activityDate))}
+                                            </div>
+                                        )
                                     ) : (
                                         <>
-                                            {customListHeading} ปีการศึกษา {academicYearText}
+                                            {includeTopic && <div className="text-[14pt] font-bold">{fmt(topicText)}</div>}
+                                            {includeDate && <div className="text-[14pt] font-bold">วันที่ {fmt(formatThaiDate(activityDate))}</div>}
                                         </>
+                                    )}
+
+                                    {/* ครูที่ปรึกษา (2 คน) */}
+                                    {showAdvisorRow && (advisor1Name || advisor2Name) && (
+                                        <div className="text-[13.5pt] pt-0.5 flex flex-wrap items-center justify-center gap-x-6 gap-y-0.5">
+                                            {advisor1Name && (
+                                                <span>
+                                                    <strong className="font-bold">ครูที่ปรึกษา:</strong> {fmt(advisor1Name)}
+                                                    {advisor1Phone ? ` โทร. ${fmt(advisor1Phone)}` : ''}
+                                                </span>
+                                            )}
+                                            {advisor2Name && (
+                                                <span>
+                                                    <strong className="font-bold">{advisor1Name ? 'และ' : 'ครูที่ปรึกษา:'}</strong>{' '}
+                                                    {fmt(advisor2Name)}
+                                                    {advisor2Phone ? ` โทร. ${fmt(advisor2Phone)}` : ''}
+                                                </span>
+                                            )}
+                                        </div>
                                     )}
                                 </div>
 
-                                {/* แถวเรื่อง/หัวข้อสำหรับใช้รายชื่อ (แสดงเมื่อเปิดใช้งาน) */}
-                                {includeTopicRow && topicText.trim() !== '' && (
-                                    <div className="text-[15pt] font-bold">
-                                        {topicText}
-                                        {appendDateToTopic ? ` วันที่ ${formatThaiDate(activityDate)}` : ''}
-                                    </div>
-                                )}
+                                {/* ตารางรายชื่อนักเรียน */}
+                                <table className="w-full border-collapse border border-black text-[13.5pt]">
+                                    <thead>
+                                        <tr className="bg-gray-100 text-center font-bold">
+                                            {/* คอลัมน์ 1: เลขที่ (Fixed) */}
+                                            <th className="border border-black py-1 px-1" style={{ width: `${col1Width}px` }}>เลขที่</th>
 
-                                {/* แถวครูที่ปรึกษาและหมายเลขโทรศัพท์ 2 คนในแถวเดียวกัน */}
-                                {showAdvisorRow && (advisor1Name || advisor2Name) && (
-                                    <div className="text-[14pt] pt-0.5 flex flex-wrap items-center justify-center gap-x-6 gap-y-0.5">
-                                        {advisor1Name && (
-                                            <span>
-                                                <strong className="font-bold">ครูที่ปรึกษา:</strong> {advisor1Name}
-                                                {advisor1Phone ? ` โทร. ${advisor1Phone}` : ''}
-                                            </span>
+                                            {/* คอลัมน์ 2: เลขประจำตัว (แสดง/ไม่แสดง) */}
+                                            {showStudentCode && (
+                                                <th className="border border-black py-1 px-1" style={{ width: `${col2Width}px` }}>เลขประจำตัว</th>
+                                            )}
+
+                                            {/* คอลัมน์เสริม: ห้อง (ถ้าเลือกทุกห้อง/คละห้อง) */}
+                                            {showRoomColumn && (
+                                                <th className="border border-black py-1 px-1 w-16">ห้อง</th>
+                                            )}
+
+                                            {/* คอลัมน์ 3: ชื่อ - สกุล (ปรับความกว้างได้) */}
+                                            <th className="border border-black py-1 px-2" style={{ width: `${nameColWidth}px` }}>ชื่อ - สกุล</th>
+
+                                            {/* คอลัมน์เสริมอื่นๆ ปรับขนาดอิสระ ระบุหัวเองได้ */}
+                                            {extraCols.map(col => (
+                                                <th
+                                                    key={col.id}
+                                                    className="border border-black py-1 px-1 text-center truncate"
+                                                    style={{ width: `${col.width}px` }}
+                                                >
+                                                    {fmt(col.header || '')}
+                                                </th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {displayStudents.length === 0 ? (
+                                            <tr>
+                                                <td
+                                                    colSpan={totalColumnCount}
+                                                    className="border border-black py-8 text-center text-gray-500"
+                                                >
+                                                    ไม่พบรายชื่อนักเรียนตามเงื่อนไขที่เลือก
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            displayStudents.map((st: any, idx: number) => (
+                                                <tr key={st.id}>
+                                                    {/* คอลัมน์ 1: เลขที่ */}
+                                                    <td className="border border-black py-0.5 px-1 text-center" style={{ width: `${col1Width}px` }}>
+                                                        {fmt(st.seat_no || idx + 1)}
+                                                    </td>
+
+                                                    {/* คอลัมน์ 2: เลขประจำตัว */}
+                                                    {showStudentCode && (
+                                                        <td className="border border-black py-0.5 px-1.5 text-center" style={{ width: `${col2Width}px` }}>
+                                                            {st.student_code ? fmt(st.student_code) : '-'}
+                                                        </td>
+                                                    )}
+
+                                                    {/* คอลัมน์เสริม: ห้อง */}
+                                                    {showRoomColumn && (
+                                                        <td className="border border-black py-0.5 px-1 text-center w-16">
+                                                            {fmt(`${st.grade_level}/${st.room_no}`)}
+                                                        </td>
+                                                    )}
+
+                                                    {/* คอลัมน์ 3: ชื่อ - สกุล */}
+                                                    <td className="border border-black py-0.5 px-2 whitespace-nowrap" style={{ width: `${nameColWidth}px` }}>
+                                                        {fmt(`${st.prefix}${st.first_name} ${st.last_name}`)}
+                                                    </td>
+
+                                                    {/* คอลัมน์เสริมอื่นๆ */}
+                                                    {extraCols.map(col => (
+                                                        <td
+                                                            key={col.id}
+                                                            className="border border-black py-0.5 px-1"
+                                                            style={{ width: `${col.width}px` }}
+                                                        />
+                                                    ))}
+                                                </tr>
+                                            ))
                                         )}
-                                        {advisor2Name && (
-                                            <span>
-                                                <strong className="font-bold">{advisor1Name ? 'และ' : 'ครูที่ปรึกษา:'}</strong>{' '}
-                                                {advisor2Name}
-                                                {advisor2Phone ? ` โทร. ${advisor2Phone}` : ''}
-                                            </span>
-                                        )}
+                                    </tbody>
+                                </table>
+
+                                {/* ส่วนท้ายตาราง: ลงนาม */}
+                                {signatureMode === 'ADVISORS_PAIR' ? (
+                                    <div className="grid grid-cols-2 gap-8 mt-8 text-center text-[13.5pt]">
+                                        <div>
+                                            <div>ลงชื่อ......................................................</div>
+                                            <div>({fmt(advisor1Name) || '......................................................'})</div>
+                                            <div>ครูที่ปรึกษา</div>
+                                        </div>
+                                        <div>
+                                            <div>ลงชื่อ......................................................</div>
+                                            <div>({fmt(advisor2Name) || '......................................................'})</div>
+                                            <div>ครูที่ปรึกษา</div>
+                                        </div>
+                                    </div>
+                                ) : customSignerCount === 1 ? (
+                                    <div className="grid grid-cols-2 gap-8 mt-8 text-center text-[13.5pt]">
+                                        <div />
+                                        <div>
+                                            <div>ลงชื่อ......................................................</div>
+                                            <div>({fmt(signer1Name) || '......................................................'})</div>
+                                            <div>{fmt(signer1Role) || 'ครูผู้สอนประจำวิชา'}</div>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-2 gap-8 mt-8 text-center text-[13.5pt]">
+                                        <div>
+                                            <div>ลงชื่อ......................................................</div>
+                                            <div>({fmt(signer1Name) || '......................................................'})</div>
+                                            <div>{fmt(signer1Role) || 'ครูผู้สอนประจำวิชา'}</div>
+                                        </div>
+                                        <div>
+                                            <div>ลงชื่อ......................................................</div>
+                                            <div>({fmt(signer2Name) || '......................................................'})</div>
+                                            <div>{fmt(signer2Role) || 'ครูผู้ควบคุม'}</div>
+                                        </div>
                                     </div>
                                 )}
                             </div>
 
-                            {/* ตารางรายชื่อนักเรียน + ช่องคอลัมน์ว่างทางขวา */}
-                            <table className="w-full border-collapse border border-black text-[14pt]">
-                                <thead>
-                                    <tr className="bg-gray-100 text-center font-bold">
-                                        <th className="border border-black py-1 px-1 w-10">ที่</th>
-                                        {showRoomColumn && <th className="border border-black py-1 px-1 w-16">ห้อง</th>}
-                                        <th className="border border-black py-1 px-1.5 w-24">เลขประจำตัว</th>
-                                        <th className="border border-black py-1 px-1 w-12">เลขที่</th>
-                                        <th className="border border-black py-1 px-2">ชื่อ - สกุล</th>
-                                        {Array.from({ length: extraColCount }).map((_, idx) => (
-                                            <th key={idx} className="border border-black py-1 px-1.5 min-w-[56px]">
-                                                {extraColHeaders[idx] || ''}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {displayStudents.length === 0 ? (
-                                        <tr>
-                                            <td
-                                                colSpan={4 + (showRoomColumn ? 1 : 0) + extraColCount}
-                                                className="border border-black py-8 text-center text-gray-500"
-                                            >
-                                                ไม่พบรายชื่อนักเรียนตามเงื่อนไขที่เลือก
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        displayStudents.map((st: any, idx: number) => (
-                                            <tr key={st.id}>
-                                                <td className="border border-black py-0.5 px-1 text-center">{idx + 1}</td>
-                                                {showRoomColumn && (
-                                                    <td className="border border-black py-0.5 px-1 text-center">
-                                                        {st.grade_level}/{st.room_no}
-                                                    </td>
-                                                )}
-                                                <td className="border border-black py-0.5 px-1.5 text-center">
-                                                    {st.student_code || '-'}
-                                                </td>
-                                                <td className="border border-black py-0.5 px-1 text-center">{st.seat_no}</td>
-                                                <td className="border border-black py-0.5 px-2 whitespace-nowrap">
-                                                    {st.prefix}{st.first_name} {st.last_name}
-                                                </td>
-                                                {Array.from({ length: extraColCount }).map((_, cIdx) => (
-                                                    <td key={cIdx} className="border border-black py-0.5 px-1"></td>
-                                                ))}
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-
-                            {/* ส่วนท้ายตาราง: เส้นประสำหรับลงนาม 2 ลักษณะ */}
-                            {signatureMode === 'ADVISORS_PAIR' ? (
-                                <div className="grid grid-cols-2 gap-8 mt-8 text-center text-[14pt]">
-                                    <div>
-                                        <div>ลงชื่อ......................................................</div>
-                                        <div>({advisor1Name || '......................................................'})</div>
-                                        <div>ครูที่ปรึกษา</div>
-                                    </div>
-                                    <div>
-                                        <div>ลงชื่อ......................................................</div>
-                                        <div>({advisor2Name || '......................................................'})</div>
-                                        <div>ครูที่ปรึกษา</div>
-                                    </div>
-                                </div>
-                            ) : customSignerCount === 1 ? (
-                                <div className="grid grid-cols-2 gap-8 mt-8 text-center text-[14pt]">
-                                    <div></div>
-                                    <div>
-                                        <div>ลงชื่อ......................................................</div>
-                                        <div>({signer1Name || '......................................................'})</div>
-                                        <div>{signer1Role || 'ครูผู้สอนประจำวิชา'}</div>
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-2 gap-8 mt-8 text-center text-[14pt]">
-                                    <div>
-                                        <div>ลงชื่อ......................................................</div>
-                                        <div>({signer1Name || '......................................................'})</div>
-                                        <div>{signer1Role || 'ครูผู้สอนประจำวิชา'}</div>
-                                    </div>
-                                    <div>
-                                        <div>ลงชื่อ......................................................</div>
-                                        <div>({signer2Name || '......................................................'})</div>
-                                        <div>{signer2Role || 'ครูผู้ควบคุม'}</div>
-                                    </div>
-                                </div>
+                            {/* ลายน้ำชิดขอบล่างกลางหน้า (ซ่อนอัตโนมัติเมื่ออัปเกรดใช้แบบ Pro หรือ Premium) */}
+                            {shouldShowWatermark && (
+                                <footer
+                                    id="student-roster-watermark"
+                                    className="mt-8 pt-2 text-center select-none"
+                                    style={{
+                                        color: '#002B49',
+                                        opacity: 0.72,
+                                        fontSize: '9.5pt',
+                                        letterSpacing: '0.02em'
+                                    }}
+                                >
+                                    <span className="font-bold">NiiVaa SmartSchool</span>{' '}
+                                    <span>ระบบบริหารสถานศึกษาอัจฉริยะ</span>{' '}
+                                    <span className="mx-1">•</span>{' '}
+                                    <span className="font-semibold">POWERED by niivaa.com</span>
+                                </footer>
                             )}
                         </article>
                     </div>
+                </div>
+            )}
+
+            {/* ======================================================================== */}
+            {/* SLIDE-OVER DRAWER MANUAL (คู่มือการใช้งาน)                                 */}
+            {/* ======================================================================== */}
+            {isManualOpen && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end print:hidden"
+                    onClick={() => setIsManualOpen(false)}
+                >
+                    <aside
+                        onClick={e => e.stopPropagation()}
+                        className="w-full max-w-xl bg-[#0B1528] border-l border-teal-500/50 h-full flex flex-col shadow-2xl text-white"
+                    >
+                        <div className="px-5 py-4 bg-[#002B49] border-b border-teal-500/40 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                                <BookOpen className="w-5 h-5 text-[#98FB98]" />
+                                <div>
+                                    <h2 className="text-base font-bold text-[#98FB98]">คู่มือการจัดหน้าพิมพ์ใบรายชื่อ A4</h2>
+                                    <p className="text-[11px] text-teal-200/80">ระบบรองรับการจัดคอลัมน์อิสระ ฟอนต์เลขไทย/อารบิก และแนวตั้ง-แนวนอน</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsManualOpen(false)}
+                                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-300"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+                            <div className="rounded-xl border border-teal-400/60 bg-[#111A2E] p-4 space-y-2">
+                                <h3 className="font-bold text-[#98FB98] text-sm">การสลับฟอนต์เลขไทย / เลขอารบิก</h3>
+                                <p className="text-gray-300">
+                                    - เลือก <strong>TH Sarabun IT๙</strong>: แสดงผลตัวเลขไทย (๑ ๒ ๓) ทั้งหัวกระดาษ วันที่ เลขที่ และเลขประจำตัว เหมาะสำหรับเอกสารราชการ<br />
+                                    - เลือก <strong>TH Sarabun New</strong>: แสดงผลเลขอารบิก (1 2 3) เหมาะสำหรับใบลงคะแนนหรือตารางข้อมูลทั่วไป
+                                </p>
+                            </div>
+
+                            <div className="rounded-xl border border-teal-400/60 bg-[#111A2E] p-4 space-y-2">
+                                <h3 className="font-bold text-[#98FB98] text-sm">การเลือกแนวตั้ง / แนวนอน</h3>
+                                <p className="text-gray-300">
+                                    - เลือก <strong>แนวตั้ง (Portrait)</strong>: เหมาะสำหรับตารางที่มี 1-6 คอลัมน์เพิ่มเติม<br />
+                                    - เลือก <strong>แนวนอน (Landscape)</strong>: เหมาะสำหรับตารางที่ต้องการช่องเพิ่มเติมจำนวนมาก (สูงสุด 16 คอลัมน์ เช่น เช็กชื่อรายสัปดาห์ / ลงคะแนนหลายช่อง)
+                                </p>
+                            </div>
+
+                            <div className="rounded-xl border border-teal-400/60 bg-[#111A2E] p-4 space-y-2">
+                                <h3 className="font-bold text-[#98FB98] text-sm">การสลับและซิงก์ครูที่ปรึกษาอัตโนมัติ</h3>
+                                <p className="text-gray-300">
+                                    เมื่อเลือกระดับชั้นและห้องเรียนในกล่องกรอง ระบบจะค้นหาและดึงข้อมูลชื่อครูที่ปรึกษาคนที่ 1, คนที่ 2 และเบอร์โทรที่ตั้งค่าไว้ในฐานข้อมูลห้องเรียนขึ้นมาให้อัตโนมัติทันทีโดยไม่ต้องพิมพ์ใหม่
+                                </p>
+                            </div>
+
+                            <div className="rounded-xl border border-teal-400/60 bg-[#111A2E] p-4 space-y-2">
+                                <h3 className="font-bold text-[#98FB98] text-sm">การปรับแต่งความกว้างคอลัมน์</h3>
+                                <p className="text-gray-300">
+                                    - คอลัมน์ &quot;เลขที่&quot; และ &quot;เลขประจำตัว&quot; ฟิกซ์ขนาดเหมาะสมเพื่อให้ไม่กินพื้นที่<br />
+                                    - สามารถซ่อนคอลัมน์ &quot;เลขประจำตัว&quot; ได้เพื่อเพิ่มพื้นที่ให้ช่องอื่น<br />
+                                    - สามารถเลื่อนสไลเดอร์ปรับขนาดความกว้างของคอลัมน์ &quot;ชื่อ - สกุล&quot; และคอลัมน์เสริมอื่นๆ ได้อย่างอิสระ
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="px-5 py-3.5 bg-[#002B49]/60 border-t border-teal-500/30 flex justify-end">
+                            <button
+                                type="button"
+                                onClick={() => setIsManualOpen(false)}
+                                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-200 font-bold"
+                            >
+                                เข้าใจแล้ว
+                            </button>
+                        </div>
+                    </aside>
                 </div>
             )}
         </div>
