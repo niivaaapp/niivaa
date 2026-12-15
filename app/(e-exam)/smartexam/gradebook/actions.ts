@@ -25,6 +25,9 @@ export interface SmartSchoolGradebookContext {
     userDisplayName: string
     schoolId: string
     schoolName: string
+    schoolLogoUrl: string
+    schoolLocationText: string
+    directorName: string
     academicYear: string
     term: string
     teacherName: string
@@ -59,7 +62,6 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
             ''
     ).trim()
 
-    // 1) ค้นหาจากตารางบุคลากร core.employees (ผูก user_id หรือ email)
     let empRow: any = null
     const { data: empByUid } = await supabase
         .schema('core')
@@ -84,13 +86,12 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
         if (empByEmail?.school_id) empRow = empByEmail
     }
 
-    // 2) ค้นหาข้อมูลโรงเรียน (จาก employees หรือ owner_id)
     let schoolRow: any = null
     if (empRow?.school_id) {
         const { data } = await supabase
             .schema('core')
             .from('schools')
-            .select('id, name')
+            .select('*')
             .eq('id', empRow.school_id)
             .maybeSingle()
         schoolRow = data
@@ -98,7 +99,7 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
         const { data } = await supabase
             .schema('core')
             .from('schools')
-            .select('id, name')
+            .select('*')
             .eq('owner_id', user.id)
             .order('created_at', { ascending: false })
             .limit(1)
@@ -111,7 +112,6 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
         : ''
     const displayName = empFullName || metaName || userEmail || 'ผู้ใช้งานทั่วไป'
 
-    // กรณีผู้ใช้งานสมัครอิสระ (ยังไม่ได้ผูกกับโรงเรียนในระบบ SmartSchool)
     if (!schoolRow?.id) {
         return {
             hasSchool: false,
@@ -120,6 +120,9 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
             userDisplayName: displayName,
             schoolId: '',
             schoolName: '',
+            schoolLogoUrl: '',
+            schoolLocationText: '',
+            directorName: '',
             academicYear: '2569',
             term: '1',
             teacherName: empFullName || metaName || '',
@@ -127,13 +130,28 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
         }
     }
 
-    // 3) ดึงชื่อโรงเรียนและปีการศึกษาปัจจุบันจาก school_settings
+    // ดึงข้อมูลจาก core.school_settings (รองรับทั้ง school_logo_url และ logo_url)
     const { data: settings } = await supabase
         .schema('core')
         .from('school_settings')
-        .select('school_name, current_academic_year, current_term')
+        .select('*')
         .eq('school_id', schoolRow.id)
         .maybeSingle()
+
+    const district = String(settings?.district || schoolRow.district || '').trim()
+    const province = String(settings?.province || schoolRow.province || '').trim()
+    const locParts = [
+        district ? (district.startsWith('อำเภอ') || district.startsWith('อ.') ? district : `อำเภอ${district}`) : '',
+        province ? (province.startsWith('จังหวัด') || province.startsWith('จ.') ? province : `จังหวัด${province}`) : ''
+    ].filter(Boolean)
+
+    const resolvedLogoUrl = String(
+        settings?.school_logo_url ||
+        settings?.logo_url ||
+        schoolRow.school_logo_url ||
+        schoolRow.logo_url ||
+        ''
+    ).trim()
 
     return {
         hasSchool: true,
@@ -142,6 +160,9 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
         userDisplayName: displayName,
         schoolId: String(schoolRow.id),
         schoolName: String(settings?.school_name || schoolRow.name || '').trim(),
+        schoolLogoUrl: resolvedLogoUrl,
+        schoolLocationText: locParts.join(' '),
+        directorName: String(settings?.director_name || '').trim(),
         academicYear: String(settings?.current_academic_year || '2569').trim(),
         term: String(settings?.current_term || '1').trim(),
         teacherName: displayName,
@@ -149,7 +170,7 @@ async function resolveCurrentUserSchoolContext(supabase: any): Promise<SmartScho
     }
 }
 
-/** 1. ดึงบริบทผู้ใช้และสถานศึกษาสำหรับหน้า ปพ.5 (รองรับทั้งสมาชิกโรงเรียนและผู้ใช้อิสระ) */
+/** 1. ดึงบริบทผู้ใช้และสถานศึกษาสำหรับหน้า ปพ.5 */
 export async function getSmartSchoolContextForGradebook(): Promise<{
     success: boolean
     data?: SmartSchoolGradebookContext
@@ -159,10 +180,7 @@ export async function getSmartSchoolContextForGradebook(): Promise<{
     try {
         const ctx = await resolveCurrentUserSchoolContext(supabase)
         if (!ctx) {
-            return {
-                success: false,
-                error: 'กรุณาเข้าสู่ระบบก่อนใช้งานสมุดบันทึก ปพ.5'
-            }
+            return { success: false, error: 'กรุณาเข้าสู่ระบบก่อนใช้งานสมุดบันทึก ปพ.5' }
         }
         return { success: true, data: ctx }
     } catch (error: any) {
@@ -187,11 +205,10 @@ export async function fetchSmartSchoolStudentsForGradebook(expectedSchoolId?: st
         if (!ctx || !ctx.hasSchool || !ctx.schoolId) {
             return {
                 success: false,
-                error: 'บัญชีนี้ใช้งานในโหมดผู้ใช้อิสระ (ยังไม่ได้เชื่อมโยงกับสถานศึกษาในระบบ SmartSchool) กรุณานำเข้ารายชื่อด้วยปุ่ม "วางรายชื่อจาก Excel"'
+                error: 'บัญชีนี้ใช้งานในโหมดผู้ใช้อิสระ กรุณานำเข้ารายชื่อด้วยปุ่ม "วางรายชื่อจาก Excel"'
             }
         }
 
-        // ป้องกันการนำเข้านักเรียนข้ามโรงเรียนหากสมุด ปพ.5 เล่มนี้ถูกผูกไว้กับโรงเรียนอื่น
         const cleanExpected = String(expectedSchoolId || '').trim()
         if (cleanExpected && cleanExpected !== 'SCH-001' && cleanExpected !== ctx.schoolId) {
             return {
@@ -216,20 +233,14 @@ export async function fetchSmartSchoolStudentsForGradebook(expectedSchoolId?: st
                 ? supabase.schema(target.schema).from(target.table)
                 : supabase.from(target.table)
 
-            const { data, error } = await baseQuery
-                .select('*')
-                .eq('school_id', ctx.schoolId)
-
+            const { data, error } = await baseQuery.select('*').eq('school_id', ctx.schoolId)
             if (!error) {
                 rawStudents = data || []
                 lastError = null
                 break
             }
-
             lastError = error
-            if (!isMissingTableError(error)) {
-                throw error
-            }
+            if (!isMissingTableError(error)) throw error
         }
 
         if (rawStudents === null) {
@@ -281,10 +292,243 @@ export async function fetchSmartSchoolStudentsForGradebook(expectedSchoolId?: st
             }
         }
     } catch (error: any) {
-        console.error('fetchSmartSchoolStudentsForGradebook Error:', error)
         return {
             success: false,
             error: error.message || 'ไม่สามารถดึงรายชื่อนักเรียนจาก SmartSchool ได้'
         }
+    }
+}
+
+/** 3. ดึงข้อมูลครบชุดสำหรับหน้าสร้างปก ปพ.5 และพิมพ์หลอมรวมเล่ม */
+export async function getGradebookCoverFullData(gbId: string) {
+    const supabase = await createClient()
+    try {
+        const ctx = await resolveCurrentUserSchoolContext(supabase)
+        if (!ctx) {
+            return { success: false, error: 'กรุณาเข้าสู่ระบบก่อนใช้งาน' }
+        }
+
+        const { data: gb, error: gbErr } = await supabase
+            .from('gradebooks')
+            .select('*')
+            .eq('id', gbId)
+            .single()
+
+        if (gbErr || !gb) {
+            return { success: false, error: 'ไม่พบข้อมูลสมุดบันทึก ปพ.5 รายการนี้' }
+        }
+
+        const { data: studentRows, error: stdErr } = await supabase
+            .from('student_grades')
+            .select('*')
+            .eq('gradebook_id', gbId)
+            .order('order_number', { ascending: true })
+
+        if (stdErr) throw stdErr
+
+        let schoolEmployees: any[] = []
+        let homeroomAdvisors: { advisor1: string; advisor2: string } = { advisor1: '', advisor2: '' }
+
+        if (ctx.hasSchool && ctx.schoolId) {
+            const { data: emps } = await supabase
+                .schema('core')
+                .from('employees')
+                .select('emp_code, prefix, first_name, last_name, position_title, role_name')
+                .eq('school_id', ctx.schoolId)
+                .order('emp_code', { ascending: true })
+
+            schoolEmployees = (emps || []).map((e: any) => ({
+                emp_code: e.emp_code || '',
+                full_name: `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.replace(/\s+/g, ' ').trim(),
+                position_title: e.position_title || '',
+                role_name: e.role_name || ''
+            }))
+
+            const roomNum = parseInt(String(gb.room || '').replace(/\D/g, ''), 10) || 1
+            const gradeStr = String(gb.grade_level || '').trim()
+
+            if (gradeStr) {
+                for (const tableName of ['academic_homerooms', 'homerooms']) {
+                    const { data: hrRow, error: hrErr } = await supabase
+                        .schema('core')
+                        .from(tableName)
+                        .select('*')
+                        .eq('school_id', ctx.schoolId)
+                        .eq('grade_level', gradeStr)
+                        .eq('room_no', roomNum)
+                        .limit(1)
+                        .maybeSingle()
+
+                    if (!hrErr && hrRow) {
+                        homeroomAdvisors = {
+                            advisor1: String(hrRow.advisor_1_name || '').trim(),
+                            advisor2: String(hrRow.advisor_2_name || '').trim()
+                        }
+                        break
+                    }
+                    if (hrErr && !isMissingTableError(hrErr)) break
+                }
+            }
+        }
+
+        return {
+            success: true,
+            data: {
+                context: ctx,
+                gradebook: gb,
+                students: studentRows || [],
+                schoolEmployees,
+                homeroomAdvisors
+            }
+        }
+    } catch (error: any) {
+        return { success: false, error: error.message || 'ไม่สามารถโหลดข้อมูลหน้าปก ปพ.5 ได้' }
+    }
+}
+
+/** 4. บันทึกการตั้งค่าหน้าปก ปพ.5 ลงใน gradebooks */
+export async function saveGradebookCoverConfig(params: {
+    gbId: string
+    headerPatch: {
+        school_name: string
+        department: string
+        subject_code: string
+        subject_name: string
+        credits: string
+        teacher_name: string
+        grade_level: string
+        room: string
+        term: string
+    }
+    coverConfig: Record<string, any>
+}) {
+    const supabase = await createClient()
+    try {
+        const { data: authData } = await supabase.auth.getUser()
+        if (!authData?.user) return { success: false, error: 'กรุณาเข้าสู่ระบบ' }
+
+        const { data: existing } = await supabase
+            .from('gradebooks')
+            .select('columns_config')
+            .eq('id', params.gbId)
+            .eq('teacher_id', authData.user.id)
+            .single()
+
+        const currentCols = existing?.columns_config || {
+            preMidterm: [{ id: 'pre_1', name: '1', maxScore: 10 }],
+            midterm: [{ id: 'mid_1', name: '1', maxScore: 20 }],
+            postMidterm: [{ id: 'post_1', name: '1', maxScore: 10 }],
+            final: [{ id: 'fin_1', name: '1', maxScore: 20 }]
+        }
+
+        const mergedColumnsConfig = {
+            ...currentCols,
+            cover_config: params.coverConfig
+        }
+
+        const { error } = await supabase
+            .from('gradebooks')
+            .update({
+                school_name: params.headerPatch.school_name,
+                department: params.headerPatch.department,
+                subject_code: params.headerPatch.subject_code,
+                subject_name: params.headerPatch.subject_name,
+                credits: params.headerPatch.credits,
+                teacher_name: params.headerPatch.teacher_name,
+                grade_level: params.headerPatch.grade_level,
+                room: params.headerPatch.room,
+                term: params.headerPatch.term,
+                columns_config: mergedColumnsConfig
+            })
+            .eq('id', params.gbId)
+            .eq('teacher_id', authData.user.id)
+
+        if (error) throw error
+        return { success: true }
+    } catch (error: any) {
+        return { success: false, error: error.message }
+    }
+}
+/** 5. ดึงข้อมูลแบบบันทึกเวลาเรียน 20 สัปดาห์ของสมุด ปพ.5 */
+export async function getGradebookAttendanceData(gbId: string) {
+    const supabase = await createClient()
+    try {
+        const ctx = await resolveCurrentUserSchoolContext(supabase)
+        if (!ctx) {
+            return { success: false, error: 'กรุณาเข้าสู่ระบบก่อนใช้งาน' }
+        }
+
+        const { data: gb, error: gbErr } = await supabase
+            .from('gradebooks')
+            .select('*')
+            .eq('id', gbId)
+            .single()
+
+        if (gbErr || !gb) {
+            return { success: false, error: 'ไม่พบข้อมูลสมุดบันทึก ปพ.5 รายการนี้' }
+        }
+
+        const { data: studentRows, error: stdErr } = await supabase
+            .from('student_grades')
+            .select('id, student_code, student_name, order_number, scores, evaluations')
+            .eq('gradebook_id', gbId)
+            .order('order_number', { ascending: true })
+
+        if (stdErr) throw stdErr
+
+        return {
+            success: true,
+            data: {
+                context: ctx,
+                gradebook: gb,
+                students: studentRows || []
+            }
+        }
+    } catch (error: any) {
+        return { success: false, error: error.message || 'ไม่สามารถโหลดข้อมูลเวลาเรียนได้' }
+    }
+}
+
+/** 6. บันทึกข้อมูลการเช็กชื่อและตั้งค่าตาราง 20 สัปดาห์ลงใน gradebooks */
+export async function saveGradebookAttendanceData(params: {
+    gbId: string
+    attendanceConfig: Record<string, any>
+}) {
+    const supabase = await createClient()
+    try {
+        const { data: authData } = await supabase.auth.getUser()
+        if (!authData?.user) return { success: false, error: 'กรุณาเข้าสู่ระบบ' }
+
+        const { data: existing, error: fetchErr } = await supabase
+            .from('gradebooks')
+            .select('columns_config')
+            .eq('id', params.gbId)
+            .eq('teacher_id', authData.user.id)
+            .single()
+
+        if (fetchErr) throw fetchErr
+
+        const currentCols = existing?.columns_config || {
+            preMidterm: [{ id: 'pre_1', name: '1', maxScore: 10 }],
+            midterm: [{ id: 'mid_1', name: '1', maxScore: 20 }],
+            postMidterm: [{ id: 'post_1', name: '1', maxScore: 10 }],
+            final: [{ id: 'fin_1', name: '1', maxScore: 20 }]
+        }
+
+        const mergedColumnsConfig = {
+            ...currentCols,
+            attendance_config: params.attendanceConfig
+        }
+
+        const { error: updErr } = await supabase
+            .from('gradebooks')
+            .update({ columns_config: mergedColumnsConfig })
+            .eq('id', params.gbId)
+            .eq('teacher_id', authData.user.id)
+
+        if (updErr) throw updErr
+        return { success: true }
+    } catch (error: any) {
+        return { success: false, error: error.message || 'ไม่สามารถบันทึกข้อมูลเวลาเรียนได้' }
     }
 }

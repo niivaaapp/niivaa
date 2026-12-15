@@ -3,8 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { 
-  ArrowLeft,Calculator, Save, Loader2, BookOpen, Wand2, RefreshCw, CheckCircle2,
+import {
+  ArrowLeft, Calculator, Save, Loader2, BookOpen, Wand2, RefreshCw, CheckCircle2, CalendarCheck,
   ChevronDown, ChevronUp, Info, Building, HelpCircle, X, LayoutTemplate,
   Home, FileSpreadsheet
 } from 'lucide-react';
@@ -19,14 +19,14 @@ interface StudentEval {
   id: string;
   studentId: string;
   name: string;
-  totalScore: number; 
+  totalScore: number;
   evals: Evaluations;
 }
 
 export default function EvaluationGradebookPage() {
   const router = useRouter();
   const [view, setView] = useState<'lobby' | 'editor'>('lobby');
-  
+
   // States: Lobby
   const [lobbyGradebooks, setLobbyGradebooks] = useState<any[]>([]);
   const [isLobbyLoading, setIsLobbyLoading] = useState(true);
@@ -37,12 +37,36 @@ export default function EvaluationGradebookPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isHeaderExpanded, setIsHeaderExpanded] = useState(true);
   const [isManualOpen, setIsManualOpen] = useState(false);
-  
+
   const [headerInfo, setHeaderInfo] = useState({
     school_name: '', subject_code: '', subject_name: '', teacher_name: '', grade_level: '', room: '', term: ''
   });
 
   const [students, setStudents] = useState<StudentEval[]>([]);
+  function buildBookCompositeKey(gb: any): string {
+  return [
+    String(gb?.subject_code || '').trim(),
+    String(gb?.grade_level || '').trim(),
+    String(gb?.room || '').trim(),
+    String(gb?.term || '').trim()
+  ].join('|');
+}
+
+function isGradebookSessionUnlocked(gb: any): boolean {
+  if (typeof window === 'undefined' || !gb) return false;
+  if (!gb.pin_code) return true;
+  if (gb.id && sessionStorage.getItem(`niivaa_gb_unlocked_${gb.id}`) === '1') return true;
+  const compKey = buildBookCompositeKey(gb);
+  if (compKey !== '|||' && sessionStorage.getItem(`niivaa_gb_key_${compKey}`) === '1') return true;
+  return false;
+}
+
+function markGradebookSessionUnlocked(gb: any) {
+  if (typeof window === 'undefined' || !gb) return;
+  if (gb.id) sessionStorage.setItem(`niivaa_gb_unlocked_${gb.id}`, '1');
+  const compKey = buildBookCompositeKey(gb);
+  if (compKey !== '|||') sessionStorage.setItem(`niivaa_gb_key_${compKey}`, '1');
+}
 
   // 1. โหลดข้อมูล Lobby
   useEffect(() => {
@@ -70,13 +94,13 @@ export default function EvaluationGradebookPage() {
           if (gb) setHeaderInfo(gb);
 
           const { data: stdData } = await supabase.from('student_grades').select('*').eq('gradebook_id', activeGbId).order('order_number', { ascending: true });
-          
+
           if (stdData) {
             const mappedStudents = stdData.map(s => {
               // คำนวณคะแนนรวมจาก Gradebook หลัก (ปพ.5 ส่วน 1) เพื่อใช้เป็นฐาน
               const scoresObj = s.scores || {};
               const calculatedTotal = Object.values(scoresObj).reduce((acc: number, val: any) => acc + (Number(val) || 0), 0);
-              
+
               // ดึงโครงสร้างเก่า ถ้าไม่มีให้สร้าง Array ว่าง
               const defaultEvals = { competency: Array(5).fill(null), literacy: Array(5).fill(null), character: Array(8).fill(null) };
               const currentEvals = s.evaluations || defaultEvals;
@@ -127,18 +151,18 @@ export default function EvaluationGradebookPage() {
 
     setStudents(prev => prev.map(std => {
       const isHigh = std.totalScore >= 65; // เกณฑ์ 65 คะแนน
-      
+
       const generateRandomArray = (length: number, exactNumOfTwos: number) => {
-        const arr = Array(length).fill(3); 
+        const arr = Array(length).fill(3);
         const indices = new Set<number>();
-        while(indices.size < exactNumOfTwos) { indices.add(Math.floor(Math.random() * length)); }
+        while (indices.size < exactNumOfTwos) { indices.add(Math.floor(Math.random() * length)); }
         indices.forEach(idx => arr[idx] = 2);
         return arr;
       };
 
-      const compTwos = isHigh ? Math.floor(Math.random() * 2) : 2; 
-      const litTwos = isHigh ? Math.floor(Math.random() * 2) : 2;  
-      const charTwos = isHigh ? Math.floor(Math.random() * 4) : (Math.random() > 0.5 ? 4 : 5); 
+      const compTwos = isHigh ? Math.floor(Math.random() * 2) : 2;
+      const litTwos = isHigh ? Math.floor(Math.random() * 2) : 2;
+      const charTwos = isHigh ? Math.floor(Math.random() * 4) : (Math.random() > 0.5 ? 4 : 5);
 
       return {
         ...std,
@@ -156,7 +180,7 @@ export default function EvaluationGradebookPage() {
     if (isNaN(numValue)) numValue = null;
     else if (numValue > 3) numValue = 3;
     else if (numValue < 0) numValue = 0;
-    
+
     setStudents(prev => prev.map(std => {
       if (std.id !== studentId) return std;
       const newEvals = { ...std.evals };
@@ -176,16 +200,16 @@ export default function EvaluationGradebookPage() {
     try {
       // ใช้ Promise.all() และ .update() เพื่ออัปเดตเฉพาะคอลัมน์ evaluations 
       // วิธีนี้จะแก้ปัญหา NOT NULL ของ student_code และป้องกันไม่ให้คะแนนสอบหน้าแรกหาย
-      const updatePromises = students.map(std => 
+      const updatePromises = students.map(std =>
         supabase
           .from('student_grades')
           .update({ evaluations: std.evals })
           .eq('id', std.id)
       );
-      
+
       // สั่งรันการอัปเดตพร้อมกันทุกคน
       await Promise.all(updatePromises);
-      
+
       alert("บันทึกผลการประเมินคุณลักษณะและสมรรถนะสำเร็จ!");
     } catch (e: any) {
       alert("Error: " + e.message);
@@ -206,24 +230,24 @@ export default function EvaluationGradebookPage() {
 
         <div className="w-full max-w-5xl z-10 animate-in fade-in slide-in-from-bottom-8 duration-700">
           <div className="text-center mb-12">
-            <div className="flex justify-center mb-4"><div className="bg-slate-900/80 p-4 rounded-3xl border border-white/10 shadow-2xl backdrop-blur-md"><img src="/niivaa_smartexam_logo.png" alt="NiiVaa" className="h-12 object-contain" onError={(e) => e.currentTarget.style.display='none'} /></div></div>
+            <div className="flex justify-center mb-4"><div className="bg-slate-900/80 p-4 rounded-3xl border border-white/10 shadow-2xl backdrop-blur-md"><img src="/niivaa_smartexam_logo.png" alt="NiiVaa" className="h-12 object-contain" onError={(e) => e.currentTarget.style.display = 'none'} /></div></div>
             <h1 className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-300 mb-2">ระบบประเมิน ปพ.5 (ส่วนที่ 2)</h1>
             <p className="text-gray-400">เลือกรายวิชาเพื่อทำการประเมินสมรรถนะ อ่านคิดวิเคราะห์ และคุณลักษณะอันพึงประสงค์</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {isLobbyLoading ? <div className="col-span-1 md:col-span-3 flex items-center justify-center text-gray-500 py-10"><Loader2 className="animate-spin mr-2"/> กำลังโหลดรายวิชา...</div> : lobbyGradebooks.map(gb => (
-                <div key={gb.id} onClick={() => { setActiveGbId(gb.id); setView('editor'); }} className="bg-slate-900 border border-white/10 hover:border-emerald-500/50 rounded-3xl p-6 cursor-pointer transition-all hover:-translate-y-1 hover:shadow-2xl hover:shadow-emerald-500/20 group relative overflow-hidden">
-                  <div className="flex justify-between items-start mb-4"><div className="bg-white/5 text-gray-300 px-3 py-1 rounded-lg text-xs font-mono font-bold tracking-widest">{gb.subject_code || 'N/A'}</div></div>
-                  <h3 className="text-xl font-bold text-white mb-1 truncate group-hover:text-emerald-400 transition-colors">{gb.subject_name || 'วิชาที่ยังไม่ตั้งชื่อ'}</h3>
-                  <div className="text-sm text-gray-400 flex items-center gap-2 mb-4"><BookOpen size={14}/> {gb.grade_level} {gb.room ? `ห้อง ${gb.room}` : ''}</div>
-                  <div className="pt-4 border-t border-white/5 text-xs text-gray-500 flex justify-between"><span>{gb.term ? `เทอม ${gb.term}` : '-'}</span><span>{gb.teacher_name}</span></div>
-                </div>
+            {isLobbyLoading ? <div className="col-span-1 md:col-span-3 flex items-center justify-center text-gray-500 py-10"><Loader2 className="animate-spin mr-2" /> กำลังโหลดรายวิชา...</div> : lobbyGradebooks.map(gb => (
+              <div key={gb.id} onClick={() => { setActiveGbId(gb.id); setView('editor'); }} className="bg-slate-900 border border-white/10 hover:border-emerald-500/50 rounded-3xl p-6 cursor-pointer transition-all hover:-translate-y-1 hover:shadow-2xl hover:shadow-emerald-500/20 group relative overflow-hidden">
+                <div className="flex justify-between items-start mb-4"><div className="bg-white/5 text-gray-300 px-3 py-1 rounded-lg text-xs font-mono font-bold tracking-widest">{gb.subject_code || 'N/A'}</div></div>
+                <h3 className="text-xl font-bold text-white mb-1 truncate group-hover:text-emerald-400 transition-colors">{gb.subject_name || 'วิชาที่ยังไม่ตั้งชื่อ'}</h3>
+                <div className="text-sm text-gray-400 flex items-center gap-2 mb-4"><BookOpen size={14} /> {gb.grade_level} {gb.room ? `ห้อง ${gb.room}` : ''}</div>
+                <div className="pt-4 border-t border-white/5 text-xs text-gray-500 flex justify-between"><span>{gb.term ? `เทอม ${gb.term}` : '-'}</span><span>{gb.teacher_name}</span></div>
+              </div>
             ))}
           </div>
           <div className="mt-10 flex justify-center gap-4">
-             <button onClick={() => router.push('/smart-exam-dashboard')} className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold flex items-center gap-2 transition-colors"><Home size={18}/> กลับหน้า Dashboard</button>
-             <button onClick={() => router.push('/smartexam/gradebook')} className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold flex items-center gap-2 transition-colors"><FileSpreadsheet size={18}/> ไปยัง ปพ.5 (ส่วนคะแนน)</button>
+            <button onClick={() => router.push('/smart-exam-dashboard')} className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold flex items-center gap-2 transition-colors"><Home size={18} /> กลับหน้า Dashboard</button>
+            <button onClick={() => router.push('/smartexam/gradebook')} className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold flex items-center gap-2 transition-colors"><FileSpreadsheet size={18} /> ไปยัง ปพ.5 (ส่วนคะแนน)</button>
           </div>
         </div>
       </div>
@@ -237,7 +261,7 @@ export default function EvaluationGradebookPage() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#020617] via-[#0f172a] to-[#020617] text-white pb-32 font-sans overflow-x-hidden">
-      
+
       <style>{`
         .vertical-text { writing-mode: vertical-rl; transform: rotate(180deg); text-align: right; padding: 8px 4px; }
         .hide-arrows::-webkit-inner-spin-button, .hide-arrows::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -252,11 +276,21 @@ export default function EvaluationGradebookPage() {
             <h1 className="text-lg font-bold flex items-center gap-2"><BookOpen className="text-emerald-500" /> ระบบประเมิน ปพ.5 (ส่วนที่ 2)</h1>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              onClick={() => {
+                if (!activeGbId) return alert('กรุณากด "บันทึก" สมุด ปพ.5 เล่มนี้ก่อน');
+                markGradebookSessionUnlocked({ id: activeGbId, ...headerInfo });
+                router.push(`/smartexam/gradebook-attendance?gbId=${activeGbId}`);
+              }}
+              className="px-3.5 py-2 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-400/40 rounded-xl flex items-center gap-1.5 text-xs font-bold transition"
+            >
+              <CalendarCheck size={15} /> <span>บันทึกเวลาเรียน</span>
+            </button>
             <button onClick={() => router.push('/smartexam/gradebook')} className="hidden md:flex px-4 py-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border border-blue-500/20 rounded-xl items-center gap-2 text-sm font-bold transition-colors">
               <FileSpreadsheet size={16} /> ปพ.5 (คะแนน)
             </button>
             <button onClick={handleSaveToDatabase} disabled={isSaving} className="px-6 py-2 bg-emerald-500 text-black hover:bg-emerald-400 rounded-xl flex items-center gap-2 text-sm font-black transition-all shadow-lg shadow-emerald-500/20">
-              {isSaving ? <Loader2 size={16} className="animate-spin"/> : <Save size={16} />} บันทึกข้อมูล
+              {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} บันทึกข้อมูล
             </button>
             <div className="w-px h-8 bg-white/10 mx-2 hidden md:block"></div>
             <img src="/niivaa_smartexam_logo.png" alt="NiiVaa Logo" className="h-8 object-contain hidden md:block" onError={(e) => e.currentTarget.style.display = 'none'} />
@@ -265,20 +299,20 @@ export default function EvaluationGradebookPage() {
       </nav>
 
       <main className="max-w-[1400px] mx-auto px-4 mt-6 space-y-4">
-        
+
         {/* Toggle Head (Info & Legend) */}
         <div className="flex justify-between items-center bg-slate-900 border border-white/10 rounded-2xl px-6 py-3 cursor-pointer hover:bg-slate-800 transition-colors shadow-lg" onClick={() => setIsHeaderExpanded(!isHeaderExpanded)}>
-          <div className="flex items-center gap-3 text-emerald-500 font-bold"><Building size={20}/> ข้อมูลรายวิชา และ เกณฑ์การประเมิน (คลิกเพื่อพับ/กาง)</div>
+          <div className="flex items-center gap-3 text-emerald-500 font-bold"><Building size={20} /> ข้อมูลรายวิชา และ เกณฑ์การประเมิน (คลิกเพื่อพับ/กาง)</div>
           <div className="flex items-center gap-4">
-             <button onClick={(e) => { e.stopPropagation(); setIsManualOpen(true); }} className="text-blue-400 text-sm font-bold flex items-center gap-1 hover:text-blue-300"><HelpCircle size={16}/> คู่มือ</button>
-             <button className="text-gray-400">{isHeaderExpanded ? <ChevronUp size={24} /> : <ChevronDown size={24} />}</button>
+            <button onClick={(e) => { e.stopPropagation(); setIsManualOpen(true); }} className="text-blue-400 text-sm font-bold flex items-center gap-1 hover:text-blue-300"><HelpCircle size={16} /> คู่มือ</button>
+            <button className="text-gray-400">{isHeaderExpanded ? <ChevronUp size={24} /> : <ChevronDown size={24} />}</button>
           </div>
         </div>
 
         {/* Collapsible Info Section */}
         <div className={`transition-all duration-300 origin-top ${isHeaderExpanded ? 'block animate-in fade-in' : 'hidden'}`}>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            
+
             {/* กล่องข้อมูลวิชา */}
             <div className="bg-slate-900 border border-white/10 rounded-2xl p-5 shadow-lg">
               <h3 className="font-bold text-gray-300 mb-3 border-b border-white/5 pb-2">ข้อมูลรายวิชา</h3>
@@ -293,7 +327,7 @@ export default function EvaluationGradebookPage() {
 
             {/* กล่องคำอธิบาย 1 */}
             <div className="bg-blue-500/5 border border-blue-500/20 rounded-2xl p-5 shadow-lg">
-              <h3 className="font-bold text-blue-400 mb-3 border-b border-blue-500/10 pb-2 flex items-center gap-2"><Info size={16}/> สมรรถนะสำคัญ</h3>
+              <h3 className="font-bold text-blue-400 mb-3 border-b border-blue-500/10 pb-2 flex items-center gap-2"><Info size={16} /> สมรรถนะสำคัญ</h3>
               <div className="space-y-2 text-sm text-gray-300">
                 <div className="flex items-center gap-2"><span className="w-6 h-6 rounded bg-slate-950 flex items-center justify-center text-blue-400 font-bold border border-blue-500/30">3</span> ดีมาก (ดีเยี่ยม)</div>
                 <div className="flex items-center gap-2"><span className="w-6 h-6 rounded bg-slate-950 flex items-center justify-center text-blue-400 font-bold border border-blue-500/30">2</span> ดี</div>
@@ -304,7 +338,7 @@ export default function EvaluationGradebookPage() {
 
             {/* กล่องคำอธิบาย 2 */}
             <div className="bg-amber-500/5 border border-amber-500/20 rounded-2xl p-5 shadow-lg">
-              <h3 className="font-bold text-amber-500 mb-3 border-b border-amber-500/10 pb-2 flex items-center gap-2"><Info size={16}/> อ่านคิดวิเคราะห์ฯ / คุณลักษณะฯ</h3>
+              <h3 className="font-bold text-amber-500 mb-3 border-b border-amber-500/10 pb-2 flex items-center gap-2"><Info size={16} /> อ่านคิดวิเคราะห์ฯ / คุณลักษณะฯ</h3>
               <div className="space-y-2 text-sm text-gray-300">
                 <div className="flex items-center gap-2"><span className="w-6 h-6 rounded bg-slate-950 flex items-center justify-center text-amber-500 font-bold border border-amber-500/30">3</span> ดีเยี่ยม</div>
                 <div className="flex items-center gap-2"><span className="w-6 h-6 rounded bg-slate-950 flex items-center justify-center text-amber-500 font-bold border border-amber-500/30">2</span> ดี</div>
@@ -320,10 +354,10 @@ export default function EvaluationGradebookPage() {
         <div className="flex flex-col md:flex-row justify-end items-center gap-4 py-2">
           <div className="flex gap-3 w-full md:w-auto">
             <button onClick={handleClearData} className="flex-1 md:flex-none px-4 py-2 bg-slate-800 text-gray-300 hover:bg-slate-700 hover:text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors">
-              <RefreshCw size={16}/> ล้างข้อมูล
+              <RefreshCw size={16} /> ล้างข้อมูล
             </button>
             <button onClick={handleAutoRandomize} className="flex-1 md:flex-none px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all hover:scale-105 shadow-lg shadow-emerald-500/20">
-              <Wand2 size={16}/> สุ่มเติมอัตโนมัติ (อิงฐาน 100 คะแนน)
+              <Wand2 size={16} /> สุ่มเติมอัตโนมัติ (อิงฐาน 100 คะแนน)
             </button>
           </div>
         </div>
@@ -342,7 +376,7 @@ export default function EvaluationGradebookPage() {
                   <th rowSpan={2} className="border border-gray-300 p-2 w-10 sticky left-0 bg-gray-200 z-10 vertical-text h-32">เลขที่</th>
                   <th rowSpan={2} className="border border-gray-300 p-2 w-16 sticky left-[40px] bg-gray-200 z-10 vertical-text h-32">เลขประจำตัว</th>
                   <th rowSpan={2} className="border border-gray-300 p-2 w-48 sticky left-[104px] bg-gray-200 z-10 text-center">ชื่อ - สกุล</th>
-                  
+
                   <th colSpan={7} className="border border-gray-300 p-2 bg-blue-50/50">สมรรถนะ</th>
                   <th colSpan={7} className="border border-gray-300 p-2 bg-amber-50/50">อ่านคิดเขียนวิเคราะห์</th>
                   <th colSpan={10} className="border border-gray-300 p-2 bg-emerald-50/50">คุณลักษณะที่พึงประสงค์</th>
@@ -356,9 +390,9 @@ export default function EvaluationGradebookPage() {
 
                 <tr className="bg-gray-100 text-[14px] text-center font-mono font-bold">
                   <th colSpan={3} className="border border-gray-300 p-1 text-right pr-4 text-gray-500">คะแนนเต็ม</th>
-                  {Array(5).fill(3).map((_,i) => <th key={`c_m_${i}`} className="border border-gray-300 p-1 text-gray-500">3</th>)}<th className="border border-gray-300 p-1 text-blue-600">15</th><th className="border border-gray-300 p-1 text-blue-700 text-lg">3</th>
-                  {Array(5).fill(3).map((_,i) => <th key={`l_m_${i}`} className="border border-gray-300 p-1 text-gray-500">3</th>)}<th className="border border-gray-300 p-1 text-amber-600">15</th><th className="border border-gray-300 p-1 text-amber-700 text-lg">3</th>
-                  {Array(8).fill(3).map((_,i) => <th key={`ch_m_${i}`} className="border border-gray-300 p-1 text-gray-500">3</th>)}<th className="border border-gray-300 p-1 text-emerald-600">24</th><th className="border border-gray-300 p-1 text-emerald-700 text-lg">3</th>
+                  {Array(5).fill(3).map((_, i) => <th key={`c_m_${i}`} className="border border-gray-300 p-1 text-gray-500">3</th>)}<th className="border border-gray-300 p-1 text-blue-600">15</th><th className="border border-gray-300 p-1 text-blue-700 text-lg">3</th>
+                  {Array(5).fill(3).map((_, i) => <th key={`l_m_${i}`} className="border border-gray-300 p-1 text-gray-500">3</th>)}<th className="border border-gray-300 p-1 text-amber-600">15</th><th className="border border-gray-300 p-1 text-amber-700 text-lg">3</th>
+                  {Array(8).fill(3).map((_, i) => <th key={`ch_m_${i}`} className="border border-gray-300 p-1 text-gray-500">3</th>)}<th className="border border-gray-300 p-1 text-emerald-600">24</th><th className="border border-gray-300 p-1 text-emerald-700 text-lg">3</th>
                 </tr>
               </thead>
 
@@ -414,31 +448,31 @@ export default function EvaluationGradebookPage() {
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity" onClick={() => setIsManualOpen(false)}></div>
           <div className="relative w-full max-w-md bg-[#0f172a] h-full border-l border-white/10 shadow-2xl animate-in slide-in-from-right duration-300 flex flex-col">
             <div className="p-6 border-b border-white/10 flex justify-between items-center bg-slate-950/80">
-              <h2 className="text-xl font-bold text-emerald-400 flex items-center gap-2"><BookOpen size={20}/> คู่มือใช้งาน ปพ.5 (ส่วนที่ 2)</h2>
-              <button onClick={() => setIsManualOpen(false)} className="text-gray-400 hover:text-white bg-white/5 p-2 rounded-full hover:bg-white/10"><X size={18}/></button>
+              <h2 className="text-xl font-bold text-emerald-400 flex items-center gap-2"><BookOpen size={20} /> คู่มือใช้งาน ปพ.5 (ส่วนที่ 2)</h2>
+              <button onClick={() => setIsManualOpen(false)} className="text-gray-400 hover:text-white bg-white/5 p-2 rounded-full hover:bg-white/10"><X size={18} /></button>
             </div>
             <div className="p-6 overflow-y-auto flex-1 space-y-6 text-sm text-gray-300 scrollbar-hide">
               <div className="bg-blue-500/10 border border-blue-500/20 rounded-2xl p-4">
-                <h3 className="text-blue-400 font-bold flex items-center gap-2 mb-2 text-base"><LayoutTemplate size={18}/> โครงสร้างการประเมิน</h3>
+                <h3 className="text-blue-400 font-bold flex items-center gap-2 mb-2 text-base"><LayoutTemplate size={18} /> โครงสร้างการประเมิน</h3>
                 <p className="leading-relaxed">ตารางนี้เชื่อมโยงรายชื่อนักเรียนจาก ปพ.5 (ส่วนคะแนน) อัตโนมัติ ใช้สำหรับประเมินความสามารถที่ไม่ได้อยู่ในรูปของคะแนนดิบ โดยประเมินเป็นระดับ 0-3</p>
               </div>
               <div className="space-y-4">
                 <div className="flex gap-4 items-start">
-                  <div className="bg-emerald-500/20 text-emerald-500 p-2 rounded-lg shrink-0 mt-1"><Wand2 size={16}/></div>
+                  <div className="bg-emerald-500/20 text-emerald-500 p-2 rounded-lg shrink-0 mt-1"><Wand2 size={16} /></div>
                   <div>
                     <h4 className="font-bold text-white mb-1">การสุ่มเติมคะแนนอิงฐาน 100</h4>
                     <p className="text-gray-400 leading-relaxed">คลิกปุ่ม <b>"สุ่มเติมอัตโนมัติ"</b> ระบบจะเช็ก <span className="text-amber-400">ฐานคะแนนเต็ม 100</span> ของเด็กแต่ละคน หากได้มากกว่า 65 คะแนน ระบบจะสุ่มระดับ 3 ให้เป็นส่วนใหญ่ หากต่ำกว่า จะแทรกระดับ 2 ให้มากขึ้น</p>
                   </div>
                 </div>
                 <div className="flex gap-4 items-start">
-                  <div className="bg-amber-500/20 text-amber-500 p-2 rounded-lg shrink-0 mt-1"><Calculator size={16}/></div>
+                  <div className="bg-amber-500/20 text-amber-500 p-2 rounded-lg shrink-0 mt-1"><Calculator size={16} /></div>
                   <div>
                     <h4 className="font-bold text-white mb-1">สถิติ ฐานนิยม (Mode)</h4>
                     <p className="text-gray-400 leading-relaxed">ในช่องสรุปผลการประเมิน ระบบไม่ได้ใช้ค่าเฉลี่ย แต่ใช้ค่า <b>"ฐานนิยม"</b> (ระดับคะแนนที่เด็กได้บ่อยที่สุดในหมวดนั้น) หากความถี่เท่ากัน ระบบจะเลือกค่าที่สูงกว่าเป็นตัวสรุป</p>
                   </div>
                 </div>
                 <div className="flex gap-4 items-start">
-                  <div className="bg-blue-500/20 text-blue-400 p-2 rounded-lg shrink-0 mt-1"><Save size={16}/></div>
+                  <div className="bg-blue-500/20 text-blue-400 p-2 rounded-lg shrink-0 mt-1"><Save size={16} /></div>
                   <div>
                     <h4 className="font-bold text-white mb-1">การบันทึกข้อมูล</h4>
                     <p className="text-gray-400 leading-relaxed">ข้อมูลที่ประเมินจะถูกแพ็กเป็น JSON บันทึกลงฐานข้อมูลเดียวกับคะแนนของนักเรียนคนนั้น ทำให้ข้อมูลไม่สูญหายและนำไปใช้ออกรายงาน สพฐ. ได้ทันที</p>

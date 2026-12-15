@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import * as XLSX from 'xlsx';
 import {
-  FileSpreadsheet, Search, Save, Loader2, BookOpen,
+  FileSpreadsheet, Search, Save, Loader2, BookOpen,CalendarCheck,
   Building, PlusCircle, HelpCircle, X, CheckCircle2,
   ClipboardPaste, CloudDownload, Calculator, AlertCircle,
   ChevronUp, ChevronDown, Lock, Unlock, Plus, FolderOpen, Key, Dices,
@@ -818,15 +818,15 @@ function GradebookContent() {
   const renderIdentityBanner = () => (
     <div
       className={`rounded-2xl px-4 py-2.5 border flex flex-wrap items-center justify-between gap-3 transition-all no-print ${isSchoolMember
-          ? 'bg-gradient-to-r from-[#002B49] via-[#0B1F38] to-[#06373A] border-teal-400/50 shadow-[0_0_20px_rgba(20,184,166,0.16)]'
-          : 'bg-gradient-to-r from-[#0f172a] via-[#131f38] to-[#1e293b] border-sky-400/40 shadow-[0_0_20px_rgba(56,189,248,0.12)]'
+        ? 'bg-gradient-to-r from-[#002B49] via-[#0B1F38] to-[#06373A] border-teal-400/50 shadow-[0_0_20px_rgba(20,184,166,0.16)]'
+        : 'bg-gradient-to-r from-[#0f172a] via-[#131f38] to-[#1e293b] border-sky-400/40 shadow-[0_0_20px_rgba(56,189,248,0.12)]'
         }`}
     >
       <div className="flex items-center gap-3.5 min-w-0">
         <div
           className={`px-2.5 py-1.5 rounded-xl border shrink-0 flex items-center justify-center ${isSchoolMember
-              ? 'bg-[#071324]/90 border-teal-400/40'
-              : 'bg-slate-950/90 border-sky-400/30'
+            ? 'bg-[#071324]/90 border-teal-400/40'
+            : 'bg-slate-950/90 border-sky-400/30'
             }`}
         >
           <img
@@ -840,8 +840,8 @@ function GradebookContent() {
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 ${isSchoolMember
-                  ? 'bg-emerald-500/15 border-emerald-400/50 text-[#98FB98]'
-                  : 'bg-sky-500/15 border-sky-400/50 text-sky-300'
+                ? 'bg-emerald-500/15 border-emerald-400/50 text-[#98FB98]'
+                : 'bg-sky-500/15 border-sky-400/50 text-sky-300'
                 }`}
             >
               {isSchoolMember ? (
@@ -915,8 +915,8 @@ function GradebookContent() {
     return (
       <div
         className={`min-h-screen text-white flex flex-col items-center justify-center p-6 relative overflow-hidden ${isSchoolMember
-            ? 'bg-gradient-to-br from-[#060E1E] via-[#0B1E36] to-[#061822]'
-            : 'bg-gradient-to-br from-[#020617] via-[#0f172a] to-[#020617]'
+          ? 'bg-gradient-to-br from-[#060E1E] via-[#0B1E36] to-[#061822]'
+          : 'bg-gradient-to-br from-[#020617] via-[#0f172a] to-[#020617]'
           }`}
       >
         <div className="w-full max-w-5xl z-10 space-y-6">
@@ -925,8 +925,8 @@ function GradebookContent() {
           <div className="text-center pt-2">
             <h1
               className={`text-3xl md:text-4xl font-black text-transparent bg-clip-text mb-2 ${isSchoolMember
-                  ? 'bg-gradient-to-r from-[#98FB98] via-teal-300 to-amber-300'
-                  : 'bg-gradient-to-r from-amber-400 to-sky-300'
+                ? 'bg-gradient-to-r from-[#98FB98] via-teal-300 to-amber-300'
+                : 'bg-gradient-to-r from-amber-400 to-sky-300'
                 }`}
             >
               สมุดบันทึกผลการเรียน ปพ.5 (ส่วนที่ 1)
@@ -938,14 +938,14 @@ function GradebookContent() {
             <div
               onClick={() => setNewModal({ isOpen: true, pin: '', confirmPin: '', error: '' })}
               className={`rounded-3xl p-8 flex flex-col items-center justify-center gap-4 cursor-pointer transition-all group min-h-[210px] border-2 border-dashed ${isSchoolMember
-                  ? 'bg-[#0B192E]/70 hover:bg-[#0F2442] border-teal-500/40 hover:border-[#98FB98]'
-                  : 'bg-slate-900/50 hover:bg-slate-800/80 border-sky-500/30 hover:border-sky-400'
+                ? 'bg-[#0B192E]/70 hover:bg-[#0F2442] border-teal-500/40 hover:border-[#98FB98]'
+                : 'bg-slate-900/50 hover:bg-slate-800/80 border-sky-500/30 hover:border-sky-400'
                 }`}
             >
               <div
                 className={`p-4 rounded-full transition-all group-hover:scale-110 ${isSchoolMember
-                    ? 'bg-teal-500/15 text-[#98FB98] group-hover:bg-teal-600 group-hover:text-white'
-                    : 'bg-sky-500/15 text-sky-400 group-hover:bg-sky-600 group-hover:text-white'
+                  ? 'bg-teal-500/15 text-[#98FB98] group-hover:bg-teal-600 group-hover:text-white'
+                  : 'bg-sky-500/15 text-sky-400 group-hover:bg-sky-600 group-hover:text-white'
                   }`}
               >
                 <Plus size={32} />
@@ -967,8 +967,8 @@ function GradebookContent() {
                     key={gb.id}
                     onClick={() => handleSelectLobbyBook(gb)}
                     className={`rounded-3xl p-6 cursor-pointer transition-all hover:-translate-y-1 hover:shadow-2xl group relative overflow-hidden border ${isSchoolMember
-                        ? 'bg-[#0B192E] border-teal-500/30 hover:border-[#98FB98]/70'
-                        : 'bg-slate-900 border-white/10 hover:border-sky-400/50'
+                      ? 'bg-[#0B192E] border-teal-500/30 hover:border-[#98FB98]/70'
+                      : 'bg-slate-900 border-white/10 hover:border-sky-400/50'
                       }`}
                   >
                     <div className="flex justify-between items-start mb-4">
@@ -1220,8 +1220,8 @@ function GradebookContent() {
   return (
     <div
       className={`min-h-screen text-white pb-32 font-sans overflow-x-hidden ${isSchoolMember
-          ? 'bg-gradient-to-b from-[#060E1E] via-[#0B1B32] to-[#060E1E]'
-          : 'bg-gradient-to-b from-[#020617] via-[#0f172a] to-[#020617]'
+        ? 'bg-gradient-to-b from-[#060E1E] via-[#0B1B32] to-[#060E1E]'
+        : 'bg-gradient-to-b from-[#020617] via-[#0f172a] to-[#020617]'
         }`}
     >
       {/* พิมพ์ PDF CSS */}
@@ -1254,8 +1254,8 @@ function GradebookContent() {
       {/* NAVBAR (แยกโทนสีตามสถานะ SmartSchool vs ผู้ใช้อิสระ) */}
       <nav
         className={`w-full border-b backdrop-blur-md sticky top-0 z-40 no-print ${isSchoolMember
-            ? 'border-teal-500/30 bg-[#061224]/90'
-            : 'border-white/10 bg-slate-950/90'
+          ? 'border-teal-500/30 bg-[#061224]/90'
+          : 'border-white/10 bg-slate-950/90'
           }`}
       >
         <div className="max-w-[1480px] mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-3">
@@ -1275,6 +1275,16 @@ function GradebookContent() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                if (!activeGbId) return alert('กรุณากด "บันทึก" สมุด ปพ.5 เล่มนี้ก่อน');
+                markGradebookSessionUnlocked({ id: activeGbId, ...headerInfo });
+                router.push(`/smartexam/gradebook-attendance?gbId=${activeGbId}`);
+              }}
+              className="px-3.5 py-2 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-400/40 rounded-xl flex items-center gap-1.5 text-xs font-bold transition"
+            >
+              <CalendarCheck size={15} /> <span>บันทึกเวลาเรียน</span>
+            </button>
             <button
               onClick={() => setIsPrintModalOpen(true)}
               className="px-3 py-2 bg-white/5 hover:bg-white/10 text-gray-200 rounded-xl flex items-center gap-1.5 text-xs font-bold border border-white/10 transition"
@@ -1325,8 +1335,8 @@ function GradebookContent() {
         {/* Toggle Head ตั้งค่าหน้าปก ปพ.5 */}
         <div
           className={`flex justify-between items-center rounded-2xl px-5 py-3 cursor-pointer transition-colors shadow-lg no-print border ${isSchoolMember
-              ? 'bg-[#0B192E] border-teal-500/35 hover:bg-[#0F2340]'
-              : 'bg-slate-900 border-white/10 hover:bg-slate-800'
+            ? 'bg-[#0B192E] border-teal-500/35 hover:bg-[#0F2340]'
+            : 'bg-slate-900 border-white/10 hover:bg-slate-800'
             }`}
           onClick={() => setIsHeaderExpanded(!isHeaderExpanded)}
         >
@@ -1355,8 +1365,8 @@ function GradebookContent() {
         <div className={`space-y-4 transition-all duration-300 no-print ${isHeaderExpanded ? 'block' : 'hidden'}`}>
           <div
             className={`rounded-3xl p-5 shadow-lg border ${isSchoolMember
-                ? 'bg-[#0B192E] border-teal-500/30'
-                : 'bg-slate-900 border-white/10'
+              ? 'bg-[#0B192E] border-teal-500/30'
+              : 'bg-slate-900 border-white/10'
               }`}
           >
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
@@ -1499,8 +1509,8 @@ function GradebookContent() {
         {/* แถบควบคุมการพับ/แสดงกลุ่มคะแนน และรีเซ็ตความกว้างคอลัมน์ */}
         <div
           className={`rounded-2xl px-4 py-2.5 border flex flex-wrap items-center justify-between gap-3 text-xs no-print ${isSchoolMember
-              ? 'bg-[#0B192E]/90 border-teal-500/35'
-              : 'bg-slate-900/90 border-white/10'
+            ? 'bg-[#0B192E]/90 border-teal-500/35'
+            : 'bg-slate-900/90 border-white/10'
             }`}
         >
           <div className="flex flex-wrap items-center gap-2">
@@ -1513,8 +1523,8 @@ function GradebookContent() {
                   type="button"
                   onClick={() => setCollapsedSections(p => ({ ...p, [sec.key]: !p[sec.key] }))}
                   className={`px-2.5 py-1 rounded-lg border font-bold inline-flex items-center gap-1 transition ${isCollapsed
-                      ? 'bg-slate-800 border-gray-600 text-gray-400 hover:text-white'
-                      : 'bg-teal-950/80 border-teal-400/50 text-[#98FB98]'
+                    ? 'bg-slate-800 border-gray-600 text-gray-400 hover:text-white'
+                    : 'bg-teal-950/80 border-teal-400/50 text-[#98FB98]'
                     }`}
                 >
                   {isCollapsed ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -1594,7 +1604,7 @@ function GradebookContent() {
                     </div>
                   </th>
 
-                 {/* กลุ่มที่ 3 (อิสระ): เลขประจำตัว (ลดขั้นต่ำเหลือ 28px) */}
+                  {/* กลุ่มที่ 3 (อิสระ): เลขประจำตัว (ลดขั้นต่ำเหลือ 28px) */}
                   <th
                     rowSpan={3}
                     style={{
