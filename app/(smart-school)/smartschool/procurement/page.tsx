@@ -38,11 +38,13 @@ export default function ProcurementWor119HubPage() {
             setErrorMsg('')
             try {
                 // ดึงคำขอของโรงเรียน (กรองตามสิทธิ์ RLS ของผู้ที่ล็อกอิน)
+                // ใน loadRequests(): ดึงคำขอเฉพาะกลุ่มที่เข้ากระบวนการจัดซื้อจัดจ้าง (หรือดึงทั้งหมดแล้วกรองฝั่งหน้าเว็บ)
                 const { data: reqs, error: reqError } = await supabase
                     .schema('core')
                     .from('activity_requests')
                     .select('*')
-                    .or('procurement_method.eq.WOR119,procurement_method.is.null')
+                    .neq('procurement_method', 'NONE') // ตัดคำขอเบิกจ่ายการเงินอย่างเดียวออกจากคิวพัสดุ
+                    .neq('status', 'DRAFT')            // ซ่อนฉบับร่างที่ยังไม่ส่งเรื่อง (เอาออกได้ถ้าต้องการดูร่างด้วย)
                     .order('created_at', { ascending: false })
 
                 if (reqError) throw reqError

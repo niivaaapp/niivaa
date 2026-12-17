@@ -7,7 +7,7 @@ import { createClient } from '@/utils/supabase/client';
 import RouteGuard from '@/components/RouteGuard';
 import ImportAttendeesModal from '@/components/ImportAttendeesModal';
 import {
-    ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3,
+    ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3, Search,
     Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock,
     Unlock, MonitorPlay, FileText, Share2, Loader2, X, UserPlus,
     Flower2, Camera, Upload, Image as ImageIcon
@@ -240,7 +240,11 @@ function FuneralRolesContent() {
     // Modal เพิ่มผู้ปฏิบัติหน้าที่
     const [activeRoleModal, setActiveRoleModal] = useState<string | null>(null);
     const [assignMode, setAssignMode] = useState<'existing' | 'new'>('new');
-    const [selectedAttendeeId, setSelectedAttendeeId] = useState('');
+    // 🌟 Multi-select & Search สำหรับแท็บ "เลือกจากคลังรายชื่อในงาน"
+    const [selectedAttendeeIds, setSelectedAttendeeIds] = useState<string[]>([]);
+    const [existingSearchTerm, setExistingSearchTerm] = useState('');
+    const [existingFilterMode, setExistingFilterMode] = useState<'all' | 'unassigned' | 'selected'>('all');
+    const [existingDisplayLimit, setExistingDisplayLimit] = useState(60);
     const [isSaving, setIsSaving] = useState(false);
     const [editingAssignment, setEditingAssignment] = useState<RoleAssignment | null>(null);
 
@@ -363,10 +367,94 @@ function FuneralRolesContent() {
         return ROLE_DEFINITIONS.filter(r => r.ceremonies.includes(activeSession.ceremony_type));
     }, [activeSession]);
 
+    const getAttendeeThumbUrl = (att: Attendee): string | null => {
+        const raw = att.global_profiles?.profile_image_url || att.gift_image_url || null;
+        if (!raw || typeof raw !== 'string') return null;
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+        const cleanPath = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
+        return supabase.storage.from('vip-profiles').getPublicUrl(cleanPath).data?.publicUrl || null;
+    };
+
+    // แสดงพรีวิวรูปเฉพาะตอนเลือก 1 คน
     const selectedExistingAttendee = useMemo(
-        () => attendees.find(a => a.id === selectedAttendeeId) || null,
-        [attendees, selectedAttendeeId]
+        () =>
+            selectedAttendeeIds.length === 1
+                ? attendees.find((a) => a.id === selectedAttendeeIds[0]) || null
+                : null,
+        [attendees, selectedAttendeeIds]
     );
+
+    // เก็บ attendee_id ที่มีอยู่ในหมวดนี้ของรอบพิธีปัจจุบันแล้ว (กันเพิ่มซ้ำ)
+    const assignedInActiveRoleSet = useMemo(() => {
+        if (!activeRoleModal) return new Set<string>();
+        return new Set(
+            assignments
+                .filter((a) => a.role_type === activeRoleModal)
+                .map((a) => a.attendee_id)
+        );
+    }, [assignments, activeRoleModal]);
+
+    // Map เก็บลำดับที่ติ๊กเลือก (#1, #2, ...) เพื่อค้นหาแบบ O(1)
+    const selectedOrderMap = useMemo(() => {
+        const map = new Map<string, number>();
+        selectedAttendeeIds.forEach((id, idx) => map.set(id, idx + 1));
+        return map;
+    }, [selectedAttendeeIds]);
+
+    // กรองรายชื่อจากคลัง (รองรับคำนำหน้า ชื่อ ตำแหน่ง หน่วยงาน เกียรติประวัติ และประเภท)
+    const filteredExistingAttendees = useMemo(() => {
+        const rawKw = existingSearchTerm.trim().toLowerCase();
+        const compactKw = rawKw.replace(/\s+/g, '');
+
+        return attendees.filter((a) => {
+            const isAlreadyAssigned = assignedInActiveRoleSet.has(a.id);
+            const isSelected = selectedOrderMap.has(a.id);
+
+            if (existingFilterMode === 'unassigned' && isAlreadyAssigned) return false;
+            if (existingFilterMode === 'selected' && !isSelected) return false;
+
+            if (!compactKw) return true;
+
+            const haystack = `${a.prefix || ''} ${a.fullname || ''} ${a.position || ''} ${a.organization || ''} ${a.bio_note || ''} ${a.attendee_type || ''}`.toLowerCase();
+            return haystack.includes(rawKw) || haystack.replace(/\s+/g, '').includes(compactKw);
+        });
+    }, [attendees, existingSearchTerm, existingFilterMode, assignedInActiveRoleSet, selectedOrderMap]);
+
+    // เฉพาะรายการที่ผ่านการกรองและยังไม่อยู่ในหมวดนี้ (สำหรับปุ่มเลือกทั้งหมด)
+    const selectableFilteredIds = useMemo(
+        () =>
+            filteredExistingAttendees
+                .filter((a) => !assignedInActiveRoleSet.has(a.id))
+                .map((a) => a.id),
+        [filteredExistingAttendees, assignedInActiveRoleSet]
+    );
+
+    const visibleExistingAttendees = useMemo(
+        () => filteredExistingAttendees.slice(0, existingDisplayLimit),
+        [filteredExistingAttendees, existingDisplayLimit]
+    );
+
+    const allFilteredSelected =
+        selectableFilteredIds.length > 0 &&
+        selectableFilteredIds.every((id) => selectedOrderMap.has(id));
+
+    const toggleSelectAttendee = (id: string) => {
+        if (assignedInActiveRoleSet.has(id)) return;
+        setSelectedAttendeeIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+    };
+
+    const handleToggleSelectAllFiltered = () => {
+        if (allFilteredSelected) {
+            const toRemove = new Set(selectableFilteredIds);
+            setSelectedAttendeeIds((prev) => prev.filter((id) => !toRemove.has(id)));
+        } else {
+            setSelectedAttendeeIds((prev) => Array.from(new Set([...prev, ...selectableFilteredIds])));
+        }
+    };
 
     const getItemImageUrl = (item: RoleAssignment): string | null => {
         return (
@@ -463,7 +551,10 @@ function FuneralRolesContent() {
         setFormNote(''); setFormCashAmount(''); setFormItems('');
         setFormActName(''); setFormPerformers(''); setFormTrainers(''); setFormDirector('');
         setFormWreathStyle(''); setFormImageFile(null); setFormImagePreview(null);
-        setSelectedAttendeeId('');
+        setSelectedAttendeeIds([]);
+        setExistingSearchTerm('');
+        setExistingFilterMode('all');
+        setExistingDisplayLimit(60);
         setEditingAssignment(null);
     };
 
@@ -571,84 +662,136 @@ function FuneralRolesContent() {
             // ==========================================
             // ➕ โหมดเพิ่มใหม่ (CREATE MODE)
             // ==========================================
-            let targetAttendeeId = selectedAttendeeId;
+            // คำนวณเลขลำดับสูงสุดที่มีอยู่ในหมวดนี้
+            const existingInRole = assignments.filter(a => a.role_type === activeRoleModal);
+            const maxSeq = existingInRole.reduce((max, row) => Math.max(max, row.sequence_order || 0), 0);
 
-            if (assignMode === 'new') {
-                const displayName = activeRoleModal === 'performance_group'
-                    ? (formActName.trim() || formOrg.trim() || 'ชุดการแสดง')
-                    : formFullname.trim();
-
-                if (!displayName) {
-                    alert('กรุณากรอกชื่อ-สกุล หรือชื่อชุดการแสดง');
+            // ==========================================
+            // ☑️ โหมดเลือกจากคลังรายชื่อในงาน (รองรับหลายรายชื่อ)
+            // ==========================================
+            if (assignMode === 'existing') {
+                const idsToInsert = selectedAttendeeIds.filter(id => !assignedInActiveRoleSet.has(id));
+                if (idsToInsert.length === 0) {
+                    alert('กรุณาติ๊กเลือกรายชื่ออย่างน้อย 1 ท่าน');
                     setIsSaving(false);
                     return;
                 }
 
-                const attendeeType = activeRoleModal === 'monk_chanting' ? 'monk'
-                    : activeRoleModal === 'co_host_group' ? 'co_host' : 'vip';
+                const rowsToInsert = idsToInsert.map((attId, idx) => {
+                    const attObj = attendees.find(a => a.id === attId);
+                    const existingImg = attObj ? getAttendeeThumbUrl(attObj) : null;
+                    const finalImg = (idsToInsert.length === 1 && uploadedImageUrl)
+                        ? uploadedImageUrl
+                        : existingImg;
 
-                let newProfileId: string | null = null;
-                if (activeRoleModal !== 'performance_group' && user?.id) {
-                    const [fName, ...restName] = displayName.split(/\s+/);
-                    const { data: gp } = await supabase
-                        .from('global_profiles')
-                        .insert([{
-                            user_id: user.id,
-                            person_type: attendeeType === 'monk' ? 'monk' : 'layperson',
-                            prefix: formPrefix.trim(),
-                            first_name: fName,
-                            last_name: restName.join(' ') || null,
-                            position: formPosition.trim(),
-                            organization: formOrg.trim(),
-                            bio_note: formRelation.trim(),
-                            profile_image_url: uploadedImageUrl
-                        }])
-                        .select('id')
-                        .single();
-                    if (gp) newProfileId = gp.id;
-                }
+                    const extra = buildExtraDetails();
+                    if (finalImg) extra.image_url = finalImg;
+                    else delete extra.image_url;
 
-                const { data: newAtt, error: attErr } = await supabase
-                    .from('event_attendees')
-                    .insert([{
+                    if (
+                        (activeRoleModal === 'donation_recipient' || activeRoleModal === 'performance_group') &&
+                        !extra.org_name &&
+                        attObj?.organization
+                    ) {
+                        extra.org_name = attObj.organization;
+                    }
+
+                    return {
                         event_id: eventId,
-                        profile_id: newProfileId,
-                        attendee_type: attendeeType,
-                        prefix: formPrefix.trim(),
-                        fullname: displayName,
-                        position: formPosition.trim(),
-                        organization: formOrg.trim(),
-                        bio_note: formRelation.trim(),
-                        status: 'pending'
-                    }])
-                    .select('*, global_profiles (profile_image_url)')
-                    .single();
+                        session_id: activeSessionId,
+                        attendee_id: attId,
+                        role_type: activeRoleModal,
+                        group_name: formGroupName.trim() || null,
+                        sequence_order: maxSeq + idx + 1,
+                        is_revealed: false,
+                        note: formNote.trim() || null,
+                        extra_details: extra,
+                    };
+                });
 
-                if (attErr || !newAtt) throw attErr;
-                targetAttendeeId = newAtt.id;
-                setAttendees(prev => [newAtt as any, ...prev]);
+                const { error: bulkErr } = await supabase
+                    .from('funeral_role_assignments')
+                    .insert(rowsToInsert);
+
+                if (bulkErr) throw bulkErr;
+
+                resetRoleForm();
+                setActiveRoleModal(null);
+                await fetchAssignments(activeSessionId);
+                return;
             }
 
-            if (!targetAttendeeId) {
-                alert('กรุณาเลือกรายชื่อบุคคล');
+            // ==========================================
+            // ➕ โหมดเพิ่มรายชื่อใหม่ (CREATE NEW)
+            // ==========================================
+            const displayName = activeRoleModal === 'performance_group'
+                ? (formActName.trim() || formOrg.trim() || 'ชุดการแสดง')
+                : formFullname.trim();
+
+            if (!displayName) {
+                alert('กรุณากรอกชื่อ-สกุล หรือชื่อชุดการแสดง');
                 setIsSaving(false);
                 return;
             }
 
-            const existingInRole = assignments.filter(a => a.role_type === activeRoleModal);
-            const nextSeq = existingInRole.length + 1;
+            const attendeeType = activeRoleModal === 'monk_chanting' ? 'monk'
+                : activeRoleModal === 'co_host_group' ? 'co_host' : 'vip';
 
-            await supabase.from('funeral_role_assignments').insert([{
-                event_id: eventId,
-                session_id: activeSessionId,
-                attendee_id: targetAttendeeId,
-                role_type: activeRoleModal,
-                group_name: formGroupName.trim() || null,
-                sequence_order: nextSeq,
-                is_revealed: false,
-                note: formNote.trim() || null,
-                extra_details: buildExtraDetails()
-            }]);
+            let newProfileId: string | null = null;
+            if (activeRoleModal !== 'performance_group' && user?.id) {
+                const [fName, ...restName] = displayName.split(/\s+/);
+                const { data: gp } = await supabase
+                    .from('global_profiles')
+                    .insert([{
+                        user_id: user.id,
+                        person_type: attendeeType === 'monk' ? 'monk' : 'layperson',
+                        prefix: formPrefix.trim(),
+                        first_name: fName,
+                        last_name: restName.join(' ') || null,
+                        position: formPosition.trim(),
+                        organization: formOrg.trim(),
+                        bio_note: formRelation.trim(),
+                        profile_image_url: uploadedImageUrl,
+                    }])
+                    .select('id')
+                    .single();
+                if (gp) newProfileId = gp.id;
+            }
+
+            const { data: newAtt, error: attErr } = await supabase
+                .from('event_attendees')
+                .insert([{
+                    event_id: eventId,
+                    profile_id: newProfileId,
+                    attendee_type: attendeeType,
+                    prefix: formPrefix.trim(),
+                    fullname: displayName,
+                    position: formPosition.trim(),
+                    organization: formOrg.trim(),
+                    bio_note: formRelation.trim(),
+                    status: 'pending',
+                }])
+                .select('*, global_profiles (profile_image_url)')
+                .single();
+
+            if (attErr || !newAtt) throw attErr;
+            setAttendees(prev => [newAtt as any, ...prev]);
+
+            const { error: roleInsertErr } = await supabase
+                .from('funeral_role_assignments')
+                .insert([{
+                    event_id: eventId,
+                    session_id: activeSessionId,
+                    attendee_id: newAtt.id,
+                    role_type: activeRoleModal,
+                    group_name: formGroupName.trim() || null,
+                    sequence_order: maxSeq + 1,
+                    is_revealed: false,
+                    note: formNote.trim() || null,
+                    extra_details: buildExtraDetails(),
+                }]);
+
+            if (roleInsertErr) throw roleInsertErr;
 
             resetRoleForm();
             setActiveRoleModal(null);
@@ -1071,23 +1214,208 @@ function FuneralRolesContent() {
                             </div>
 
                             {assignMode === 'existing' ? (
-                                <div className="space-y-2">
-                                    <label className="text-slate-400 font-bold block">เลือกบุคคลที่มีในระบบ (ดึงรูปและเกียรติประวัติมาอัตโนมัติ)</label>
-                                    <select
-                                        value={selectedAttendeeId}
-                                        onChange={e => setSelectedAttendeeId(e.target.value)}
-                                        className="w-full bg-black border border-white/15 rounded-xl px-3 py-2.5 text-white outline-none focus:border-cyan-400"
-                                    >
-                                        <option value="">-- กรุณาเลือกรายชื่อ --</option>
-                                        {attendees.map(a => (
-                                            <option key={a.id} value={a.id}>
-                                                {a.prefix}{a.fullname} {a.position ? `(${a.position})` : ''} {a.organization ? `- ${a.organization}` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    {selectedExistingAttendee?.bio_note && (
-                                        <div className="p-2.5 bg-amber-950/30 border border-amber-500/30 rounded-xl text-[11px] text-amber-200">
-                                            <strong>เกียรติประวัติ/ความเกี่ยวข้องเดิม:</strong> {selectedExistingAttendee.bio_note}
+                                <div className="space-y-3">
+                                    {/* ช่องค้นหา */}
+                                    <div className="relative">
+                                        <Search size={15} className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                        <input
+                                            type="text"
+                                            value={existingSearchTerm}
+                                            onChange={(e) => {
+                                                setExistingSearchTerm(e.target.value);
+                                                setExistingDisplayLimit(60);
+                                            }}
+                                            placeholder="ค้นหาชื่อ, คำนำหน้า, ตำแหน่ง, หน่วยงาน หรือเกียรติประวัติ..."
+                                            className="w-full bg-black/70 border border-white/15 rounded-xl pl-9 pr-9 py-2.5 text-xs text-white outline-none focus:border-cyan-400"
+                                        />
+                                        {existingSearchTerm && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setExistingSearchTerm('');
+                                                    setExistingDisplayLimit(60);
+                                                }}
+                                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                                                title="ล้างคำค้นหา"
+                                            >
+                                                <X size={14} />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {/* แถบตัวกรอง + เลือกทั้งหมด/ล้างที่เลือก */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1 bg-black/50 p-1 rounded-lg border border-white/10 text-[11px] font-bold">
+                                            {[
+                                                { id: 'all' as const, label: `ทั้งหมด (${attendees.length})` },
+                                                {
+                                                    id: 'unassigned' as const,
+                                                    label: `ยังไม่เพิ่ม (${attendees.filter((a) => !assignedInActiveRoleSet.has(a.id)).length})`,
+                                                },
+                                                { id: 'selected' as const, label: `เลือกไว้ (${selectedAttendeeIds.length})` },
+                                            ].map((tab) => (
+                                                <button
+                                                    key={tab.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setExistingFilterMode(tab.id);
+                                                        setExistingDisplayLimit(60);
+                                                    }}
+                                                    className={`px-2.5 py-1 rounded-md transition-all ${
+                                                        existingFilterMode === tab.id
+                                                            ? 'bg-cyan-600 text-white'
+                                                            : 'text-slate-400 hover:text-white'
+                                                    }`}
+                                                >
+                                                    {tab.label}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        <div className="flex items-center gap-1.5 text-[11px]">
+                                            <button
+                                                type="button"
+                                                disabled={selectableFilteredIds.length === 0}
+                                                onClick={handleToggleSelectAllFiltered}
+                                                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-cyan-300 border border-white/10 rounded-lg font-bold"
+                                            >
+                                                {allFilteredSelected
+                                                    ? `ยกเลิกที่แสดง (${selectableFilteredIds.length})`
+                                                    : `เลือกทั้งหมดตามคำค้น (${selectableFilteredIds.length})`}
+                                            </button>
+                                            {selectedAttendeeIds.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedAttendeeIds([])}
+                                                    className="px-2 py-1 bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-500/30 rounded-lg font-bold"
+                                                >
+                                                    ล้างทั้งหมด
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* แจ้งจำนวนที่พบและที่เลือก */}
+                                    <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+                                        <span>
+                                            พบ {filteredExistingAttendees.length} รายชื่อ
+                                            {existingSearchTerm.trim() ? ` สำหรับ "${existingSearchTerm.trim()}"` : ''}
+                                        </span>
+                                        <span className="font-bold text-emerald-400">
+                                            เลือกแล้ว {selectedAttendeeIds.length} ท่าน
+                                        </span>
+                                    </div>
+
+                                    {/* รายการแบบ Checkbox เลื่อนได้ */}
+                                    <div className="max-h-[300px] overflow-y-auto custom-scrollbar border border-white/10 rounded-xl bg-black/40 divide-y divide-white/5">
+                                        {visibleExistingAttendees.length === 0 ? (
+                                            <div className="py-10 text-center text-xs text-slate-500">
+                                                ไม่พบรายชื่อที่ตรงกับเงื่อนไขการค้นหา
+                                            </div>
+                                        ) : (
+                                            visibleExistingAttendees.map((a) => {
+                                                const isAlreadyAssigned = assignedInActiveRoleSet.has(a.id);
+                                                const selOrder = selectedOrderMap.get(a.id);
+                                                const isChecked = !!selOrder;
+                                                const thumbUrl = getAttendeeThumbUrl(a);
+
+                                                return (
+                                                    <label
+                                                        key={a.id}
+                                                        className={`flex items-start gap-3 p-2.5 transition-colors ${
+                                                            isAlreadyAssigned
+                                                                ? 'opacity-45 cursor-not-allowed bg-black/30'
+                                                                : isChecked
+                                                                    ? 'bg-cyan-950/45 hover:bg-cyan-950/60 cursor-pointer'
+                                                                    : 'hover:bg-white/5 cursor-pointer'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isChecked}
+                                                            disabled={isAlreadyAssigned}
+                                                            onChange={() => toggleSelectAttendee(a.id)}
+                                                            className="mt-2.5 w-4 h-4 accent-cyan-400 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                                                        />
+
+                                                        {thumbUrl ? (
+                                                            <img
+                                                                src={thumbUrl}
+                                                                alt={a.fullname}
+                                                                className="w-10 h-11 rounded-md object-cover border border-white/15 shrink-0 bg-black"
+                                                            />
+                                                        ) : (
+                                                            <div className="w-10 h-11 rounded-md bg-slate-900 border border-white/10 flex items-center justify-center text-slate-600 shrink-0">
+                                                                <ImageIcon size={15} />
+                                                            </div>
+                                                        )}
+
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <span className="text-xs font-bold text-white leading-snug">
+                                                                    {a.prefix}{a.fullname}
+                                                                </span>
+                                                                {isChecked && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-cyan-500 text-black font-mono text-[10px] font-black">
+                                                                        #{selOrder}
+                                                                    </span>
+                                                                )}
+                                                                {isAlreadyAssigned && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                                                        เพิ่มแล้วในหมวดนี้
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {(a.position || a.organization) && (
+                                                                <div className="text-[11px] text-slate-300 truncate mt-0.5">
+                                                                    {a.position}
+                                                                    {a.position && a.organization ? ' • ' : ''}
+                                                                    <span className="text-cyan-400/90">{a.organization}</span>
+                                                                </div>
+                                                            )}
+                                                            {a.bio_note && (
+                                                                <div className="text-[10px] text-amber-200/80 line-clamp-1 mt-0.5">
+                                                                    {a.bio_note}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </label>
+                                                );
+                                            })
+                                        )}
+
+                                        {filteredExistingAttendees.length > existingDisplayLimit && (
+                                            <div className="p-2.5 flex items-center justify-center gap-2 bg-black/50">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setExistingDisplayLimit((prev) => prev + 60)}
+                                                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-[11px] font-bold border border-white/10"
+                                                >
+                                                    แสดงเพิ่มอีก 60 รายชื่อ (เหลือ {filteredExistingAttendees.length - existingDisplayLimit})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setExistingDisplayLimit(filteredExistingAttendees.length)}
+                                                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg text-[11px] font-bold border border-white/10"
+                                                >
+                                                    แสดงทั้งหมด
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {activeRoleModal === 'co_host_group' && (
+                                        <div>
+                                            <label className="text-amber-400 font-bold block mb-1">
+                                                ชื่อคณะเจ้าภาพร่วม (ใช้ร่วมกันกับรายชื่อที่เลือก)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={formGroupName}
+                                                onChange={(e) => setFormGroupName(e.target.value)}
+                                                placeholder="ระบุชื่อคณะ"
+                                                className="w-full bg-black border border-amber-500/40 rounded-xl px-3 py-2 text-white outline-none focus:border-amber-400"
+                                            />
                                         </div>
                                     )}
                                 </div>

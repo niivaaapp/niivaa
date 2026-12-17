@@ -618,8 +618,9 @@ export default function NewActivityRequestForm() {
     }, [hasProcurementPart, procurementMethod, canUseWor119, canUseWor804])
 
     // แท็กด้านการเงินที่ตรวจพบอัตโนมัติจากรายการในตารางที่ 5
-    const autoDetectedFinanceTags = useMemo(() => {
-        const tags = new Set<string>(manualFinanceTags)
+   // แท็กการเงินที่ถูกล็อกตามรายการจริงในตารางที่ 5
+    const systemLockedFinanceTags = useMemo(() => {
+        const tags = new Set<string>()
         nonProcurementExpenses.forEach(exp => {
             if (['ALLOWANCE', 'ACCOMMODATION', 'TRANSPORT'].includes(exp.expense_category)) {
                 tags.add('FIN_TRAVEL')
@@ -630,11 +631,18 @@ export default function NewActivityRequestForm() {
                 else tags.add('FIN_HONORARIUM')
             }
         })
+        return tags
+    }, [nonProcurementExpenses])
+
+    // แท็กด้านการเงินที่ตรวจพบอัตโนมัติจากรายการในตารางที่ 5 + การติ๊กเลือกเอง + การยืมเงิน
+    const autoDetectedFinanceTags = useMemo(() => {
+        const tags = new Set<string>(manualFinanceTags)
+        systemLockedFinanceTags.forEach(t => tags.add(t))
         if (paymentMethod === 'BORROW') {
             tags.add('FIN_ADVANCE_BORROW')
         }
         return Array.from(tags)
-    }, [nonProcurementExpenses, manualFinanceTags, paymentMethod])
+    }, [manualFinanceTags, systemLockedFinanceTags, paymentMethod])
 
     const toggleFinanceTag = (code: string) => {
         setManualFinanceTags(prev =>
@@ -1713,11 +1721,12 @@ export default function NewActivityRequestForm() {
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                 {FINANCE_TAG_OPTIONS.map(tagOpt => {
+                                    const isAutoLocked = systemLockedFinanceTags.has(tagOpt.code)
                                     const isChecked = autoDetectedFinanceTags.includes(tagOpt.code)
                                     return (
                                         <label
                                             key={tagOpt.code}
-                                            className={`p-3 rounded-xl border cursor-pointer flex items-start gap-3 transition ${isChecked
+                                            className={`p-3 rounded-xl border flex items-start gap-3 transition ${isAutoLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'} ${isChecked
                                                     ? 'bg-amber-950/50 border-amber-400/70'
                                                     : 'bg-[#0B1528] border-gray-700 hover:border-amber-500/40'
                                                 }`}
@@ -1725,13 +1734,16 @@ export default function NewActivityRequestForm() {
                                             <input
                                                 type="checkbox"
                                                 checked={isChecked}
+                                                disabled={isAutoLocked}
                                                 onChange={() => {
                                                     if (tagOpt.code === 'FIN_ADVANCE_BORROW') {
-                                                        setPaymentMethod(isChecked ? 'DIRECT' : 'BORROW')
+                                                        setPaymentMethod(!isChecked ? 'BORROW' : 'DIRECT')
+                                                        setManualFinanceTags(prev => prev.filter(t => t !== 'FIN_ADVANCE_BORROW'))
+                                                        return
                                                     }
                                                     toggleFinanceTag(tagOpt.code)
                                                 }}
-                                                className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0"
+                                                className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0 disabled:opacity-70"
                                             />
                                             <div>
                                                 <div className={`text-xs font-bold ${isChecked ? 'text-amber-300' : 'text-white'}`}>

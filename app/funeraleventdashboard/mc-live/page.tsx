@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
@@ -10,9 +10,14 @@ import {
   MonitorUp, MonitorOff, ChevronLeft, ChevronRight, ChevronDown,
   ZoomIn, ZoomOut, Flame, Sparkles, Users, Gift, Music, Edit3,
   Save, Loader2, BookOpen, ScrollText, Heart, Settings2,
-  Flower2, Image as ImageIcon, X
+  Flower2, Image as ImageIcon, X, Play, Pause, Volume2, VolumeX,
+  Repeat, ArrowUp, ArrowDown, Filter, Layers, MessageSquare,
+  AlertTriangle, Send, Clock, Megaphone, Upload, Radio
 } from 'lucide-react';
 
+// ==========================================
+// Types & Constants
+// ==========================================
 interface FuneralSession {
   id: string;
   event_id: string;
@@ -35,7 +40,9 @@ interface AgendaItem {
 
 interface RoleAssignment {
   id: string;
+  event_id?: string;
   session_id: string;
+  attendee_id?: string;
   role_type: string;
   group_name?: string;
   sequence_order: number;
@@ -66,7 +73,50 @@ interface RoleAssignment {
   };
 }
 
-// กำหนดสีขอบซ้าย + สีหัวข้อแยกแต่ละบทบาทให้สังเกตง่าย
+interface LiveMessageRow {
+  id: string;
+  event_id?: string;
+  message_text: string;
+  sender_name?: string;
+  sender_role?: string;
+  target_screen?: string;
+  is_approved?: boolean;
+  created_at: string;
+  pinnedOnMarquee?: boolean;
+}
+
+interface PairingConfig {
+  defaultSize: number;
+  setSizes: number[];
+  repeatMonks: boolean;
+}
+
+interface PairingRow {
+  guest: RoleAssignment;
+  monk: RoleAssignment | null;
+  globalIndex: number;
+  subIndex: number;
+}
+
+interface PairingSet {
+  setNumber: number;
+  size: number;
+  rows: PairingRow[];
+}
+
+const ROLE_ORDER = [
+  'incense_buddha',
+  'incense_deceased',
+  'incense_dhamma',
+  'monk_chanting',
+  'co_host_group',
+  'wreath_giver',
+  'donation_recipient',
+  'performance_group',
+  'pangsukul',
+  'cremation_chair',
+];
+
 const ROLE_META: Record<string, {
   label: string;
   icon: any;
@@ -83,7 +133,7 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-amber-400',
     headerBg: 'bg-amber-950/35 border-amber-500/30',
     badgeBg: 'bg-amber-500/20 text-amber-300',
-    placeholder: '{{MONKS}}'
+    placeholder: '{{MONKS}}',
   },
   incense_buddha: {
     label: 'ประธานจุดธูปเทียนบูชาพระรัตนตรัย',
@@ -92,7 +142,7 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-yellow-400',
     headerBg: 'bg-yellow-950/35 border-yellow-500/30',
     badgeBg: 'bg-yellow-500/20 text-yellow-300',
-    placeholder: '{{INCENSE_BUDDHA}}'
+    placeholder: '{{INCENSE_BUDDHA}}',
   },
   incense_dhamma: {
     label: 'ผู้จุดธูปเทียนบูชาพระธรรม',
@@ -101,7 +151,7 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-orange-500',
     headerBg: 'bg-orange-950/35 border-orange-500/30',
     badgeBg: 'bg-orange-500/20 text-orange-300',
-    placeholder: '{{INCENSE_DHAMMA}}'
+    placeholder: '{{INCENSE_DHAMMA}}',
   },
   incense_deceased: {
     label: 'ผู้จุดธูปเคารพศพ',
@@ -110,7 +160,7 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-cyan-400',
     headerBg: 'bg-cyan-950/35 border-cyan-500/30',
     badgeBg: 'bg-cyan-500/20 text-cyan-300',
-    placeholder: '{{INCENSE_DECEASED}}'
+    placeholder: '{{INCENSE_DECEASED}}',
   },
   co_host_group: {
     label: 'คณะเจ้าภาพร่วมสวดพระอภิธรรม',
@@ -119,16 +169,16 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-emerald-400',
     headerBg: 'bg-emerald-950/35 border-emerald-500/30',
     badgeBg: 'bg-emerald-500/20 text-emerald-300',
-    placeholder: '{{CO_HOST_GROUPS}}'
+    placeholder: '{{CO_HOST_GROUPS}}',
   },
   wreath_giver: {
     label: 'แขกที่วางหรีดเคารพศพ',
     icon: Flower2,
-    color: 'text-rose-400',
-    borderLeft: 'border-l-rose-400',
-    headerBg: 'bg-rose-950/35 border-rose-500/30',
-    badgeBg: 'bg-rose-500/20 text-rose-300',
-    placeholder: '{{WREATH_GIVERS}}'
+    color: 'text-slate-200',
+    borderLeft: 'border-l-slate-200',
+    headerBg: 'bg-slate-800/50 border-slate-300/25',
+    badgeBg: 'bg-slate-200/15 text-slate-100',
+    placeholder: '{{WREATH_GIVERS}}',
   },
   donation_recipient: {
     label: 'รับมอบเงินบริจาค / สิ่งของ',
@@ -137,16 +187,16 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-teal-400',
     headerBg: 'bg-teal-950/35 border-teal-500/30',
     badgeBg: 'bg-teal-500/20 text-teal-300',
-    placeholder: '{{DONATION_RECIPIENTS}}'
+    placeholder: '{{DONATION_RECIPIENTS}}',
   },
   performance_group: {
     label: 'ชุดการแสดงก่อนทอดผ้าบังสุกุล',
     icon: Music,
-    color: 'text-purple-400',
-    borderLeft: 'border-l-purple-400',
-    headerBg: 'bg-purple-950/35 border-purple-500/30',
-    badgeBg: 'bg-purple-500/20 text-purple-300',
-    placeholder: '{{PERFORMANCES}}'
+    color: 'text-sky-400',
+    borderLeft: 'border-l-sky-400',
+    headerBg: 'bg-sky-950/35 border-sky-500/30',
+    badgeBg: 'bg-sky-500/20 text-sky-300',
+    placeholder: '{{PERFORMANCES}}',
   },
   pangsukul: {
     label: 'ผู้ทอดผ้าบังสุกุล',
@@ -155,7 +205,7 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-blue-400',
     headerBg: 'bg-blue-950/35 border-blue-500/30',
     badgeBg: 'bg-blue-500/20 text-blue-300',
-    placeholder: '{{PANGSUKUL}}'
+    placeholder: '{{PANGSUKUL}}',
   },
   cremation_chair: {
     label: 'ประธานพิธีฌาปนกิจ',
@@ -164,22 +214,83 @@ const ROLE_META: Record<string, {
     borderLeft: 'border-l-amber-300',
     headerBg: 'bg-amber-900/30 border-amber-400/30',
     badgeBg: 'bg-amber-400/20 text-amber-200',
-    placeholder: '{{CREMATION_CHAIR}}'
+    placeholder: '{{CREMATION_CHAIR}}',
   },
 };
 
+const CONTROLLER_ROLES = ['sm', 'admin', 'controller', 'staff'];
+const PANGSUKUL_PRESETS = [1, 2, 4, 6, 8];
+
+const isControllerMsg = (role?: string) =>
+  CONTROLLER_ROLES.includes((role || '').toLowerCase());
+
+const isGuestMsg = (role?: string) =>
+  (role || '').toLowerCase() === 'guest';
+
+function buildPangsukulSets(
+  guests: RoleAssignment[],
+  monks: RoleAssignment[],
+  config: PairingConfig
+): PairingSet[] {
+  if (guests.length === 0) return [];
+  const sets: PairingSet[] = [];
+  let cursor = 0;
+  let setIdx = 0;
+
+  while (cursor < guests.length) {
+    const rawSize =
+      setIdx === 0
+        ? (config.setSizes[0] ?? 1)
+        : (config.setSizes[setIdx] ?? config.defaultSize);
+    const size = Math.max(1, Number(rawSize) || 1);
+    const chunk = guests.slice(cursor, cursor + size);
+
+    const rows: PairingRow[] = chunk.map((guest, localIdx) => {
+      const globalIndex = cursor + localIdx;
+      const monk =
+        monks.length === 0
+          ? null
+          : config.repeatMonks
+            ? monks[globalIndex % monks.length]
+            : (monks[globalIndex] || null);
+
+      return {
+        guest,
+        monk,
+        globalIndex,
+        subIndex: localIdx + 1,
+      };
+    });
+
+    sets.push({
+      setNumber: setIdx + 1,
+      size,
+      rows,
+    });
+
+    cursor += size;
+    setIdx += 1;
+  }
+
+  return sets;
+}
+
 function FuneralMcLiveContent() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const searchParams = useSearchParams();
   const eventId = searchParams.get('event_id') || '';
   const initialSessionId = searchParams.get('session_id') || '';
 
+  // Core Data States
   const [eventData, setEventData] = useState<any>(null);
   const [sessions, setSessions] = useState<FuneralSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionId);
   const [cues, setCues] = useState<AgendaItem[]>([]);
   const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Layout Focus Mode ('script' = 70/30, 'roster' = 30/70)
+  const [layoutMode, setLayoutMode] = useState<'script' | 'roster'>('script');
 
   // UI & Prompter Controls
   const [mainTab, setMainTab] = useState<'script' | 'documents'>('script');
@@ -188,11 +299,37 @@ function FuneralMcLiveContent() {
   const [fontSize, setFontSize] = useState<number>(22);
   const [currentTime, setCurrentTime] = useState<string>('');
   const [onAirItemId, setOnAirItemId] = useState<string | null>(null);
+  const [onAirSetNumber, setOnAirSetNumber] = useState<number | null>(null);
 
-  // Accordion พับ/กางกลุ่มรายชื่อ (ค่าเริ่มต้น true = กางไว้, ยกเว้นพับเอง)
+  // Right Board Filter & Accordions
+  const [roleFilter, setRoleFilter] = useState<string>('all');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [savingSeqId, setSavingSeqId] = useState<string | null>(null);
 
-  // Popup ขยายรูปภาพใหญ่แบบลอยตัว
+  // Stage Slideshow & Background Music (BGM)
+  const [showMediaPanel, setShowMediaPanel] = useState<boolean>(false);
+  const [isSlideshowRunning, setIsSlideshowRunning] = useState<boolean>(false);
+  const [slideInterval, setSlideInterval] = useState<number>(5);
+  const [slideIdx, setSlideIdx] = useState<number>(0);
+  const [bgmUrl, setBgmUrl] = useState<string>('');
+  const [bgmFileName, setBgmFileName] = useState<string>('');
+  const [isBgmPlaying, setIsBgmPlaying] = useState<boolean>(false);
+  const [isBgmMuted, setIsBgmMuted] = useState<boolean>(false);
+  const [bgmVolume, setBgmVolume] = useState<number>(0.35);
+  const [isSavingBgm, setIsSavingBgm] = useState<boolean>(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Pangsukul Parallel Pairing Modal
+  const [showPairingModal, setShowPairingModal] = useState<boolean>(false);
+  const [pairingConfig, setPairingConfig] = useState<PairingConfig>({
+    defaultSize: 4,
+    setSizes: [1],
+    repeatMonks: false,
+  });
+  const [customDefaultSize, setCustomDefaultSize] = useState<string>('4');
+  const [isSavingPairing, setIsSavingPairing] = useState<boolean>(false);
+
+  // Popup Lightbox for Person / Wreath Photo
   const [enlargedPhoto, setEnlargedPhoto] = useState<{
     url: string;
     title: string;
@@ -205,6 +342,20 @@ function FuneralMcLiveContent() {
   const [isEditingDoc, setIsEditingDoc] = useState(false);
   const [isSavingDoc, setIsSavingDoc] = useState(false);
 
+  // Live Messages, Marquee & SOS
+  const [allMessages, setAllMessages] = useState<LiveMessageRow[]>([]);
+  const [marqueeMode, setMarqueeMode] = useState<'guest' | 'controller'>('guest');
+  const [isMarqueePaused, setIsMarqueePaused] = useState<boolean>(false);
+  const [isInboxOpen, setIsInboxOpen] = useState<boolean>(false);
+  const [unreadControllerCount, setUnreadControllerCount] = useState<number>(0);
+  const [urgentAlertMsg, setUrgentAlertMsg] = useState<LiveMessageRow | null>(null);
+
+  const [showSosModal, setShowSosModal] = useState<boolean>(false);
+  const [sosMessage, setSosMessage] = useState<string>('');
+  const [isSendingSos, setIsSendingSos] = useState<boolean>(false);
+  const [isListeningSos, setIsListeningSos] = useState<boolean>(false);
+
+  // Live Clock
   useEffect(() => {
     const updateClock = () =>
       setCurrentTime(new Date().toLocaleTimeString('th-TH', { hour12: false }));
@@ -213,6 +364,7 @@ function FuneralMcLiveContent() {
     return () => clearInterval(timer);
   }, []);
 
+  // Load Event, Sessions, Agenda Scripts & Messages
   const fetchBaseData = useCallback(async () => {
     if (!eventId) {
       setIsLoading(false);
@@ -220,7 +372,7 @@ function FuneralMcLiveContent() {
     }
     setIsLoading(true);
     try {
-      const [evtRes, sessRes, cueRes] = await Promise.all([
+      const [evtRes, sessRes, cueRes, msgRes] = await Promise.all([
         supabase.from('events').select('*').eq('id', eventId).single(),
         supabase
           .from('funeral_sessions')
@@ -233,16 +385,37 @@ function FuneralMcLiveContent() {
           .select('*')
           .eq('event_id', eventId)
           .order('sort_order', { ascending: true }),
+        supabase
+          .from('event_live_messages')
+          .select('*')
+          .eq('event_id', eventId)
+          .order('created_at', { ascending: false })
+          .limit(40),
       ]);
 
       if (evtRes.data) {
         setEventData(evtRes.data);
-        const savedDocs = evtRes.data.meta_data?.documents || {};
+        const meta = evtRes.data.meta_data || {};
+        const savedDocs = meta.documents || {};
         setDocs({
-          bio: savedDocs.bio || evtRes.data.meta_data?.short_bio || '',
+          bio: savedDocs.bio || meta.short_bio || '',
           royal_grace: savedDocs.royal_grace || '',
           eulogy: savedDocs.eulogy || '',
         });
+        if (meta.bgm_url && typeof meta.bgm_url === 'string') {
+          setBgmUrl(meta.bgm_url);
+        }
+        if (meta.pangsukul_pairing) {
+          const savedPair = meta.pangsukul_pairing;
+          setPairingConfig({
+            defaultSize: Math.max(1, Number(savedPair.defaultSize) || 4),
+            setSizes: Array.isArray(savedPair.setSizes) && savedPair.setSizes.length > 0
+              ? savedPair.setSizes.map((n: any) => Math.max(1, Number(n) || 1))
+              : [1],
+            repeatMonks: !!savedPair.repeatMonks,
+          });
+          setCustomDefaultSize(String(savedPair.defaultSize || 4));
+        }
       }
       if (cueRes.data) setCues(cueRes.data);
       if (sessRes.data) {
@@ -251,12 +424,20 @@ function FuneralMcLiveContent() {
           setActiveSessionId(sessRes.data[0].id);
         }
       }
+      if (msgRes.data) {
+        setAllMessages(
+          (msgRes.data as LiveMessageRow[]).map((m) => ({
+            ...m,
+            pinnedOnMarquee: true,
+          }))
+        );
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [eventId, activeSessionId]);
+  }, [eventId, activeSessionId, supabase]);
 
-  // ดึงบทบาทพร้อมรูปภาพจาก global_profiles และ bio_note
+  // Load Role Assignments
   const fetchAssignments = useCallback(async (sessId: string) => {
     if (!sessId) return;
     const { data } = await supabase
@@ -271,12 +452,13 @@ function FuneralMcLiveContent() {
       .eq('session_id', sessId)
       .order('sequence_order', { ascending: true });
     if (data) setAssignments(data as any[]);
-  }, []);
+  }, [supabase]);
 
   useEffect(() => {
     fetchBaseData();
   }, [fetchBaseData]);
 
+  // Realtime: Role Assignments
   useEffect(() => {
     if (!activeSessionId) return;
     fetchAssignments(activeSessionId);
@@ -300,18 +482,83 @@ function FuneralMcLiveContent() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [activeSessionId, fetchAssignments]);
+  }, [activeSessionId, fetchAssignments, supabase]);
 
-  // ปุ่มคีย์บอร์ด / Clicker + ปิด Popup รูปด้วย ESC
+  // Realtime: Messages from Stage Controller (SM) & Guests
+  useEffect(() => {
+    if (!eventId) return;
+
+    const channel = supabase
+      .channel(`mc_live_messages_${eventId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'event_live_messages',
+          filter: `event_id=eq.${eventId}`,
+        },
+        (payload) => {
+          const newMsg = payload.new as LiveMessageRow;
+          if (!newMsg || (newMsg.sender_role || '').toLowerCase() === 'mc') return;
+
+          setAllMessages((prev) => [
+            { ...newMsg, pinnedOnMarquee: true },
+            ...prev.slice(0, 49),
+          ]);
+
+          const isForMc =
+            !newMsg.target_screen ||
+            ['all', 'mc', 'prompter'].includes(newMsg.target_screen);
+
+          if (isControllerMsg(newMsg.sender_role) && isForMc) {
+            setUrgentAlertMsg(newMsg);
+            setUnreadControllerCount((c) => c + 1);
+            setIsInboxOpen(true);
+            setMarqueeMode('controller');
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [eventId, supabase]);
+
+  // Helper: Resolve Image URL
+  const getItemImageUrl = useCallback(
+    (item: RoleAssignment): string | null => {
+      const raw =
+        item.extra_details?.image_url ||
+        item.event_attendees?.global_profiles?.profile_image_url ||
+        item.event_attendees?.gift_image_url ||
+        null;
+      if (!raw || typeof raw !== 'string') return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+      const cleanPath = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
+      return supabase.storage.from('vip-profiles').getPublicUrl(cleanPath).data?.publicUrl || null;
+    },
+    [supabase]
+  );
+
+  // Keyboard shortcuts (Remote Clicker & ESC)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && enlargedPhoto) {
-        setEnlargedPhoto(null);
+      if (e.key === 'Escape') {
+        if (enlargedPhoto) setEnlargedPhoto(null);
+        else if (urgentAlertMsg) setUrgentAlertMsg(null);
+        else if (showSosModal) setShowSosModal(false);
+        else if (showPairingModal) setShowPairingModal(false);
         return;
       }
       if (
         mainTab !== 'script' ||
         isEditingDoc ||
+        showPairingModal ||
+        showSosModal ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
@@ -320,33 +567,493 @@ function FuneralMcLiveContent() {
       }
       if (['PageDown', 'ArrowRight', 'ArrowDown', ' '].includes(e.key)) {
         e.preventDefault();
-        setCurrentCueIdx(prev => Math.min(prev + 1, Math.max(0, cues.length - 1)));
+        setCurrentCueIdx((prev) => Math.min(prev + 1, Math.max(0, cues.length - 1)));
       } else if (['PageUp', 'ArrowLeft', 'ArrowUp'].includes(e.key)) {
         e.preventDefault();
-        setCurrentCueIdx(prev => Math.max(prev - 1, 0));
+        setCurrentCueIdx((prev) => Math.max(prev - 1, 0));
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mainTab, isEditingDoc, cues.length, enlargedPhoto]);
+  }, [mainTab, isEditingDoc, showPairingModal, showSosModal, enlargedPhoto, urgentAlertMsg, cues.length]);
 
-  // ดึง URL รูปภาพ (ลำดับ: รูปเฉพาะบทบาท > รูปจากสมุดพก global_profiles > รูปของที่ระลึก)
-  const getItemImageUrl = (item: RoleAssignment): string | null => {
-    return (
-      item.extra_details?.image_url ||
-      item.event_attendees?.global_profiles?.profile_image_url ||
-      item.event_attendees?.gift_image_url ||
-      null
+  // Derived Sorted & Grouped Roles
+  const groupedRoles = useMemo(() => {
+    const groups: Record<string, RoleAssignment[]> = {};
+    for (const a of assignments) {
+      if (!groups[a.role_type]) groups[a.role_type] = [];
+      groups[a.role_type].push(a);
+    }
+    for (const key of Object.keys(groups)) {
+      groups[key].sort((a, b) => (a.sequence_order || 0) - (b.sequence_order || 0));
+    }
+    const orderedKeys = Object.keys(groups).sort((a, b) => {
+      const ia = ROLE_ORDER.indexOf(a);
+      const ib = ROLE_ORDER.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    const orderedMap: Record<string, RoleAssignment[]> = {};
+    for (const k of orderedKeys) orderedMap[k] = groups[k];
+    return orderedMap;
+  }, [assignments]);
+
+  const visibleGroupedEntries = useMemo(() => {
+    const entries = Object.entries(groupedRoles);
+    if (roleFilter === 'all') return entries;
+    return entries.filter(([roleType]) => roleType === roleFilter);
+  }, [groupedRoles, roleFilter]);
+
+  const filteredCount = useMemo(
+    () => visibleGroupedEntries.reduce((sum, [, items]) => sum + items.length, 0),
+    [visibleGroupedEntries]
+  );
+
+  // Slideshow Pool (respects active roleFilter & only revealed items!)
+  const slideshowPool = useMemo(() => {
+    const sourceItems = visibleGroupedEntries.flatMap(([, items]) => items);
+    const revealed = sourceItems.filter((item) => item.is_revealed);
+    const withImg = revealed.filter((item) => !!getItemImageUrl(item));
+    return withImg.length > 0 ? withImg : revealed;
+  }, [visibleGroupedEntries, getItemImageUrl]);
+
+  // Send single assignment to Stage Screen (screen_state)
+  const pushItemToStage = useCallback(
+    async (item: RoleAssignment, opts?: { isSlide?: boolean; intervalSec?: number }) => {
+      if (!eventId || !item.is_revealed) return;
+      const att = item.event_attendees;
+      const imgUrl = getItemImageUrl(item) || '';
+
+      await supabase.from('screen_state').upsert({
+        id: eventId,
+        mode: 'funeral_formal',
+        media_url: imgUrl,
+        payload: {
+          role_label: ROLE_META[item.role_type]?.label || item.role_type,
+          role_type: item.role_type,
+          group_name: item.group_name || '',
+          fullname: `${att?.prefix || ''}${att?.fullname || ''}`.trim(),
+          position: att?.position || '',
+          organization: att?.organization || '',
+          bio_note: att?.bio_note || '',
+          extra_details: item.extra_details || {},
+          slide_mode: !!opts?.isSlide,
+          slide_interval: opts?.intervalSec || slideInterval,
+          transition: 'fade',
+        },
+        updated_at: new Date().toISOString(),
+      });
+      setOnAirItemId(item.id);
+      setOnAirSetNumber(null);
+    },
+    [eventId, getItemImageUrl, slideInterval, supabase]
+  );
+
+  const handleStopStage = useCallback(async () => {
+    if (!eventId) return;
+    setIsSlideshowRunning(false);
+    setOnAirItemId(null);
+    setOnAirSetNumber(null);
+    await supabase.from('screen_state').upsert({
+      id: eventId,
+      mode: 'standby',
+      media_url: '',
+      payload: {},
+      updated_at: new Date().toISOString(),
+    });
+  }, [eventId, supabase]);
+
+  // Manual Click on Row Card / ON AIR button
+  const handleToggleItemOnAir = async (item: RoleAssignment) => {
+    if (!eventId || !item.is_revealed) return;
+    if (isSlideshowRunning) {
+      setIsSlideshowRunning(false);
+    }
+    if (onAirItemId === item.id) {
+      await handleStopStage();
+    } else {
+      try {
+        await pushItemToStage(item, { isSlide: false });
+      } catch (err) {
+        console.error('ON AIR Error:', err);
+      }
+    }
+  };
+
+  // Send Parallel Pangsukul Set to Stage Screen
+  const handleSendSetOnAir = async (setObj: PairingSet) => {
+    if (!eventId) return;
+    if (onAirSetNumber === setObj.setNumber) {
+      await handleStopStage();
+      return;
+    }
+
+    const revealedPairs = setObj.rows.map((r) => ({
+      sub_index: r.subIndex,
+      guest: r.guest.is_revealed
+        ? {
+            fullname: `${r.guest.event_attendees?.prefix || ''}${r.guest.event_attendees?.fullname || ''}`.trim(),
+            position: r.guest.event_attendees?.position || '',
+            organization: r.guest.event_attendees?.organization || '',
+            image_url: getItemImageUrl(r.guest) || '',
+          }
+        : null,
+      monk: r.monk?.is_revealed
+        ? {
+            fullname: `${r.monk.event_attendees?.prefix || ''}${r.monk.event_attendees?.fullname || ''}`.trim(),
+            position: r.monk.event_attendees?.position || '',
+            organization: r.monk.event_attendees?.organization || '',
+            image_url: getItemImageUrl(r.monk) || '',
+          }
+        : null,
+    }));
+
+    const validGuests = revealedPairs.filter((p) => p.guest);
+    if (validGuests.length === 0) {
+      alert('ชุดนี้ยังไม่มีรายชื่อที่ฝ่ายอำนวยการเปิดเผยครับ');
+      return;
+    }
+
+    setIsSlideshowRunning(false);
+    const firstImg = validGuests[0].guest?.image_url || '';
+    const summaryNames = validGuests.map((p) => p.guest?.fullname).join(' • ');
+
+    await supabase.from('screen_state').upsert({
+      id: eventId,
+      mode: 'funeral_formal',
+      media_url: firstImg,
+      payload: {
+        role_label: `ผู้ทอดผ้าบังสุกุล • ชุดที่ ${setObj.setNumber} (${setObj.rows.length} คู่)`,
+        fullname: summaryNames,
+        position: 'พิธีทอดผ้าบังสุกุล',
+        organization: '',
+        pair_mode: true,
+        set_number: setObj.setNumber,
+        pair_items: revealedPairs,
+        transition: 'fade',
+      },
+      updated_at: new Date().toISOString(),
+    });
+    setOnAirItemId(null);
+    setOnAirSetNumber(setObj.setNumber);
+  };
+
+  // Continuous Smooth Slideshow Effect
+  useEffect(() => {
+    if (!isSlideshowRunning || slideshowPool.length === 0) return;
+
+    const currentIdx = slideIdx % slideshowPool.length;
+    pushItemToStage(slideshowPool[currentIdx], { isSlide: true, intervalSec: slideInterval }).catch(
+      (err) => console.error('Slideshow push error:', err)
+    );
+
+    if (slideshowPool.length === 1) return;
+
+    const timer = setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % slideshowPool.length);
+    }, Math.max(2, slideInterval) * 1000);
+
+    return () => clearInterval(timer);
+  }, [isSlideshowRunning, slideIdx, slideInterval, slideshowPool, pushItemToStage]);
+
+  // Audio BGM Control
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = isBgmMuted ? 0 : bgmVolume;
+  }, [bgmVolume, isBgmMuted]);
+
+  const handleToggleBgm = async () => {
+    const audio = audioRef.current;
+    if (!audio || !bgmUrl) {
+      alert('กรุณาเลือกไฟล์เสียงหรือระบุลิงก์เพลงประกอบ (BGM) ก่อนครับ');
+      return;
+    }
+    try {
+      if (isBgmPlaying) {
+        audio.pause();
+        setIsBgmPlaying(false);
+      } else {
+        await audio.play();
+        setIsBgmPlaying(true);
+      }
+    } catch (err) {
+      console.error('BGM playback error:', err);
+      alert('ไม่สามารถเล่นเสียงอัตโนมัติได้ กรุณากดเล่นอีกครั้งหรือตรวจสอบไฟล์เสียง');
+    }
+  };
+
+  const handleBgmFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const blobUrl = URL.createObjectURL(file);
+    setBgmUrl(blobUrl);
+    setBgmFileName(file.name);
+    setIsBgmPlaying(false);
+    e.target.value = '';
+  };
+
+  const handleSaveBgmUrl = async () => {
+    if (!eventId || !bgmUrl.startsWith('http')) {
+      alert('รองรับเฉพาะการบันทึกลิงก์ URL (http/https) ลงระบบครับ');
+      return;
+    }
+    setIsSavingBgm(true);
+    try {
+      const updatedMeta = { ...(eventData?.meta_data || {}), bgm_url: bgmUrl.trim() };
+      const { error } = await supabase.from('events').update({ meta_data: updatedMeta }).eq('id', eventId);
+      if (error) throw error;
+      setEventData((prev: any) => ({ ...prev, meta_data: updatedMeta }));
+      alert('✅ บันทึกลิงก์เพลง BGM ประจำงานเรียบร้อยแล้ว');
+    } catch (err: any) {
+      alert(`บันทึกไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setIsSavingBgm(false);
+    }
+  };
+
+  const handleStartSlideshow = () => {
+    if (slideshowPool.length === 0) {
+      alert('ยังไม่มีรายชื่อที่เปิดเผยแล้วในกลุ่มที่เลือกสำหรับแสดงสไลด์ครับ');
+      return;
+    }
+    if (isSlideshowRunning) {
+      setIsSlideshowRunning(false);
+      return;
+    }
+    setIsSlideshowRunning(true);
+    if (bgmUrl && !isBgmPlaying && audioRef.current) {
+      audioRef.current.play().then(() => setIsBgmPlaying(true)).catch(() => {});
+    }
+  };
+
+  // Inline Sequence Update (Re-sort immediately)
+  const handleUpdateSequence = async (item: RoleAssignment, rawVal: string) => {
+    const parsed = parseInt(rawVal, 10);
+    if (Number.isNaN(parsed) || parsed < 1 || parsed === item.sequence_order) return;
+
+    setSavingSeqId(item.id);
+    setAssignments((prev) =>
+      prev.map((a) => (a.id === item.id ? { ...a, sequence_order: parsed } : a))
+    );
+
+    const { error } = await supabase
+      .from('funeral_role_assignments')
+      .update({ sequence_order: parsed, updated_at: new Date().toISOString() })
+      .eq('id', item.id);
+
+    setSavingSeqId(null);
+    if (error) {
+      console.error('Update sequence error:', error);
+      fetchAssignments(activeSessionId);
+    }
+  };
+
+  // Swap Sequence Order Up/Down inside same role group
+  const handleMoveSequence = async (roleType: string, idx: number, direction: -1 | 1) => {
+    const group = groupedRoles[roleType] || [];
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= group.length) return;
+
+    const reordered = [...group];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    // Normalize 1..N so duplicate sequence_order values never get stuck
+    const updates = reordered.map((row, i) => ({
+      id: row.id,
+      sequence_order: i + 1,
+    }));
+
+    setAssignments((prev) =>
+      prev.map((a) => {
+        const hit = updates.find((u) => u.id === a.id);
+        return hit ? { ...a, sequence_order: hit.sequence_order } : a;
+      })
+    );
+
+    await Promise.all(
+      updates.map((u) =>
+        supabase
+          .from('funeral_role_assignments')
+          .update({ sequence_order: u.sequence_order, updated_at: new Date().toISOString() })
+          .eq('id', u.id)
+      )
     );
   };
 
-  const toggleGroup = (roleType: string) => {
-    setCollapsedGroups(prev => ({ ...prev, [roleType]: !prev[roleType] }));
+  // Toggle Completed (tick crossed out)
+  const handleToggleCompleted = async (item: RoleAssignment) => {
+    const nextVal = !item.is_completed;
+    setAssignments((prev) => prev.map((a) => (a.id === item.id ? { ...a, is_completed: nextVal } : a)));
+    await supabase
+      .from('funeral_role_assignments')
+      .update({ is_completed: nextVal, updated_at: new Date().toISOString() })
+      .eq('id', item.id);
   };
 
+  const handleCompleteSet = async (setObj: PairingSet, markDone: boolean) => {
+    const ids = setObj.rows.map((r) => r.guest.id);
+    if (ids.length === 0) return;
+    setAssignments((prev) =>
+      prev.map((a) => (ids.includes(a.id) ? { ...a, is_completed: markDone } : a))
+    );
+    await supabase
+      .from('funeral_role_assignments')
+      .update({ is_completed: markDone, updated_at: new Date().toISOString() })
+      .in('id', ids);
+  };
+
+  // Pairing Config Controls
+  const pangsukulGuests = useMemo(() => groupedRoles['pangsukul'] || [], [groupedRoles]);
+  const pangsukulMonks = useMemo(() => groupedRoles['monk_chanting'] || [], [groupedRoles]);
+  const pangsukulSets = useMemo(
+    () => buildPangsukulSets(pangsukulGuests, pangsukulMonks, pairingConfig),
+    [pangsukulGuests, pangsukulMonks, pairingConfig]
+  );
+
+  const handleSetSizeOverride = (setIdx: number, nextSize: number) => {
+    const clamped = Math.max(1, nextSize);
+    setPairingConfig((prev) => {
+      const copy = [...prev.setSizes];
+      while (copy.length <= setIdx) {
+        copy.push(copy.length === 0 ? 1 : prev.defaultSize);
+      }
+      copy[setIdx] = clamped;
+      return { ...prev, setSizes: copy };
+    });
+  };
+
+  const handleApplyDefaultSizeFromSet2 = (size: number) => {
+    const clamped = Math.max(1, size);
+    setCustomDefaultSize(String(clamped));
+    setPairingConfig((prev) => ({
+      ...prev,
+      defaultSize: clamped,
+      setSizes: [prev.setSizes[0] ?? 1], // Keep Set 1 (default 1:1), reset Set 2+ to new uniform size
+    }));
+  };
+
+  const handleSavePairingConfig = async () => {
+    if (!eventId) return;
+    setIsSavingPairing(true);
+    try {
+      const updatedMeta = {
+        ...(eventData?.meta_data || {}),
+        pangsukul_pairing: pairingConfig,
+      };
+      const { error } = await supabase.from('events').update({ meta_data: updatedMeta }).eq('id', eventId);
+      if (error) throw error;
+      setEventData((prev: any) => ({ ...prev, meta_data: updatedMeta }));
+      alert('✅ บันทึกการจัดชุดทอดผ้าบังสุกุลเรียบร้อยแล้ว');
+    } catch (err: any) {
+      alert(`บันทึกการจัดชุดไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setIsSavingPairing(false);
+    }
+  };
+
+  // Documents Save
+  const handleSaveDocuments = async () => {
+    if (!eventId) return;
+    setIsSavingDoc(true);
+    try {
+      const updatedMeta = { ...(eventData?.meta_data || {}), documents: docs };
+      const { error } = await supabase.from('events').update({ meta_data: updatedMeta }).eq('id', eventId);
+      if (error) throw error;
+      setEventData((prev: any) => ({ ...prev, meta_data: updatedMeta }));
+      setIsEditingDoc(false);
+    } catch (err: any) {
+      alert(`บันทึกเอกสารไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setIsSavingDoc(false);
+    }
+  };
+
+  // SOS Speech-to-Text & Send
+  const handleSosSpeech = () => {
+    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+      alert('เบราว์เซอร์ของคุณไม่รองรับการพิมพ์ด้วยเสียง (แนะนำ Chrome)');
+      return;
+    }
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'th-TH';
+    recognition.interimResults = false;
+    recognition.onstart = () => setIsListeningSos(true);
+    recognition.onresult = (event: any) => {
+      const transcript = event.results[0][0].transcript;
+      setSosMessage((prev) => (prev ? `${prev} ${transcript}` : transcript));
+    };
+    recognition.onerror = () => setIsListeningSos(false);
+    recognition.onend = () => setIsListeningSos(false);
+    recognition.start();
+  };
+
+  const handleSendSos = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!sosMessage.trim() || !eventId) return;
+    setIsSendingSos(true);
+    try {
+      const { error } = await supabase.from('event_live_messages').insert([
+        {
+          event_id: eventId,
+          message_text: `[พิธีกร MC Live]: ${sosMessage.trim()}`,
+          sender_name: 'พิธีกร (MC Live)',
+          sender_role: 'mc',
+          target_screen: 'sm',
+          is_approved: false, // ไม่ให้หลุดขึ้นจอแขกสาธารณะ
+        },
+      ]);
+      if (error) throw error;
+      alert('📡 ส่งข้อความแจ้งผู้ควบคุมงาน (SOS) สำเร็จแล้ว');
+      setSosMessage('');
+      setShowSosModal(false);
+    } catch (err: any) {
+      alert(`❌ ส่งข้อความไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setIsSendingSos(false);
+    }
+  };
+
+  // Derived Message Lists for Marquee & Inbox
+  const controllerMessages = useMemo(
+    () => allMessages.filter((m) => isControllerMsg(m.sender_role)),
+    [allMessages]
+  );
+
+  const guestApprovedMessages = useMemo(
+    () => allMessages.filter((m) => isGuestMsg(m.sender_role) && m.is_approved !== false),
+    [allMessages]
+  );
+
+  const activeMarqueeText = useMemo(() => {
+    const source =
+      marqueeMode === 'controller'
+        ? controllerMessages.filter((m) => m.pinnedOnMarquee !== false)
+        : guestApprovedMessages;
+
+    if (source.length === 0) {
+      return marqueeMode === 'controller'
+        ? 'ยังไม่มีข้อความแจ้งเตือนจากผู้ควบคุมการรันงาน'
+        : 'ยังไม่มีข้อความคำไว้อาลัยจากผู้มาร่วมงาน';
+    }
+
+    return source
+      .map((m) => {
+        const t = m.created_at
+          ? new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+          : '';
+        return `${t ? `[${t}] ` : ''}${m.message_text}${m.sender_name ? ` — ${m.sender_name}` : ''}`;
+      })
+      .join('   ✦   ');
+  }, [marqueeMode, controllerMessages, guestApprovedMessages]);
+
+  // Script Variable Replacement
   const formatRoleText = (roleType: string): { text: string; isRevealed: boolean } => {
-    const items = assignments.filter(a => a.role_type === roleType);
-    const revealed = items.filter(a => a.is_revealed);
+    const items = assignments
+      .filter((a) => a.role_type === roleType)
+      .sort((a, b) => (a.sequence_order || 0) - (b.sequence_order || 0));
+    const revealed = items.filter((a) => a.is_revealed);
 
     if (revealed.length === 0) {
       return {
@@ -385,8 +1092,7 @@ function FuneralMcLiveContent() {
     if (!scriptText) return <span className="text-slate-500 italic">ไม่มีบทพูดในบล็อกนี้</span>;
 
     const deceasedName = eventData?.meta_data?.deceased_name || eventData?.title || '[ชื่อผู้วายชนม์]';
-    const tokenRegex = /(\{\{[A-Z_]+\}\})/g;
-    const parts = scriptText.split(tokenRegex);
+    const parts = scriptText.split(/(\{\{[A-Z_]+\}\})/g);
 
     return parts.map((part, i) => {
       if (part === '{{DECEASED_NAME}}') {
@@ -418,235 +1124,331 @@ function FuneralMcLiveContent() {
     });
   };
 
-  const handleToggleCompleted = async (item: RoleAssignment) => {
-    const nextVal = !item.is_completed;
-    setAssignments(prev => prev.map(a => (a.id === item.id ? { ...a, is_completed: nextVal } : a)));
-    await supabase.from('funeral_role_assignments').update({ is_completed: nextVal }).eq('id', item.id);
-  };
-
-  const handleSendOnAir = async (item: RoleAssignment) => {
-    if (!eventId || !item.is_revealed) return;
-    const att = item.event_attendees;
-    const isStopping = onAirItemId === item.id;
-
-    try {
-      if (isStopping) {
-        await supabase.from('screen_state').upsert({
-          id: eventId,
-          mode: 'standby',
-          payload: {},
-          updated_at: new Date().toISOString(),
-        });
-        setOnAirItemId(null);
-      } else {
-        await supabase.from('screen_state').upsert({
-          id: eventId,
-          mode: 'funeral_formal',
-          media_url: getItemImageUrl(item) || '',
-          payload: {
-            role_label: ROLE_META[item.role_type]?.label || item.role_type,
-            group_name: item.group_name || '',
-            fullname: `${att?.prefix || ''}${att?.fullname || ''}`.trim(),
-            position: att?.position || '',
-            organization: att?.organization || '',
-            bio_note: att?.bio_note || '',
-            extra_details: item.extra_details || {},
-          },
-          updated_at: new Date().toISOString(),
-        });
-        setOnAirItemId(item.id);
-      }
-    } catch (err) {
-      console.error('ON AIR Error:', err);
-    }
-  };
-
-  const handleSaveDocuments = async () => {
-    if (!eventId) return;
-    setIsSavingDoc(true);
-    try {
-      const currentMeta = eventData?.meta_data || {};
-      const updatedMeta = { ...currentMeta, documents: docs };
-      const { error } = await supabase.from('events').update({ meta_data: updatedMeta }).eq('id', eventId);
-      if (error) throw error;
-      setEventData((prev: any) => ({ ...prev, meta_data: updatedMeta }));
-      setIsEditingDoc(false);
-    } catch (err: any) {
-      alert(`บันทึกเอกสารไม่สำเร็จ: ${err.message}`);
-    } finally {
-      setIsSavingDoc(false);
-    }
+  const toggleGroup = (roleType: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [roleType]: !prev[roleType] }));
   };
 
   const currentCue = cues[currentCueIdx] || null;
-  const groupedRoles = useMemo(() => {
-    const groups: Record<string, RoleAssignment[]> = {};
-    for (const a of assignments) {
-      if (!groups[a.role_type]) groups[a.role_type] = [];
-      groups[a.role_type].push(a);
-    }
-    return groups;
-  }, [assignments]);
+  const effectiveScriptFontSize = layoutMode === 'roster' ? Math.min(fontSize, 18) : fontSize;
 
   return (
     <div className="min-h-screen bg-[#020617] text-slate-100 flex flex-col font-sans select-none">
+      {/* Hidden Audio Element for Background Music */}
+      <audio ref={audioRef} src={bgmUrl || undefined} loop preload="auto" />
+
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            @keyframes mcMarqueeScroll {
+              0% { transform: translateX(100%); }
+              100% { transform: translateX(-100%); }
+            }
+            .mc-marquee-track {
+              display: inline-block;
+              white-space: nowrap;
+              animation: mcMarqueeScroll 34s linear infinite;
+            }
+            .mc-marquee-paused {
+              animation-play-state: paused;
+            }
+          `,
+        }}
+      />
+
       {/* ================= STICKY HEADER ================= */}
-      <header className="sticky top-0 z-40 bg-[#0b1430]/95 backdrop-blur-xl border-b border-white/10 shadow-xl px-4 md:px-6 py-3">
-        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-40 bg-[#0b1430]/95 backdrop-blur-xl border-b border-white/10 shadow-xl px-3 md:px-5 py-2.5">
+        <div className="max-w-[1800px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          {/* ซ้าย: ปุ่มกลับ + ชื่อหน้า */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
-              href={`/funeraleventdashboard/roles?event_id=${eventId}`}
-              className="p-2 bg-white/5 hover:bg-white/10 rounded-xl border border-white/10 transition-colors"
-              title="กลับหน้าจัดการบทบาท"
+              href={`/funeraleventdashboard/${eventId}`}
+              className="p-2 bg-white/5 hover:bg-white/10 rounded-xl border border-white/10 transition-colors shrink-0"
+              title="กลับแดชบอร์ดงานศพ"
             >
               <ArrowLeft size={18} />
             </Link>
-            <div>
-              <h1 className="text-base md:text-lg font-black text-white flex items-center gap-2">
-                <Mic className="text-amber-400" size={18} /> พิธีกรงานศพ (MC Live)
+            <div className="min-w-0">
+              <h1 className="text-sm md:text-base font-black text-white flex items-center gap-1.5 truncate">
+                <Mic className="text-amber-400 shrink-0" size={17} /> พิธีกรงานศพ (MC Live)
               </h1>
-              <p className="text-[11px] text-slate-400 truncate max-w-xs md:max-w-md">
+              <p className="text-[10px] text-slate-400 truncate max-w-[200px] sm:max-w-xs">
                 {eventData?.title || 'ระบบอ่านสคริปต์และคิวพิธีกรแบบ Realtime'}
               </p>
             </div>
           </div>
 
-          {/* เลือกรอบพิธี */}
-          <div className="flex items-center gap-2">
-            <Calendar size={14} className="text-cyan-400 hidden sm:block" />
-            <select
-              value={activeSessionId}
-              onChange={(e) => setActiveSessionId(e.target.value)}
-              className="bg-black/60 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl px-3 py-2 outline-none cursor-pointer"
-            >
-              {sessions.length === 0 && <option value="">ยังไม่มีรอบพิธี</option>}
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title} ({s.start_time} น.)
-                </option>
-              ))}
-            </select>
+          {/* กลาง: เลือกรอบพิธี + สวิตช์โหมด 70/30 vs 30/70 */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <Calendar size={14} className="text-cyan-400 hidden sm:block" />
+              <select
+                value={activeSessionId}
+                onChange={(e) => {
+                  setActiveSessionId(e.target.value);
+                  setIsSlideshowRunning(false);
+                }}
+                className="bg-black/60 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
+              >
+                {sessions.length === 0 && <option value="">ยังไม่มีรอบพิธี</option>}
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title} ({s.start_time} น.)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* ปุ่มสลับสัดส่วนหน้าจอ */}
+            <div className="flex items-center bg-black/60 border border-white/10 rounded-xl p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setLayoutMode('script')}
+                className={`px-2.5 py-1 rounded-lg transition-all ${
+                  layoutMode === 'script'
+                    ? 'bg-amber-500 text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="สคริปต์ 70% • รายชื่อ 30%"
+              >
+                สคริปต์ 70%
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('roster')}
+                className={`px-2.5 py-1 rounded-lg transition-all ${
+                  layoutMode === 'roster'
+                    ? 'bg-cyan-500 text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="สคริปต์ 30% • รายชื่อ 70%"
+              >
+                รายชื่อ 70%
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center bg-black/50 border border-white/10 rounded-xl p-1">
-              <button onClick={() => setFontSize(s => Math.max(16, s - 2))} className="p-1.5 hover:bg-white/10 rounded-lg text-slate-300">
-                <ZoomOut size={14} />
+          {/* ขวา: จัดชุดบังสุกุล, ฟอนต์, SOS, จัดคิว, นาฬิกา */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowPairingModal(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 rounded-xl text-[11px] font-bold transition-all"
+              title="เปิดมุมมองจัดชุดทอดผ้าบังสุกุลคู่ขนาน แขก-พระสงฆ์"
+            >
+              <Layers size={13} />
+              <span className="hidden sm:inline">จัดชุดบังสุกุล</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSosModal(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-red-950/60 hover:bg-red-700/70 text-red-300 hover:text-white border border-red-500/50 rounded-xl text-[11px] font-black transition-all"
+              title="ส่งข้อความ SOS แจ้งผู้ควบคุมงาน"
+            >
+              <AlertTriangle size={13} className="animate-pulse" /> SOS
+            </button>
+
+            <div className="flex items-center bg-black/50 border border-white/10 rounded-xl p-0.5">
+              <button
+                onClick={() => setFontSize((s) => Math.max(14, s - 2))}
+                className="p-1 hover:bg-white/10 rounded-lg text-slate-300"
+                title="ลดขนาดอักษร"
+              >
+                <ZoomOut size={13} />
               </button>
-              <span className="px-2 text-[11px] font-mono font-bold text-amber-400">{fontSize}px</span>
-              <button onClick={() => setFontSize(s => Math.min(40, s + 2))} className="p-1.5 hover:bg-white/10 rounded-lg text-slate-300">
-                <ZoomIn size={14} />
+              <span className="px-1.5 text-[10px] font-mono font-bold text-amber-400">{fontSize}px</span>
+              <button
+                onClick={() => setFontSize((s) => Math.min(40, s + 2))}
+                className="p-1 hover:bg-white/10 rounded-lg text-slate-300"
+                title="เพิ่มขนาดอักษร"
+              >
+                <ZoomIn size={13} />
               </button>
             </div>
 
             <Link
               href={`/funeraleventdashboard/roles?event_id=${eventId}`}
-              className="hidden md:flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-white/10"
+              className="hidden md:flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-[11px] font-bold border border-white/10"
             >
-              <Settings2 size={14} className="text-emerald-400" /> จัดคิว/เปิดเผยชื่อ
+              <Settings2 size={13} className="text-emerald-400" /> จัดคิว
             </Link>
 
-            <div className="hidden sm:block text-right border-l border-white/10 pl-3">
-              <div className="text-lg font-mono font-black text-cyan-400 leading-none">{currentTime || '--:--:--'}</div>
-              <div className="text-[9px] text-slate-500 font-bold uppercase mt-0.5">LIVE TIME</div>
+            <div className="hidden sm:block text-right border-l border-white/10 pl-2.5">
+              <div className="text-base font-mono font-black text-cyan-400 leading-none">{currentTime || '--:--:--'}</div>
+              <div className="text-[8px] text-slate-500 font-bold uppercase mt-0.5">LIVE TIME</div>
             </div>
           </div>
         </div>
       </header>
 
-      {/* ================= MAIN WORKSPACE ================= */}
+      {/* ================= MARQUEE BAR (สลับโหมด ผู้ร่วมงาน / ผู้ควบคุมงาน) ================= */}
+      <div className="bg-[#060c1d] border-b border-white/10 px-3 md:px-5 py-1.5">
+        <div className="max-w-[1800px] mx-auto flex items-center gap-2.5">
+          {/* ปุ่มสลับโหมดแหล่งข้อความ */}
+          <div className="flex items-center gap-1 shrink-0 bg-black/50 p-0.5 rounded-lg border border-white/10">
+            <button
+              type="button"
+              onClick={() => setMarqueeMode('guest')}
+              className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 transition-all ${
+                marqueeMode === 'guest'
+                  ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Heart size={11} />
+              <span className="hidden sm:inline">ผู้ร่วมงาน</span> ({guestApprovedMessages.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setMarqueeMode('controller')}
+              className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 transition-all ${
+                marqueeMode === 'controller'
+                  ? 'bg-amber-600/30 text-amber-300 border border-amber-500/40'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Megaphone size={11} />
+              <span className="hidden sm:inline">ผู้ควบคุมงาน</span> ({controllerMessages.length})
+            </button>
+          </div>
+
+          {/* พื้นที่ข้อความวิ่ง */}
+          <div className="flex-1 overflow-hidden relative h-6 flex items-center">
+            <div
+              className={`mc-marquee-track text-xs font-bold tracking-wide ${
+                marqueeMode === 'controller' ? 'text-amber-300' : 'text-emerald-300'
+              } ${isMarqueePaused ? 'mc-marquee-paused' : ''}`}
+            >
+              {activeMarqueeText}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsMarqueePaused((p) => !p)}
+            className="p-1 text-slate-400 hover:text-white bg-white/5 rounded shrink-0"
+            title={isMarqueePaused ? 'เล่นอักษรวิ่ง' : 'หยุดอักษรวิ่งชั่วคราว'}
+          >
+            {isMarqueePaused ? <Play size={12} /> : <Pause size={12} />}
+          </button>
+        </div>
+      </div>
+
+      {/* ================= MAIN WORKSPACE (70/30 <-> 30/70) ================= */}
       {isLoading ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-400">
           <Loader2 className="animate-spin text-amber-400" size={32} />
           <span className="text-sm font-bold">กำลังโหลดหน้าจอพิธีกร...</span>
         </div>
       ) : (
-        <div className="flex-1 max-w-[1600px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 md:p-5 overflow-hidden">
-          {/* ================= ฝั่งซ้าย (7-8 คอลัมน์): สคริปต์ & เอกสาร ================= */}
-          <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
-            <div className="flex gap-2 bg-slate-900/80 p-1.5 rounded-2xl border border-white/10">
+        <div className="flex-1 max-w-[1800px] w-full mx-auto flex flex-col lg:flex-row gap-4 p-3 md:p-4 overflow-hidden">
+          {/* ================= ฝั่งซ้าย: สคริปต์ & เอกสารอ่าน ================= */}
+          <div
+            className={`flex flex-col gap-3 transition-all duration-300 min-w-0 ${
+              layoutMode === 'script'
+                ? 'w-full lg:w-[68%] xl:w-[70%]'
+                : 'w-full lg:w-[30%]'
+            }`}
+          >
+            <div className="flex gap-1.5 bg-slate-900/80 p-1 rounded-xl border border-white/10">
               <button
                 onClick={() => setMainTab('script')}
-                className={`flex-1 py-2.5 rounded-xl text-xs md:text-sm font-black flex items-center justify-center gap-2 transition-all ${
+                className={`flex-1 py-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all truncate ${
                   mainTab === 'script' ? 'bg-amber-500 text-black shadow-md' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <Mic size={16} /> สคริปต์พิธีการ ({cues.length} คิว)
+                <Mic size={14} className="shrink-0" />
+                <span className="truncate">
+                  {layoutMode === 'roster' ? `สคริปต์ (${cues.length})` : `สคริปต์พิธีการ (${cues.length} คิว)`}
+                </span>
               </button>
               <button
                 onClick={() => setMainTab('documents')}
-                className={`flex-1 py-2.5 rounded-xl text-xs md:text-sm font-black flex items-center justify-center gap-2 transition-all ${
+                className={`flex-1 py-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all truncate ${
                   mainTab === 'documents' ? 'bg-cyan-500 text-black shadow-md' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <BookOpen size={16} /> เอกสารอ่าน (ประวัติ / สำนึกฯ / บทอาลัย)
+                <BookOpen size={14} className="shrink-0" />
+                <span className="truncate">
+                  {layoutMode === 'roster' ? 'เอกสารอ่าน' : 'เอกสารอ่าน (ประวัติ / สำนึกฯ / บทอาลัย)'}
+                </span>
               </button>
             </div>
 
             {mainTab === 'script' && (
-              <div className="flex-1 flex flex-col gap-4">
+              <div className="flex-1 flex flex-col">
                 {currentCue ? (
-                  <div className="bg-[#0f172a] border border-amber-500/30 rounded-3xl p-6 md:p-8 shadow-2xl flex flex-col flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4 mb-5">
-                      <div className="flex items-center gap-3">
-                        <span className="px-3 py-1 rounded-xl bg-amber-500 text-black font-mono font-black text-sm">
+                  <div
+                    className={`bg-[#0f172a] border border-amber-500/30 rounded-2xl shadow-2xl flex flex-col flex-1 ${
+                      layoutMode === 'roster' ? 'p-4' : 'p-5 md:p-7'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 mb-4">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-amber-500 text-black font-mono font-black text-xs">
                           คิวที่ {currentCue.sort_order} / {cues.length}
                         </span>
-                        <span className="text-xs font-mono font-bold text-cyan-400 bg-cyan-950/60 px-2.5 py-1 rounded-lg border border-cyan-500/30">
+                        <span className="text-[11px] font-mono font-bold text-cyan-400 bg-cyan-950/60 px-2 py-0.5 rounded-lg border border-cyan-500/30">
                           {currentCue.start_time || '--:--'}
                         </span>
-                        <h2 className="text-lg md:text-xl font-black text-white">{currentCue.title}</h2>
+                        <h2 className={`${layoutMode === 'roster' ? 'text-sm' : 'text-lg'} font-black text-white truncate`}>
+                          {currentCue.title}
+                        </h2>
                       </div>
-                      <span className="text-xs font-bold text-purple-300 bg-purple-950/50 px-3 py-1 rounded-lg border border-purple-500/30">
-                        ผู้พูด: {currentCue.speaker_role || 'MC'}
-                      </span>
+                      {layoutMode === 'script' && (
+                        <span className="text-xs font-bold text-teal-300 bg-teal-950/50 px-2.5 py-1 rounded-lg border border-teal-500/30">
+                          ผู้พูด: {currentCue.speaker_role || 'MC'}
+                        </span>
+                      )}
                     </div>
 
                     {currentCue.details && (
-                      <div className="mb-5 px-4 py-2.5 bg-cyan-950/30 border-l-4 border-cyan-400 rounded-r-xl text-xs md:text-sm text-cyan-200 italic">
-                        <strong className="not-italic text-cyan-400 mr-2">[คิวเวที]:</strong>
+                      <div className="mb-3 px-3 py-2 bg-cyan-950/30 border-l-4 border-cyan-400 rounded-r-lg text-xs text-cyan-200 italic">
+                        <strong className="not-italic text-cyan-400 mr-1.5">[คิวเวที]:</strong>
                         {currentCue.details}
                       </div>
                     )}
 
                     <div
-                      className="flex-1 leading-relaxed text-slate-100 whitespace-pre-wrap overflow-y-auto custom-scrollbar pr-2"
-                      style={{ fontSize: `${fontSize}px`, lineHeight: 1.75 }}
+                      className="flex-1 leading-relaxed text-slate-100 whitespace-pre-wrap overflow-y-auto custom-scrollbar pr-1 max-h-[calc(100vh-300px)]"
+                      style={{ fontSize: `${effectiveScriptFontSize}px`, lineHeight: 1.75 }}
                     >
                       {renderScriptWithVariables(currentCue.main_script)}
                     </div>
 
                     {currentCue.sub_script && (
-                      <div className="mt-5 p-4 bg-black/40 border border-orange-500/20 rounded-2xl text-sm text-orange-200/80">
-                        <span className="text-[10px] font-black uppercase text-orange-400 block mb-1">ข้อมูลเสริม / คั่นเวลา</span>
+                      <div className="mt-4 p-3 bg-black/40 border border-orange-500/20 rounded-xl text-xs text-orange-200/80">
+                        <span className="text-[10px] font-black uppercase text-orange-400 block mb-0.5">ข้อมูลเสริม / คั่นเวลา</span>
                         {currentCue.sub_script}
                       </div>
                     )}
 
-                    <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between gap-3">
+                    <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between gap-2">
                       <button
-                        onClick={() => setCurrentCueIdx(prev => Math.max(0, prev - 1))}
+                        onClick={() => setCurrentCueIdx((prev) => Math.max(0, prev - 1))}
                         disabled={currentCueIdx === 0}
-                        className="px-5 py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-white font-bold text-sm rounded-2xl flex items-center gap-2 transition-all"
+                        className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-white font-bold text-xs rounded-xl flex items-center gap-1 transition-all"
                       >
-                        <ChevronLeft size={18} /> คิวก่อนหน้า
+                        <ChevronLeft size={16} />
+                        {layoutMode === 'roster' ? 'ก่อนหน้า' : 'คิวก่อนหน้า'}
                       </button>
                       <button
-                        onClick={() => setCurrentCueIdx(prev => Math.min(cues.length - 1, prev + 1))}
+                        onClick={() => setCurrentCueIdx((prev) => Math.min(cues.length - 1, prev + 1))}
                         disabled={currentCueIdx >= cues.length - 1}
-                        className="px-6 py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-30 text-black font-black text-sm rounded-2xl flex items-center gap-2 transition-all shadow-lg"
+                        className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-30 text-black font-black text-xs rounded-xl flex items-center gap-1 transition-all shadow-lg"
                       >
-                        คิวถัดไป <ChevronRight size={18} />
+                        {layoutMode === 'roster' ? 'ถัดไป' : 'คิวถัดไป'}
+                        <ChevronRight size={16} />
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex-1 bg-slate-900/50 border border-dashed border-white/10 rounded-3xl flex flex-col items-center justify-center p-10 text-center">
-                    <FileText size={40} className="text-slate-600 mb-3" />
-                    <p className="text-base font-bold text-slate-300">ยังไม่มีสคริปต์ในงานนี้</p>
+                  <div className="flex-1 bg-slate-900/50 border border-dashed border-white/10 rounded-2xl flex flex-col items-center justify-center p-8 text-center">
+                    <FileText size={36} className="text-slate-600 mb-3" />
+                    <p className="text-sm font-bold text-slate-300">ยังไม่มีสคริปต์ในงานนี้</p>
                     <Link
                       href={`/officialeventdashboard/script-builder?event_id=${eventId}`}
-                      className="mt-4 px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs rounded-xl"
+                      className="mt-3 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs rounded-xl"
                     >
                       ไปหน้าสร้างสคริปต์
                     </Link>
@@ -656,12 +1458,12 @@ function FuneralMcLiveContent() {
             )}
 
             {mainTab === 'documents' && (
-              <div className="flex-1 bg-[#0f172a] border border-cyan-500/30 rounded-3xl p-6 flex flex-col shadow-2xl">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4 mb-4">
-                  <div className="flex flex-wrap gap-2">
+              <div className="flex-1 bg-[#0f172a] border border-cyan-500/30 rounded-2xl p-4 md:p-5 flex flex-col shadow-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 mb-3">
+                  <div className="flex flex-wrap gap-1.5">
                     {[
-                      { id: 'bio', label: 'ประวัติผู้วายชนม์', icon: BookOpen },
-                      { id: 'royal_grace', label: 'สำนึกในพระมหากรุณาธิคุณ', icon: ScrollText },
+                      { id: 'bio', label: layoutMode === 'roster' ? 'ประวัติ' : 'ประวัติผู้วายชนม์', icon: BookOpen },
+                      { id: 'royal_grace', label: layoutMode === 'roster' ? 'สำนึกฯ' : 'สำนึกในพระมหากรุณาธิคุณ', icon: ScrollText },
                       { id: 'eulogy', label: 'บทอาลัย', icon: Heart },
                     ].map((d) => {
                       const Icon = d.icon;
@@ -669,13 +1471,13 @@ function FuneralMcLiveContent() {
                         <button
                           key={d.id}
                           onClick={() => { setDocTab(d.id as any); setIsEditingDoc(false); }}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all ${
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 border transition-all ${
                             docTab === d.id
                               ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
                               : 'bg-black/40 border-white/10 text-slate-400 hover:text-white'
                           }`}
                         >
-                          <Icon size={14} /> {d.label}
+                          <Icon size={13} /> {d.label}
                         </button>
                       );
                     })}
@@ -685,17 +1487,17 @@ function FuneralMcLiveContent() {
                     <button
                       onClick={handleSaveDocuments}
                       disabled={isSavingDoc}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5"
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-black flex items-center gap-1"
                     >
-                      {isSavingDoc ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                      บันทึกเอกสาร
+                      {isSavingDoc ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                      บันทึก
                     </button>
                   ) : (
                     <button
                       onClick={() => setIsEditingDoc(true)}
-                      className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-white/10"
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-bold flex items-center gap-1 border border-white/10"
                     >
-                      <Edit3 size={14} /> แก้ไขข้อความ
+                      <Edit3 size={12} /> แก้ไข
                     </button>
                   )}
                 </div>
@@ -703,17 +1505,17 @@ function FuneralMcLiveContent() {
                 {isEditingDoc ? (
                   <textarea
                     value={docs[docTab]}
-                    onChange={(e) => setDocs(prev => ({ ...prev, [docTab]: e.target.value }))}
+                    onChange={(e) => setDocs((prev) => ({ ...prev, [docTab]: e.target.value }))}
                     placeholder="วางหรือพิมพ์เนื้อหาเอกสารสำหรับพิธีกรอ่านหน้างาน..."
-                    className="flex-1 min-h-[400px] w-full bg-black/60 border border-cyan-500/40 rounded-2xl p-5 text-base text-white outline-none resize-none leading-relaxed custom-scrollbar"
+                    className="flex-1 min-h-[360px] w-full bg-black/60 border border-cyan-500/40 rounded-xl p-4 text-sm text-white outline-none resize-none leading-relaxed custom-scrollbar"
                   />
                 ) : (
                   <div
-                    className="flex-1 min-h-[400px] overflow-y-auto custom-scrollbar pr-2 text-slate-100 whitespace-pre-wrap"
-                    style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}
+                    className="flex-1 min-h-[360px] max-h-[calc(100vh-280px)] overflow-y-auto custom-scrollbar pr-1 text-slate-100 whitespace-pre-wrap"
+                    style={{ fontSize: `${effectiveScriptFontSize}px`, lineHeight: 1.8 }}
                   >
                     {docs[docTab] || (
-                      <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm">
+                      <div className="h-full flex flex-col items-center justify-center text-slate-500 text-xs">
                         <p>ยังไม่มีเนื้อหาในหมวดนี้</p>
                       </div>
                     )}
@@ -723,25 +1525,197 @@ function FuneralMcLiveContent() {
             )}
           </div>
 
-          {/* ================= ฝั่งขวา (4-5 คอลัมน์): บอร์ดรายชื่อ Accordion + ขอบสี + Thumbnail ================= */}
-          {/* ================= ฝั่งขวา (4-5 คอลัมน์): บอร์ดรายชื่อ Accordion ขอบเกือบตรง + Thumbnail ================= */}
-          <div className="lg:col-span-5 xl:col-span-4 bg-[#080f24] border border-white/10 rounded-xl flex flex-col overflow-hidden shadow-2xl max-h-[calc(100vh-110px)]">
-            <div className="px-4 py-3 bg-black/40 border-b border-white/10 flex items-center justify-between">
-              <span className="text-xs font-black text-slate-200 uppercase tracking-wider">
-                บอร์ดรายชื่อประจำรอบ ({assignments.length})
-              </span>
-              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                Realtime
-              </span>
+          {/* ================= ฝั่งขวา: บอร์ดรายชื่อ Accordion + สไลด์/BGM + จัดลำดับทันที ================= */}
+          <div
+            className={`bg-[#080f24] border border-white/10 rounded-xl flex flex-col overflow-hidden shadow-2xl max-h-[calc(100vh-145px)] transition-all duration-300 min-w-0 ${
+              layoutMode === 'script'
+                ? 'w-full lg:w-[32%] xl:w-[30%]'
+                : 'w-full lg:w-[70%]'
+            }`}
+          >
+            {/* Header บอร์ดรายชื่อ */}
+            <div className="px-3.5 py-2.5 bg-black/45 border-b border-white/10 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-black text-slate-100 truncate">
+                    บอร์ดรายชื่อ ({filteredCount}/{assignments.length})
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    Realtime
+                  </span>
+                  {isSlideshowRunning && (
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-amber-500 text-black flex items-center gap-1 animate-pulse">
+                      <Radio size={11} /> SLIDE {(slideIdx % Math.max(1, slideshowPool.length)) + 1}/{slideshowPool.length}
+                    </span>
+                  )}
+                </div>
+
+                {/* ปุ่มเปิดแผงควบคุม สไลด์โชว์ / BGM */}
+                <div className="flex items-center gap-1.5">
+                  {(onAirItemId || onAirSetNumber !== null || isSlideshowRunning) && (
+                    <button
+                      type="button"
+                      onClick={handleStopStage}
+                      className="px-2 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/40 border border-red-500/40 text-red-300 text-[10px] font-bold flex items-center gap-1"
+                      title="หยุดส่งภาพขึ้นจอเวที"
+                    >
+                      <MonitorOff size={12} /> ปิดจอ
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowMediaPanel((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all ${
+                      showMediaPanel || isSlideshowRunning || isBgmPlaying
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                        : 'bg-white/5 border-white/15 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Music size={12} /> สไลด์ & BGM
+                  </button>
+                </div>
+              </div>
+
+              {/* ตัวกรองกลุ่มรายชื่อ */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Filter size={12} className="text-slate-400 shrink-0" />
+                <select
+                  value={roleFilter}
+                  onChange={(e) => {
+                    setRoleFilter(e.target.value);
+                    setSlideIdx(0);
+                  }}
+                  className="flex-1 min-w-[140px] bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-200 outline-none focus:border-cyan-400"
+                >
+                  <option value="all">แสดงรวมทุกกลุ่ม ({assignments.length})</option>
+                  {Object.entries(groupedRoles).map(([rk, items]) => (
+                    <option key={rk} value={rk}>
+                      {ROLE_META[rk]?.label || rk} ({items.length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* แผงควบคุมสไลด์โชว์ต่อเนื่อง & Background Music */}
+              {showMediaPanel && (
+                <div className="p-2.5 bg-[#0b1633] border border-cyan-500/30 rounded-xl space-y-2.5 text-[11px]">
+                  {/* แถวควบคุมสไลด์ */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleStartSlideshow}
+                        className={`px-3 py-1.5 rounded-lg font-black flex items-center gap-1.5 transition-all ${
+                          isSlideshowRunning
+                            ? 'bg-amber-500 text-black'
+                            : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                        }`}
+                      >
+                        {isSlideshowRunning ? <Pause size={13} /> : <Play size={13} />}
+                        {isSlideshowRunning ? 'หยุดสไลด์' : 'เริ่มฉายสไลด์ต่อเนื่อง'}
+                      </button>
+                      <span className="text-slate-400 text-[10px]">
+                        พร้อมฉาย {slideshowPool.length} ภาพ
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">เลื่อนทุก</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={60}
+                        value={slideInterval}
+                        onChange={(e) => setSlideInterval(Math.max(2, parseInt(e.target.value, 10) || 5))}
+                        className="w-12 bg-black border border-white/15 rounded-md px-1.5 py-1 text-center font-mono text-amber-300 outline-none"
+                      />
+                      <span className="text-slate-400">วินาที</span>
+                    </div>
+                  </div>
+
+                  {/* แถวควบคุม BGM */}
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={bgmUrl.startsWith('blob:') ? '' : bgmUrl}
+                        onChange={(e) => {
+                          setBgmUrl(e.target.value);
+                          setBgmFileName('');
+                        }}
+                        placeholder="วางลิงก์เสียง MP3 / Audio URL..."
+                        className="flex-1 min-w-[140px] bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none focus:border-cyan-400"
+                      />
+                      <label className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-white/15 rounded-lg font-bold cursor-pointer flex items-center gap-1">
+                        <Upload size={11} /> ไฟล์เสียง
+                        <input type="file" accept="audio/*" className="hidden" onChange={handleBgmFileSelect} />
+                      </label>
+                      {bgmUrl.startsWith('http') && (
+                        <button
+                          type="button"
+                          onClick={handleSaveBgmUrl}
+                          disabled={isSavingBgm}
+                          className="px-2 py-1 bg-teal-600/30 hover:bg-teal-600/50 text-teal-300 border border-teal-500/40 rounded-lg font-bold"
+                          title="บันทึกลิงก์เพลง BGM ลงงานนี้"
+                        >
+                          {isSavingBgm ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleToggleBgm}
+                        className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 border ${
+                          isBgmPlaying
+                            ? 'bg-emerald-600/25 border-emerald-500/50 text-emerald-300'
+                            : 'bg-slate-800 border-white/10 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {isBgmPlaying ? <Pause size={12} /> : <Play size={12} />}
+                        {isBgmPlaying ? 'หยุดเพลง' : 'เล่น BGM'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsBgmMuted((m) => !m)}
+                        className="p-1 text-slate-300 hover:text-white"
+                      >
+                        {isBgmMuted ? <VolumeX size={14} className="text-red-400" /> : <Volume2 size={14} className="text-cyan-400" />}
+                      </button>
+
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={isBgmMuted ? 0 : bgmVolume}
+                        onChange={(e) => {
+                          setIsBgmMuted(false);
+                          setBgmVolume(parseFloat(e.target.value));
+                        }}
+                        className="w-24 accent-cyan-400"
+                      />
+
+                      <span className="text-[10px] text-slate-400 flex items-center gap-1 truncate">
+                        <Repeat size={10} /> {bgmFileName || (bgmUrl ? 'พร้อมเล่น (วนลูป)' : 'ยังไม่ได้เลือกเพลง')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
+            {/* รายการหมวดหมู่ Accordion */}
             <div className="p-3 space-y-3 overflow-y-auto flex-1 custom-scrollbar">
-              {Object.keys(groupedRoles).length === 0 ? (
+              {visibleGroupedEntries.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500">
                   ยังไม่มีการมอบหมายรายชื่อในรอบพิธีนี้
                 </div>
               ) : (
-                Object.entries(groupedRoles).map(([roleType, items]) => {
+                visibleGroupedEntries.map(([roleType, items]) => {
                   const meta = ROLE_META[roleType] || {
                     label: roleType,
                     icon: Users,
@@ -749,40 +1723,60 @@ function FuneralMcLiveContent() {
                     borderLeft: 'border-l-slate-400',
                     headerBg: 'bg-slate-800/50 border-white/10',
                     badgeBg: 'bg-white/10 text-slate-300',
+                    placeholder: '',
                   };
                   const Icon = meta.icon;
                   const isCollapsed = !!collapsedGroups[roleType];
 
                   return (
-                    /* กล่องคลุมหมวดหมู่ ขอบซ้ายสีหนา + มุมโค้งเกือบตรง */
                     <div
                       key={roleType}
                       className={`bg-slate-900/65 border-y border-r border-white/10 border-l-[4px] ${meta.borderLeft} rounded-xl overflow-hidden shadow-md`}
                     >
-                      {/* หัวหมวด Accordion พับ/กาง พร้อมจำนวนในวงเล็บ */}
-                      <button
-                        type="button"
-                        onClick={() => toggleGroup(roleType)}
-                        className={`w-full px-3.5 py-2.5 flex items-center justify-between transition-all hover:brightness-110 ${meta.headerBg}`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
+                      {/* หัวหมวด Accordion */}
+                      <div className={`w-full px-3 py-2 flex items-center justify-between gap-2 ${meta.headerBg}`}>
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(roleType)}
+                          className="flex-1 flex items-center gap-2 min-w-0 text-left hover:brightness-110"
+                        >
                           <div className={`p-1.5 rounded-lg bg-black/40 ${meta.color} shrink-0`}>
-                            <Icon size={15} />
+                            <Icon size={14} />
                           </div>
                           <span className={`text-xs font-black truncate ${meta.color}`}>
                             {meta.label} ({items.length})
                           </span>
-                        </div>
-                        {isCollapsed ? (
-                          <ChevronRight size={16} className="text-slate-400 shrink-0" />
-                        ) : (
-                          <ChevronDown size={16} className="text-slate-400 shrink-0" />
-                        )}
-                      </button>
+                        </button>
 
-                      {/* รายการแถวภายในหมวด (ขนาดแถวกะทัดรัดเท่าเดิม) */}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {roleType === 'pangsukul' && (
+                            <button
+                              type="button"
+                              onClick={() => setShowPairingModal(true)}
+                              className="px-2 py-1 bg-blue-500/20 hover:bg-blue-500/40 text-blue-200 border border-blue-400/40 rounded-md text-[10px] font-black flex items-center gap-1"
+                            >
+                              <Layers size={11} /> จัดชุดคู่ขนาน
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleGroup(roleType)}
+                            className="p-0.5 text-slate-400 hover:text-white"
+                          >
+                            {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* เนื้อหาแถวรายชื่อ (ขยายเป็น 2 คอลัมน์อัตโนมัติในโหมดรายชื่อ 70%) */}
                       {!isCollapsed && (
-                        <div className="p-2.5 space-y-2 border-t border-white/10">
+                        <div
+                          className={`p-2.5 border-t border-white/10 grid gap-2 ${
+                            layoutMode === 'roster'
+                              ? 'grid-cols-1 xl:grid-cols-2'
+                              : 'grid-cols-1'
+                          }`}
+                        >
                           {items.map((item, idx) => {
                             const att = item.event_attendees;
                             const extra = item.extra_details || {};
@@ -793,10 +1787,44 @@ function FuneralMcLiveContent() {
                               return (
                                 <div
                                   key={item.id}
-                                  className={`p-2.5 rounded-lg bg-black/45 border-y border-r border-white/10 border-l-[4px] ${meta.borderLeft} flex items-center gap-2 text-amber-300/75 text-xs`}
+                                  className={`p-2.5 rounded-lg bg-black/45 border-y border-r border-white/10 border-l-[4px] ${meta.borderLeft} flex items-center justify-between gap-2 text-amber-300/80 text-xs`}
                                 >
-                                  <Lock size={13} className="shrink-0" />
-                                  <span className="font-bold">คิวที่ {idx + 1}: รอยืนยันรายชื่อหน้างาน</span>
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {/* ยังปรับลำดับได้ก่อนเปิดเผย */}
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      key={`seq-lock-${item.id}-${item.sequence_order}`}
+                                      defaultValue={item.sequence_order || idx + 1}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onBlur={(e) => handleUpdateSequence(item, e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                                      }}
+                                      className="w-10 bg-black/70 border border-white/15 rounded px-1 py-0.5 text-center text-[11px] font-mono text-cyan-300 outline-none focus:border-cyan-400 shrink-0"
+                                      title="พิมพ์เลขลำดับใหม่แล้วกด Enter"
+                                    />
+                                    <Lock size={13} className="shrink-0" />
+                                    <span className="font-bold truncate">คิวที่ {idx + 1}: รอยืนยันรายชื่อหน้างาน</span>
+                                  </div>
+                                  <div className="flex flex-col gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => handleMoveSequence(roleType, idx, -1)}
+                                      className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                    >
+                                      <ArrowUp size={11} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === items.length - 1}
+                                      onClick={() => handleMoveSequence(roleType, idx, 1)}
+                                      className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                    >
+                                      <ArrowDown size={11} />
+                                    </button>
+                                  </div>
                                 </div>
                               );
                             }
@@ -804,22 +1832,62 @@ function FuneralMcLiveContent() {
                             return (
                               <div
                                 key={item.id}
-                                className={`p-2.5 rounded-lg border-y border-r border-l-[4px] transition-all ${meta.borderLeft} ${
+                                onClick={() => handleToggleItemOnAir(item)}
+                                className={`p-2.5 rounded-lg border-y border-r border-l-[4px] transition-all cursor-pointer ${meta.borderLeft} ${
                                   isLiveOnAir
-                                    ? 'bg-[#123836] border-y-emerald-500/60 border-r-emerald-500/60 shadow-md'
+                                    ? 'bg-[#123836] border-y-emerald-400/70 border-r-emerald-400/70 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
                                     : item.is_completed
-                                      ? 'bg-black/25 border-y-white/5 border-r-white/5 opacity-45'
-                                      : 'bg-black/45 border-y-white/10 border-r-white/10 hover:bg-[#111e3d]'
+                                      ? 'bg-black/25 border-y-white/5 border-r-white/5 opacity-50'
+                                      : 'bg-black/45 border-y-white/10 border-r-white/10 hover:bg-[#111e3d] hover:border-y-cyan-500/30'
                                 }`}
+                                title="แตะแถบนี้เพื่อส่งภาพและรายชื่อขึ้นจอเวที (ON AIR)"
                               >
-                                <div className="flex items-start gap-2.5">
-                                  {/* กล่องเลขลำดับ */}
-                                  <span className="w-6 h-6 rounded-md bg-white/5 text-cyan-400 font-mono text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
-                                    {idx + 1}
-                                  </span>
+                                <div className="flex items-start gap-2">
+                                  {/* แก้เลขลำดับได้ทันที + ปุ่มเลื่อนขึ้นลง */}
+                                  <div
+                                    className="flex flex-col items-center gap-1 shrink-0"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      key={`seq-${item.id}-${item.sequence_order}`}
+                                      defaultValue={item.sequence_order || idx + 1}
+                                      onBlur={(e) => handleUpdateSequence(item, e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                                      }}
+                                      className={`w-10 rounded px-1 py-0.5 text-center text-xs font-mono font-black outline-none border ${
+                                        savingSeqId === item.id
+                                          ? 'border-amber-400 bg-amber-950/50 text-amber-300'
+                                          : 'border-white/15 bg-black/70 text-cyan-400 focus:border-cyan-400'
+                                      }`}
+                                      title="พิมพ์เลขลำดับเพื่อเรียงใหม่ทันที"
+                                    />
+                                    <div className="flex gap-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => handleMoveSequence(roleType, idx, -1)}
+                                        className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                        title="เลื่อนขึ้น"
+                                      >
+                                        <ArrowUp size={10} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === items.length - 1}
+                                        onClick={() => handleMoveSequence(roleType, idx, 1)}
+                                        className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                        title="เลื่อนลง"
+                                      >
+                                        <ArrowDown size={10} />
+                                      </button>
+                                    </div>
+                                  </div>
 
-                                  {/* รูป Thumbnail (แตะเพื่อขยายใหญ่ลอยตัว) */}
-                                  <div className="shrink-0">
+                                  {/* Thumbnail (แตะเพื่อขยายใหญ่ลอยตัว) */}
+                                  <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
                                     {thumbUrl ? (
                                       <button
                                         type="button"
@@ -831,13 +1899,13 @@ function FuneralMcLiveContent() {
                                             bio: att?.bio_note,
                                           })
                                         }
-                                        className="w-11 h-12 rounded-lg overflow-hidden border border-white/20 hover:border-amber-400 transition-all hover:scale-105 bg-black block"
+                                        className="w-12 h-14 rounded-lg overflow-hidden border border-white/20 hover:border-amber-400 transition-all hover:scale-105 bg-black block shadow"
                                         title="แตะเพื่อขยายภาพใหญ่"
                                       >
                                         <img src={thumbUrl} alt={att?.fullname} className="w-full h-full object-cover" />
                                       </button>
                                     ) : (
-                                      <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-slate-600">
+                                      <div className="w-12 h-14 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-slate-600">
                                         <ImageIcon size={16} />
                                       </div>
                                     )}
@@ -845,17 +1913,26 @@ function FuneralMcLiveContent() {
 
                                   {/* ข้อมูลบุคคล */}
                                   <div className="min-w-0 flex-1">
-                                    {item.group_name && (
-                                      <span className={`inline-block text-[10px] font-black px-1.5 py-0.5 rounded mb-0.5 ${meta.badgeBg}`}>
-                                        คณะ: {item.group_name}
-                                      </span>
-                                    )}
-                                    <div className={`text-sm font-black leading-snug ${item.is_completed ? 'line-through text-slate-400' : isLiveOnAir ? 'text-amber-300' : 'text-white'}`}>
-                                      {att?.prefix}{att?.fullname}
+                                    <div className="flex items-start justify-between gap-1">
+                                      <div className="min-w-0">
+                                        {item.group_name && (
+                                          <span className={`inline-block text-[10px] font-black px-1.5 py-0.5 rounded mb-0.5 ${meta.badgeBg}`}>
+                                            คณะ: {item.group_name}
+                                          </span>
+                                        )}
+                                        <div className={`text-sm font-black leading-snug ${item.is_completed ? 'line-through text-slate-400' : isLiveOnAir ? 'text-amber-300' : 'text-white'}`}>
+                                          {att?.prefix}{att?.fullname}
+                                        </div>
+                                      </div>
+                                      {isLiveOnAir && (
+                                        <span className="shrink-0 w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)] animate-pulse mt-1" />
+                                      )}
                                     </div>
+
                                     {(att?.position || att?.organization) && (
                                       <div className="text-[11px] text-slate-300 mt-0.5 leading-snug">
-                                        {att?.position} {att?.organization && <span className="text-cyan-400">• {att.organization}</span>}
+                                        {att?.position}{' '}
+                                        {att?.organization && <span className="text-cyan-400">• {att.organization}</span>}
                                       </div>
                                     )}
                                     {att?.bio_note && (
@@ -863,18 +1940,17 @@ function FuneralMcLiveContent() {
                                         {att.bio_note}
                                       </div>
                                     )}
-
                                     {roleType === 'wreath_giver' && extra.wreath_style && (
-                                      <div className="mt-1 text-[11px] text-rose-300">💐 {extra.wreath_style}</div>
+                                      <div className="mt-1 text-[11px] text-slate-200">พวงหรีด: {extra.wreath_style}</div>
                                     )}
                                     {roleType === 'donation_recipient' && (extra.cash_amount || extra.items) && (
                                       <div className="mt-1 text-[11px] text-teal-300">
-                                        {extra.cash_amount && <span>💰 {extra.cash_amount} </span>}
-                                        {extra.items && <span>📦 {extra.items}</span>}
+                                        {extra.cash_amount && <span>{extra.cash_amount} </span>}
+                                        {extra.items && <span>• {extra.items}</span>}
                                       </div>
                                     )}
                                     {roleType === 'performance_group' && (
-                                      <div className="mt-1 text-[11px] text-purple-300 space-y-0.5">
+                                      <div className="mt-1 text-[11px] text-sky-300 space-y-0.5">
                                         {extra.performers && <div>ผู้แสดง: {extra.performers}</div>}
                                         {extra.trainers && <div>ผู้ฝึกสอน: {extra.trainers}</div>}
                                         {extra.director && <div>ผอ.ฝึกสอน: {extra.director}</div>}
@@ -886,9 +1962,13 @@ function FuneralMcLiveContent() {
                                   </div>
                                 </div>
 
-                                {/* ปุ่มจัดการคิว */}
-                                <div className="mt-2 pt-2 border-t border-white/10 flex items-center gap-2">
+                                {/* ปุ่มควบคุมท้ายแถว */}
+                                <div
+                                  className="mt-2 pt-2 border-t border-white/10 flex items-center gap-2"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
                                   <button
+                                    type="button"
                                     onClick={() => handleToggleCompleted(item)}
                                     className={`flex-1 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
                                       item.is_completed
@@ -900,11 +1980,12 @@ function FuneralMcLiveContent() {
                                   </button>
 
                                   <button
-                                    onClick={() => handleSendOnAir(item)}
+                                    type="button"
+                                    onClick={() => handleToggleItemOnAir(item)}
                                     className={`px-3 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 transition-all ${
                                       isLiveOnAir
                                         ? 'bg-[#00E676] text-black shadow-[0_0_10px_rgba(0,230,118,0.5)]'
-                                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10'
+                                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10'
                                     }`}
                                   >
                                     {isLiveOnAir ? <MonitorUp size={13} /> : <MonitorOff size={13} />}
@@ -925,14 +2006,509 @@ function FuneralMcLiveContent() {
         </div>
       )}
 
+      {/* ========================================================
+          🤝 MODAL: จัดชุดคู่ขนาน ทอดผ้าบังสุกุล (แขก ↔ พระสงฆ์)
+          ======================================================== */}
+      {showPairingModal && (
+        <div
+          className="fixed inset-0 z-[160] bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+          onClick={() => setShowPairingModal(false)}
+        >
+          <div
+            className="bg-[#060d20] border border-cyan-500/40 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header & Totals */}
+            <div className="px-5 py-4 bg-[#0b1430] border-b border-white/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base md:text-lg font-black text-white flex items-center gap-2">
+                  <Layers className="text-cyan-400" size={20} />
+                  จัดชุดคู่ขนาน ทอดผ้าบังสุกุล (แขก ↔ พระสงฆ์)
+                </h2>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSavePairingConfig}
+                    disabled={isSavingPairing}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5"
+                  >
+                    {isSavingPairing ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                    บันทึกการจัดชุด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPairingModal(false)}
+                    className="p-2 bg-white/5 hover:bg-red-600 text-slate-300 hover:text-white rounded-xl transition-colors"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+
+              {/* แถบสรุปจำนวนรวม (เห็นได้ตลอด) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="px-3 py-2 rounded-xl bg-cyan-950/40 border border-cyan-500/30 flex justify-between items-center">
+                  <span className="text-cyan-200/80">แขกทอดผ้า</span>
+                  <span className="font-mono font-black text-cyan-300 text-base">{pangsukulGuests.length} ท่าน</span>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-amber-950/40 border border-amber-500/30 flex justify-between items-center">
+                  <span className="text-amber-200/80">พระสงฆ์ชักผ้า</span>
+                  <span className="font-mono font-black text-amber-300 text-base">{pangsukulMonks.length} รูป</span>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/30 flex justify-between items-center">
+                  <span className="text-emerald-200/80">รวมทั้งหมด</span>
+                  <span className="font-mono font-black text-emerald-300 text-base">{pangsukulSets.length} ชุด</span>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 flex justify-between items-center">
+                  <span className="text-slate-400">เชิญแล้ว</span>
+                  <span className="font-mono font-black text-white text-base">
+                    {pangsukulGuests.filter((g) => g.is_completed).length}/{pangsukulGuests.length}
+                  </span>
+                </div>
+              </div>
+
+              {/* Preset รูปแบบการจัดชุด */}
+              <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
+                <span className="text-slate-400 font-bold">ชุดที่ 1 = {pairingConfig.setSizes[0] ?? 1} คู่</span>
+                <span className="text-slate-600">|</span>
+                <span className="text-slate-300 font-bold">ชุดที่ 2 เป็นต้นไป ชุดละ:</span>
+                <div className="flex items-center gap-1">
+                  {PANGSUKUL_PRESETS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => handleApplyDefaultSizeFromSet2(n)}
+                      className={`px-2.5 py-1 rounded-lg font-mono font-black border transition-all ${
+                        pairingConfig.defaultSize === n
+                          ? 'bg-cyan-500 text-black border-cyan-400'
+                          : 'bg-black/50 text-slate-300 border-white/15 hover:border-cyan-400'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1 ml-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={customDefaultSize}
+                      onChange={(e) => setCustomDefaultSize(e.target.value)}
+                      className="w-12 bg-black border border-white/15 rounded-lg px-1.5 py-1 text-center font-mono text-white outline-none focus:border-cyan-400"
+                      title="ระบุจำนวนต่อชุดเอง"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleApplyDefaultSizeFromSet2(parseInt(customDefaultSize, 10) || 1)}
+                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg font-bold border border-white/10"
+                    >
+                      ใช้ค่านี้
+                    </button>
+                  </div>
+                </div>
+
+                <label className="ml-auto flex items-center gap-1.5 cursor-pointer text-amber-200 bg-amber-950/30 border border-amber-500/30 px-2.5 py-1 rounded-lg font-bold">
+                  <input
+                    type="checkbox"
+                    checked={pairingConfig.repeatMonks}
+                    onChange={(e) => setPairingConfig((prev) => ({ ...prev, repeatMonks: e.target.checked }))}
+                    className="accent-amber-400"
+                  />
+                  วนรายชื่อพระสงฆ์ซ้ำ (กรณีพระน้อยกว่าแขก)
+                </label>
+              </div>
+            </div>
+
+            {/* เนื้อหาคู่ขนาน แขก (ซ้าย: ฟ้า) ↔ พระสงฆ์ (ขวา: อำพัน) */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4">
+              {pangsukulSets.length === 0 ? (
+                <div className="py-16 text-center text-slate-400 text-sm">
+                  ยังไม่มีรายชื่อผู้ทอดผ้าบังสุกุลในรอบพิธีนี้
+                </div>
+              ) : (
+                pangsukulSets.map((setObj, sIdx) => {
+                  const isSetDone = setObj.rows.every((r) => r.guest.is_completed);
+                  const isSetLive = onAirSetNumber === setObj.setNumber;
+
+                  return (
+                    <div
+                      key={setObj.setNumber}
+                      className={`rounded-2xl border overflow-hidden ${
+                        isSetLive ? 'border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.2)]' : 'border-white/10 bg-[#0b1329]'
+                      }`}
+                    >
+                      {/* หัวชุด */}
+                      <div className="px-4 py-2.5 bg-black/50 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-3">
+                          <span className="px-3 py-1 rounded-lg bg-cyan-500 text-black font-black text-xs">
+                            ชุดที่ {setObj.setNumber}
+                          </span>
+                          <span className="text-xs font-bold text-slate-300">
+                            จำนวนในชุดนี้: {setObj.rows.length} คู่
+                          </span>
+                          {/* ปรับจำนวนเฉพาะชุดนี้ */}
+                          <select
+                            value={setObj.size}
+                            onChange={(e) => handleSetSizeOverride(sIdx, parseInt(e.target.value, 10))}
+                            className="bg-black border border-white/15 rounded-md px-2 py-0.5 text-[11px] font-bold text-amber-300 outline-none"
+                            title="ปรับจำนวนแขกเฉพาะชุดนี้"
+                          >
+                            {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((sz) => (
+                              <option key={sz} value={sz}>
+                                กำหนด {sz} คู่
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCompleteSet(setObj, !isSetDone)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 ${
+                              isSetDone
+                                ? 'bg-slate-800 text-slate-400'
+                                : 'bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40'
+                            }`}
+                          >
+                            <CheckCircle2 size={13} /> {isSetDone ? 'ยกเลิกเชิญชุดนี้' : 'เชิญแล้วทั้งชุด'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSendSetOnAir(setObj)}
+                            className={`px-3 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 ${
+                              isSetLive
+                                ? 'bg-[#00E676] text-black'
+                                : 'bg-slate-800 hover:bg-slate-700 text-white border border-white/15'
+                            }`}
+                          >
+                            {isSetLive ? <MonitorUp size={13} /> : <MonitorOff size={13} />}
+                            {isSetLive ? 'ON AIR ทั้งชุด' : 'ส่งทั้งชุดขึ้นจอ'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* หัวคอลัมน์ 2 ฝั่ง */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 border-b border-white/10 text-[11px] font-black">
+                        <div className="px-4 py-1.5 bg-cyan-950/40 text-cyan-300 border-b md:border-b-0 md:border-r border-white/10">
+                          ฝั่งซ้าย • แขกผู้ขึ้นทอดผ้าบังสุกุล
+                        </div>
+                        <div className="px-4 py-1.5 bg-amber-950/40 text-amber-300">
+                          ฝั่งขวา • พระสงฆ์พิจารณาชักผ้าบังสุกุล
+                        </div>
+                      </div>
+
+                      {/* แถวคู่ขนาน */}
+                      <div className="divide-y divide-white/5">
+                        {setObj.rows.map((row) => {
+                          const g = row.guest;
+                          const m = row.monk;
+                          const gAtt = g.event_attendees;
+                          const mAtt = m?.event_attendees;
+                          const gImg = getItemImageUrl(g);
+                          const mImg = m ? getItemImageUrl(m) : null;
+
+                          return (
+                            <div key={g.id} className="grid grid-cols-1 md:grid-cols-2">
+                              {/* ซ้าย: แขกทอดผ้า (โทนฟ้า/ขาว) */}
+                              <div className={`p-3 flex items-center gap-3 md:border-r border-white/10 border-l-[4px] border-l-cyan-400 ${g.is_completed ? 'opacity-45 bg-black/25' : 'bg-cyan-950/15'}`}>
+                                <div className="flex flex-col items-center shrink-0 w-10">
+                                  <span className="text-[11px] font-mono font-black text-cyan-300">
+                                    {setObj.setNumber}.{row.subIndex}
+                                  </span>
+                                  <span className="text-[9px] text-slate-400">#{row.globalIndex + 1}</span>
+                                </div>
+
+                                {g.is_revealed ? (
+                                  <>
+                                    {gImg ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEnlargedPhoto({
+                                            url: gImg,
+                                            title: `${gAtt?.prefix || ''}${gAtt?.fullname || ''}`.trim(),
+                                            subtitle: [gAtt?.position, gAtt?.organization].filter(Boolean).join(' • '),
+                                            bio: gAtt?.bio_note,
+                                          })
+                                        }
+                                        className="w-11 h-12 rounded-lg overflow-hidden border border-cyan-400/40 shrink-0 bg-black"
+                                      >
+                                        <img src={gImg} alt={gAtt?.fullname} className="w-full h-full object-cover" />
+                                      </button>
+                                    ) : (
+                                      <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-slate-600 shrink-0">
+                                        <ImageIcon size={15} />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className={`text-sm font-black text-cyan-100 ${g.is_completed ? 'line-through' : ''}`}>
+                                        {gAtt?.prefix}{gAtt?.fullname}
+                                      </div>
+                                      {(gAtt?.position || gAtt?.organization) && (
+                                        <div className="text-[11px] text-cyan-300/80 truncate">
+                                          {gAtt?.position} {gAtt?.organization && `• ${gAtt.organization}`}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="flex items-center gap-2 text-cyan-300/60 text-xs font-bold">
+                                    <Lock size={13} /> รอยืนยันรายชื่อแขกหน้างาน
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* ขวา: พระสงฆ์พิจารณาชักผ้า (โทนทอง/อำพัน) */}
+                              <div className={`p-3 flex items-center gap-3 border-l-[4px] border-l-amber-400 md:border-l-amber-400/60 ${m?.is_completed ? 'opacity-45 bg-black/25' : 'bg-amber-950/15'}`}>
+                                <div className="flex flex-col items-center shrink-0 w-10">
+                                  <span className="text-[11px] font-mono font-black text-amber-300">
+                                    พระ {setObj.setNumber}.{row.subIndex}
+                                  </span>
+                                  <span className="text-[9px] text-amber-200/60">
+                                    {m && pangsukulMonks.length > 0 && pairingConfig.repeatMonks
+                                      ? `#${(row.globalIndex % pangsukulMonks.length) + 1}`
+                                      : `#${row.globalIndex + 1}`}
+                                  </span>
+                                </div>
+
+                                {!m ? (
+                                  <div className="text-xs text-slate-500 italic">
+                                    (ยังไม่มีรายชื่อพระสงฆ์จับคู่ในลำดับนี้)
+                                  </div>
+                                ) : m.is_revealed ? (
+                                  <>
+                                    {mImg ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEnlargedPhoto({
+                                            url: mImg,
+                                            title: `${mAtt?.prefix || ''}${mAtt?.fullname || ''}`.trim(),
+                                            subtitle: [mAtt?.position, mAtt?.organization].filter(Boolean).join(' • '),
+                                            bio: mAtt?.bio_note,
+                                          })
+                                        }
+                                        className="w-11 h-12 rounded-lg overflow-hidden border border-amber-400/40 shrink-0 bg-black"
+                                      >
+                                        <img src={mImg} alt={mAtt?.fullname} className="w-full h-full object-cover" />
+                                      </button>
+                                    ) : (
+                                      <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-amber-500/40 shrink-0">
+                                        <Sparkles size={15} />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className={`text-sm font-black text-amber-200 ${m.is_completed ? 'line-through' : ''}`}>
+                                        {mAtt?.prefix}{mAtt?.fullname}
+                                      </div>
+                                      {(mAtt?.position || mAtt?.organization) && (
+                                        <div className="text-[11px] text-amber-300/80 truncate">
+                                          {mAtt?.position} {mAtt?.organization && `• ${mAtt.organization}`}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="flex items-center gap-2 text-amber-300/60 text-xs font-bold">
+                                    <Lock size={13} /> รอยืนยันรายชื่อพระสงฆ์หน้างาน
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= แบนเนอร์แดงแจ้งเตือนด่วนจากผู้ควบคุมงาน ================= */}
+      {urgentAlertMsg && (
+        <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="bg-red-700 w-full max-w-3xl rounded-3xl p-8 shadow-[0_0_80px_rgba(220,38,38,0.6)] text-center border-4 border-red-400">
+            <h2 className="text-xl md:text-2xl font-black text-amber-300 flex items-center justify-center gap-3 mb-4">
+              <AlertTriangle className="w-7 h-7 animate-pulse" />
+              ข้อความด่วนจากผู้ควบคุมการรันงาน
+              <AlertTriangle className="w-7 h-7 animate-pulse" />
+            </h2>
+            <p className="text-3xl md:text-5xl font-black text-white leading-tight mb-8">
+              {urgentAlertMsg.message_text}
+            </p>
+            <button
+              onClick={() => setUrgentAlertMsg(null)}
+              className="bg-white text-red-700 hover:bg-slate-100 px-8 py-3 rounded-full text-base font-black shadow-xl"
+            >
+              รับทราบและปิดข้อความ
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= กล่อง INBOX รับข้อความผู้ควบคุมงาน ================= */}
+      <div className="fixed bottom-5 right-5 z-[140] flex flex-col items-end">
+        {isInboxOpen && (
+          <div className="bg-[#0f172a] border border-amber-500/40 rounded-2xl shadow-2xl w-80 mb-3 overflow-hidden">
+            <div className="bg-[#0b1430] px-4 py-2.5 flex justify-between items-center border-b border-white/10">
+              <h3 className="text-white font-bold text-xs flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-amber-400" />
+                กล่องข้อความผู้ควบคุมงาน ({controllerMessages.length})
+              </h3>
+              <button
+                onClick={() => setIsInboxOpen(false)}
+                className="text-slate-400 hover:text-white p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 max-h-[300px] overflow-y-auto custom-scrollbar space-y-2">
+              {controllerMessages.length === 0 ? (
+                <p className="text-center text-slate-500 text-xs py-6">ยังไม่มีข้อความจากผู้ควบคุมงาน</p>
+              ) : (
+                controllerMessages.map((msg) => (
+                  <div key={msg.id} className="bg-amber-950/25 border border-amber-500/25 p-2.5 rounded-xl space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {new Date(msg.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      <span className="text-amber-300 font-bold">{msg.sender_name || 'SM'}</span>
+                    </div>
+                    <p className="text-white text-xs font-bold leading-relaxed">{msg.message_text}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllMessages((prev) =>
+                          prev.map((m) =>
+                            m.id === msg.id ? { ...m, pinnedOnMarquee: !m.pinnedOnMarquee } : m
+                          )
+                        );
+                      }}
+                      className={`w-full py-1 rounded text-[10px] font-bold ${
+                        msg.pinnedOnMarquee !== false
+                          ? 'bg-amber-500/25 text-amber-300'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {msg.pinnedOnMarquee !== false ? 'แสดงบนแถบ Marquee อยู่ (แตะเพื่อซ่อน)' : 'นำไปแสดงบนแถบ Marquee'}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setIsInboxOpen((o) => !o);
+            setUnreadControllerCount(0);
+          }}
+          className="w-12 h-12 bg-amber-500 hover:bg-amber-400 text-black rounded-full shadow-[0_0_20px_rgba(245,158,11,0.45)] flex items-center justify-center relative transition-transform hover:scale-105 border-2 border-[#020617]"
+          title="กล่องข้อความจากผู้ควบคุมการรันงาน"
+        >
+          <MessageSquare className="w-5 h-5" />
+          {unreadControllerCount > 0 && (
+            <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-black w-5 h-5 flex items-center justify-center rounded-full border-2 border-[#020617] animate-bounce">
+              {unreadControllerCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* ================= MODAL: ส่ง SOS แจ้งขอความช่วยเหลือ ================= */}
+      {showSosModal && (
+        <div
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          onClick={() => setShowSosModal(false)}
+        >
+          <div
+            className="bg-[#0f172a] border border-red-500/50 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-red-950/50 px-5 py-3.5 flex justify-between items-center border-b border-red-900/40">
+              <h3 className="text-base font-black text-red-400 flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 animate-pulse" /> แจ้งขอความช่วยเหลือ (SOS) ถึงผู้ควบคุมงาน
+              </h3>
+              <button onClick={() => setShowSosModal(false)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSendSos} className="p-5 space-y-4">
+              <div>
+                <p className="text-[11px] font-bold text-slate-400 mb-2">ข้อความด่วน (แตะเพื่อเลือก)</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'ขอรายชื่อและประวัติเพิ่มเติม',
+                    'แขกยังไม่พร้อม ขอคั่นเวลา',
+                    'ขอปรับลำดับคิว',
+                    'ช่วยตรวจสอบเสียงไมค์',
+                    'ขอสัญญาณคิวต่อไป',
+                    'ต้องการทีมงานประสานบนเวที',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSosMessage(preset)}
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-red-900/50 border border-white/10 hover:border-red-500/40 text-slate-200 rounded-lg text-xs"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="relative">
+                <textarea
+                  rows={3}
+                  value={sosMessage}
+                  onChange={(e) => setSosMessage(e.target.value)}
+                  placeholder="พิมพ์หรือพูดข้อความที่ต้องการแจ้งผู้ควบคุมงาน..."
+                  className="w-full bg-black/70 border border-white/15 rounded-xl p-3.5 pr-12 text-sm text-white outline-none focus:border-red-400 resize-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSosSpeech}
+                  className={`absolute right-2.5 bottom-2.5 p-2 rounded-full transition-all ${
+                    isListeningSos ? 'bg-red-600 text-white animate-pulse' : 'bg-slate-800 text-slate-300 hover:text-white'
+                  }`}
+                  title="พูดข้อความ (ภาษาไทย)"
+                >
+                  <Mic size={16} />
+                </button>
+              </div>
+              {isListeningSos && (
+                <p className="text-[11px] text-red-400 animate-pulse">กำลังรับฟังเสียงภาษาไทย...</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSendingSos || !sosMessage.trim()}
+                className="w-full py-3 bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white rounded-xl font-black text-sm flex items-center justify-center gap-2"
+              >
+                {isSendingSos ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                ยืนยันส่ง SOS ไปยังผู้ควบคุมงาน
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* ================= POPUP ขยายรูปภาพใหญ่แบบลอยตัว ================= */}
       {enlargedPhoto && (
         <div
-          className="fixed inset-0 z-[200] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[220] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
           onClick={() => setEnlargedPhoto(null)}
         >
           <div
-            className="relative max-w-2xl w-full bg-[#0b1430] border-2 border-amber-400/50 rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(0,0,0,0.9)]"
+            className="relative max-w-2xl w-full bg-[#0b1430] border-2 border-amber-400/50 rounded-2xl overflow-hidden shadow-[0_0_60px_rgba(0,0,0,0.9)]"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -941,24 +2517,14 @@ function FuneralMcLiveContent() {
             >
               <X size={22} />
             </button>
-
             <div className="bg-black flex items-center justify-center max-h-[65vh] overflow-hidden">
-              <img
-                src={enlargedPhoto.url}
-                alt={enlargedPhoto.title}
-                className="w-full max-h-[65vh] object-contain"
-              />
+              <img src={enlargedPhoto.url} alt={enlargedPhoto.title} className="w-full max-h-[65vh] object-contain" />
             </div>
-
             <div className="p-5 bg-gradient-to-t from-[#060d20] to-[#0b1430] border-t border-white/10 text-center space-y-1">
               <h3 className="text-xl md:text-2xl font-black text-amber-400">{enlargedPhoto.title}</h3>
-              {enlargedPhoto.subtitle && (
-                <p className="text-sm font-bold text-cyan-300">{enlargedPhoto.subtitle}</p>
-              )}
+              {enlargedPhoto.subtitle && <p className="text-sm font-bold text-cyan-300">{enlargedPhoto.subtitle}</p>}
               {enlargedPhoto.bio && (
-                <p className="text-xs text-slate-300 pt-2 max-w-xl mx-auto leading-relaxed">
-                  {enlargedPhoto.bio}
-                </p>
+                <p className="text-xs text-slate-300 pt-2 max-w-xl mx-auto leading-relaxed">{enlargedPhoto.bio}</p>
               )}
             </div>
           </div>
