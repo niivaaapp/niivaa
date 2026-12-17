@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/utils/supabase/server';
 import {
-  LogOut, Crown, Home, BrainCircuit, Database, Settings,
+  LogOut, Crown, Home, BrainCircuit, Database, Settings, Library, Layers,
   PenTool, LayoutTemplate, MonitorCheck, Printer, BarChart4,
   Search, UserCircle, UploadCloud, CalendarDays, ShieldAlert,
   BookOpen, Award, Users, Edit3, Image as ImageIcon, Sparkles, Compass, PlayCircle
@@ -158,7 +158,29 @@ export default async function SmartExamDashboardPage() {
               <MenuCard href="/smartexam/import-text" icon={Edit3} title="พิมพ์/คัดลอกข้อสอบมาลง" desc="สร้างข้อสอบกึ่งอัตโนมัติจากการพิมพ์โครงสร้าง หรือคัดลอกมาวาง" colorClass="text-amber-400" />
               <MenuCard href="/smartexam/image2exam" icon={ImageIcon} title="สกัดข้อสอบจากภาพ" desc="ถ่ายภาพข้อสอบเก่าจากหนังสือ/เอกสาร ให้ AI แปลงเป็นข้อสอบดิจิทัล" colorClass="text-blue-400" />
               <MenuCard href="/smartexam/splitter" icon={UploadCloud} title="จับภาพเอกสารบนจอ" desc="ตัดแบ่งภาพข้อสอบที่แสดงอยู่บนหน้าจอคอมพิวเตอร์เข้าสู่ระบบ" colorClass="text-cyan-400" />
+              <MenuCard
+                href="/smartexam/batch-create"
+                icon={Layers}
+                title="สร้างข้อสอบ AI แบบต่อเนื่อง (Batch)"
+                desc="สั่ง AI สร้างข้อสอบทีละหลายหัวข้อ/ตัวชี้วัดต่อเนื่องอัตโนมัติพร้อมรันรหัสข้อสอบ"
+                colorClass="text-emerald-400"
+              />
 
+              <MenuCard
+                href="/smartexam/bank"
+                icon={Library}
+                title="คลังข้อสอบรายข้อ (Exam Bank)"
+                desc="เลือกดูข้อสอบแยกตามระดับชั้นและวิชา หยิบข้อสอบใส่ตะกร้าเพื่อนำไปจัดชุดสอบใหม่"
+                colorClass="text-cyan-400"
+              />
+
+              <MenuCard
+                href="/smartexam/image2exam"
+                icon={ImageIcon}
+                title="สร้างข้อสอบจากรูปภาพโดยตรง"
+                desc="อัปโหลดหรือถ่ายภาพข้อสอบจากหนังสือ/เอกสาร ให้ AI วิเคราะห์และสร้างข้อสอบพร้อมเฉลยทันที"
+                colorClass="text-blue-400"
+              />
               <MenuCard href="/smartexam" icon={Search} title="หน้าหลักคลังข้อสอบ" desc="ภาพรวมการสร้างแบบทดสอบ จัดหมวดหมู่ของคุณ" colorClass="text-emerald-400" />
               <MenuCard href="/smartexam/explore" icon={Compass} title="คลังข้อสอบสาธารณะ" desc="ค้นหาและฝึกทำข้อสอบจากคลังกลางที่แชร์โดยคุณครูท่านอื่น" colorClass="text-teal-400" />
               <MenuCard href={`/smartexam/edit/${targetExamId}`} icon={PenTool} title="แก้ไขชุดข้อสอบล่าสุด" desc="เพิ่ม ลบ แก้ไข ข้อสอบภายในชุดล่าสุดก่อนดำเนินการจัดสอบ" colorClass="text-orange-400" />

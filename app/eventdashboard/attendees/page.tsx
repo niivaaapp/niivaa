@@ -4,7 +4,7 @@ import { useState, useEffect, Suspense, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import imageCompression from 'browser-image-compression';
-import { AlertTriangle,ArrowLeft, Bell, BellOff,Calendar,MapPin, Camera, CheckCircle, Utensils, LayoutTemplate, CheckCircle2, Clock, Download, Edit, FileSpreadsheet, Filter, Gift, Image as ImageIcon, ImagePlus, Link, Loader2, Megaphone, MessageSquare, Mic, Mic2, MonitorPlay, PlusCircle, Printer, QrCode, Radio, RotateCcw, Save, ScrollText, Search, Send, Trash2, Upload, LayoutGrid, UserCheck, UserPlus, Users, X, Info, Armchair } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bell, BellOff, Calendar, MapPin, Camera, CheckCircle, Utensils, LayoutTemplate, CheckCircle2, Clock, Download, Edit, FileSpreadsheet, Filter, Gift, Image as ImageIcon, ImagePlus, Link, Loader2, Megaphone, MessageSquare, Mic, Mic2, MonitorPlay, PlusCircle, Printer, QrCode, Radio, RotateCcw, Save, ScrollText, Search, Send, Trash2, Upload, LayoutGrid, UserCheck, UserPlus, Users, X, Info, Armchair } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { checkAttendeeQuota } from '@/app/(event)/events/event-dashboard/actions/quota-checker';
 interface Attendee {
@@ -67,7 +67,7 @@ function AttendeesReportContent() {
       if (bulkActForm.actValue === optionToDelete) {
         setBulkActForm(prev => ({ ...prev, actValue: '' }));
       }
-      const [isManualOpen, setIsManualOpen] = useState(false);
+ 
       // บันทึกการลบลง DB
       const { data } = await supabase.from('events').select('meta_data').eq('id', eventId).single();
       const currentMeta = data?.meta_data || {};
@@ -515,135 +515,169 @@ function AttendeesReportContent() {
 
     setLoading(true);
     try {
+      // 🌟 0. ดึงข้อมูลผู้ใช้ปัจจุบันเพื่อผูกสิทธิ์สมุดพกส่วนตัว (Multi-tenant)
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        alert("❌ กรุณาเข้าสู่ระบบก่อนนำเข้าไฟล์ Excel");
+        return;
+      }
+
       const data = await file.arrayBuffer();
       const workbook = XLSX.read(data);
       const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-      const jsonData = XLSX.utils.sheet_to_json(worksheet);
+      const jsonData = XLSX.utils.sheet_to_json(worksheet) as any[];
 
-      let attendeesToInsert = [];
-      let newlyCreatedCount = 0;
-      let linkedExistingCount = 0;
-      let errorNames = [];
+      const normalize = (str: string) => str.trim().replace(/\s+/g, ' ').toLowerCase();
 
-      // 🌟 1. ดึงรายชื่อ (first_name) ทั้งหมดจาก Excel เพื่อไปค้นหาในฐานข้อมูลรวดเดียว (ลดการโหลดช้า)
-      const excelFirstNames = jsonData
-        .map((row: any) => row.first_name ? String(row.first_name).trim() : '')
-        .filter(Boolean);
-      // ==========================================
-      // 🛑 [ด่าน Gatekeeper สำหรับ Bulk Insert]
-      // เช็คจำนวนคนในไฟล์ Excel เทียบกับที่นั่งที่เหลือ
-      // ==========================================
-      const newAttendeesCount = excelFirstNames.length;
-
-      if (newAttendeesCount > 0) {
-        const quota = await checkAttendeeQuota(eventId);
-
-        if (!quota.success) {
-          alert(`❌ ตรวจสอบโควตาล้มเหลว: ${quota.error}`);
-          setLoading(false);
-          return; // เบรก!
-        }
-
-        // ถ้าระบบไม่ได้ให้โควตาไม่จำกัด (maxAttendees !== -1) และคนในไฟล์เกินที่นั่งที่เหลือ
-        if (quota.maxAttendees !== -1 && newAttendeesCount > (quota.remaining ?? 0)) {
-          alert(`❌ อัปโหลดไม่ได้ครับ!\n\nไฟล์ Excel มีรายชื่อทั้งหมด ${newAttendeesCount} คน\nแต่โควตาของงานนี้รับเพิ่มได้อีกเพียง ${quota.remaining} คนเท่านั้น\n\n(แพ็กเกจ ${quota.tier} รับผู้เข้าร่วมรวมได้สูงสุด ${quota.maxAttendees} คน)`);
-
-          // setShowUpgradeModal(true); // <-- เด้งป๊อปอัปเชียร์อัปเกรด
-          setLoading(false);
-          e.target.value = ''; // เคลียร์ไฟล์ที่เลือกไว้
-          return; // ⛔ เบรกการทำงานทันที! ไม่เซฟลงฐานข้อมูล
-        }
+      // 🌟 1. ดึงรายชื่อที่มีอยู่แล้วในงานนี้ เพื่อกันนำเข้าซ้ำ
+      const targetEventId = eventId !== 'current' ? eventId : null;
+      const existingEventNames = new Set<string>();
+      if (targetEventId) {
+        const { data: currentAtts } = await supabase
+          .from('event_attendees')
+          .select('fullname')
+          .eq('event_id', targetEventId);
+        currentAtts?.forEach(a => existingEventNames.add(normalize(a.fullname || '')));
       }
-      // ==========================================
 
+      // 🌟 2. คัดกรองแถวที่ใช้งานได้ + ตัดชื่อซ้ำในไฟล์ Excel และซ้ำกับงานปัจจุบันออกก่อน
+      const validRows: any[] = [];
+      const seenInExcel = new Set<string>();
+      let skippedDuplicateCount = 0;
+
+      for (const row of jsonData) {
+        const firstName = row.first_name ? String(row.first_name).trim() : '';
+        const lastName = row.last_name ? String(row.last_name).trim() : '';
+        if (!firstName) continue;
+
+        const fullName = `${firstName} ${lastName}`.trim().replace(/\s+/g, ' ');
+        const normFull = normalize(fullName);
+
+        if (existingEventNames.has(normFull) || seenInExcel.has(normFull)) {
+          skippedDuplicateCount++;
+          continue;
+        }
+
+        seenInExcel.add(normFull);
+        validRows.push({ ...row, _firstName: firstName, _lastName: lastName, _fullName: fullName });
+      }
+
+      if (validRows.length === 0) {
+        alert(`⚠️ ไม่มีรายชื่อใหม่ให้นำเข้า (ข้ามรายชื่อที่ซ้ำ ${skippedDuplicateCount} รายการ)`);
+        return;
+      }
+
+      // ==========================================
+      // 🛑 [ด่าน Gatekeeper] เช็กโควตาเฉพาะจำนวนรายชื่อใหม่จริง
+      // ==========================================
+      const quota = await checkAttendeeQuota(eventId);
+      if (!quota.success) {
+        alert(`❌ ตรวจสอบโควตาล้มเหลว: ${quota.error}`);
+        return;
+      }
+
+      if (quota.maxAttendees !== -1 && validRows.length > (quota.remaining ?? 0)) {
+        alert(
+          `❌ อัปโหลดไม่ได้ครับ!\n\nรายชื่อใหม่ที่จะนำเข้ามี ${validRows.length} คน\nแต่โควตาของงานนี้รับเพิ่มได้อีกเพียง ${quota.remaining} คนเท่านั้น\n\n(แพ็กเกจ ${quota.tier} รับผู้เข้าร่วมรวมได้สูงสุด ${quota.maxAttendees} คน)`
+        );
+        return;
+      }
+
+      // 🌟 3. ดึงโปรไฟล์เดิมจากสมุดพกส่วนตัว (กรองเฉพาะ user_id ตัวเอง)
+      const excelFirstNames = Array.from(new Set(validRows.map(r => r._firstName)));
       let existingDbProfiles: any[] = [];
       if (excelFirstNames.length > 0) {
         const { data: dbData } = await supabase
           .from('global_profiles')
           .select('id, first_name, last_name, niivaa_code')
+          .eq('user_id', user.id) // 🔒 เฉพาะสมุดพกของผู้ใช้นี้
           .in('first_name', excelFirstNames);
         if (dbData) existingDbProfiles = dbData;
       }
 
-      // 🌟 2. วนลูปรายชื่อที่อ่านมาจาก Excel เพื่อเตรียมข้อมูลเข้างาน
-      for (const row of jsonData as any[]) {
-        let profileId = null;
-        const firstName = row.first_name ? String(row.first_name).trim() : '';
-        const lastName = row.last_name ? String(row.last_name).trim() : '';
+      const attendeesToInsert: any[] = [];
+      let newlyCreatedCount = 0;
+      let linkedExistingCount = 0;
+      const errorNames: string[] = [];
 
-        if (!firstName) continue;
+      // 🌟 4. วนลูปเตรียมข้อมูลและผูก global_profiles
+      for (const row of validRows) {
+        let profileId: string | null = null;
+        const firstName = row._firstName;
+        const lastName = row._lastName;
+        const genderVal = row.gender ? String(row.gender).trim() : null;
 
-        // ค้นหาว่าชื่อ-สกุลนี้ มีในฐานข้อมูลกลางแล้วหรือไม่
+        // แก้บั๊กเทียบ null กับ ''
         const existingProfile = existingDbProfiles.find(
-          p => p.first_name === firstName && p.last_name === lastName
+          p => (p.first_name || '').trim() === firstName && (p.last_name || '').trim() === lastName
         );
 
         if (existingProfile) {
-          // 🎯 กรณีพบชื่อซ้ำ: นำ id เดิมมาใช้ดึงเข้าร่วมงานทันที (ไม่สร้างรหัสใหม่)
           profileId = existingProfile.id;
           linkedExistingCount++;
-        } else if (row.gen_niivaa_code && String(row.gen_niivaa_code).toUpperCase() === 'Y') {
-          // 🎯 กรณีไม่พบชื่อ และต้องการให้ออก NiiVaa Code  (NiiVaa ID)ใหม่
+        } else if (row.gen_niivaa_code && String(row.gen_niivaa_code).trim().toUpperCase() === 'Y') {
           const { data: newProfile, error: profileError } = await supabase
             .from('global_profiles')
             .insert([{
+              user_id: user.id, // 🌟 บันทึกเข้าสมุดพกส่วนตัวของบัญชีนี้
               first_name: firstName,
-              last_name: lastName,
-              prefix: row.prefix || '',
-              gender: row.gender || '', // 👈 เพิ่มบรรทัดนี้
-              position: row.position || '',
-              organization: row.organization || '',
-              phone_number: row.phone_number?.toString() || '',
-              district: row.guest_district || '',
-              province: row.guest_province || '',
-              bio_note: row.bio_note || '',
+              last_name: lastName || null,
+              prefix: row.prefix ? String(row.prefix).trim() : '',
+              gender: genderVal,
+              position: row.position ? String(row.position).trim() : '',
+              organization: row.organization ? String(row.organization).trim() : '',
+              phone_number: row.phone_number ? String(row.phone_number).trim() : '',
+              district: row.guest_district ? String(row.guest_district).trim() : '',
+              province: row.guest_province ? String(row.guest_province).trim() : '',
+              bio_note: row.bio_note ? String(row.bio_note).trim() : '',
               person_type: 'layperson'
             }])
-            .select('id')
+            .select('id, first_name, last_name')
             .single();
 
           if (profileError) {
             console.error("Error creating profile:", profileError);
-            errorNames.push(`${firstName} ${lastName}`);
-            continue; // ข้ามการเอาเข้างานถ้าสร้างโปรไฟล์พัง
+            errorNames.push(row._fullName);
+            continue;
           }
           if (newProfile) {
             profileId = newProfile.id;
+            existingDbProfiles.push(newProfile); // เก็บไว้กันสร้างซ้ำ
             newlyCreatedCount++;
           }
         }
 
-        const isPresentBool = row.is_present && String(row.is_present).toUpperCase() === 'Y';
-        const priorityNum = row.priority_level ? parseInt(row.priority_level) : 50;
-        const actionSeqNum = row.action_sequence ? parseInt(row.action_sequence) : null;
+        const isPresentBool = String(row.is_present || '').trim().toUpperCase() === 'Y';
+        const parsedPriority = parseInt(String(row.priority_level ?? ''), 10);
+        const parsedActionSeq = parseInt(String(row.action_sequence ?? ''), 10);
 
         attendeesToInsert.push({
-          event_id: eventId !== 'current' ? eventId : null,
+          event_id: targetEventId,
           profile_id: profileId,
-          prefix: row.prefix || '',
-          gender: row.gender || '', // 👈 เพิ่มบรรทัดนี้
-          fullname: `${firstName} ${lastName}`.trim(),
-          position: row.position || '',
-          organization: row.organization || '',
-          contact_info: row.phone_number?.toString() || '',
-          guest_district: row.guest_district || '',
-          guest_province: row.guest_province || 'สุรินทร์',
-          attendee_type: row.attendee_type || 'General',
-          role_in_event: row.role_in_event || '',
-          priority_level: priorityNum,
-          seat_number: row.seat_number || '',
-          action_sequence: actionSeqNum,
+          prefix: row.prefix ? String(row.prefix).trim() : '',
+          gender: genderVal,
+          fullname: row._fullName,
+          position: row.position ? String(row.position).trim() : '',
+          organization: row.organization ? String(row.organization).trim() : '',
+          contact_info: row.phone_number ? String(row.phone_number).trim() : '',
+          guest_district: row.guest_district ? String(row.guest_district).trim() : '',
+          guest_province: row.guest_province ? String(row.guest_province).trim() : 'สุรินทร์',
+          attendee_type: row.attendee_type ? String(row.attendee_type).trim() : 'General',
+          role_in_event: row.role_in_event ? String(row.role_in_event).trim() : '',
+          priority_level: Number.isNaN(parsedPriority) ? 50 : parsedPriority,
+          seat_number: row.seat_number ? String(row.seat_number).trim() : '',
+          action_sequence: Number.isNaN(parsedActionSeq) ? null : parsedActionSeq,
           is_present: isPresentBool,
-          gift_number: row.gift_number || '',
-          gift_style: row.gift_style || '',
-          special_act1: row.special_act1 || '',
-          special_act2: row.special_act2 || '',
-          bio_note: row.bio_note || '',
+          gift_number: row.gift_number ? String(row.gift_number).trim() : '',
+          gift_style: row.gift_style ? String(row.gift_style).trim() : '',
+          special_act1: row.special_act1 ? String(row.special_act1).trim() : '',
+          special_act2: row.special_act2 ? String(row.special_act2).trim() : '',
+          bio_note: row.bio_note ? String(row.bio_note).trim() : '',
           status: 'pending'
         });
       }
 
-      // 🌟 3. บันทึกข้อมูลเข้างาน
+      // 🌟 5. บันทึกข้อมูลเข้างาน
       if (attendeesToInsert.length > 0) {
         const { error: insertError } = await supabase
           .from('event_attendees')
@@ -656,6 +690,9 @@ function AttendeesReportContent() {
       resultMessage += `✨ สร้าง NiiVaa ID ใหม่: ${newlyCreatedCount} รายการ\n`;
       resultMessage += `🔄 ดึงประวัติเดิมมาร่วมงาน: ${linkedExistingCount} รายการ`;
 
+      if (skippedDuplicateCount > 0) {
+        resultMessage += `\n⏭️ ข้ามรายชื่อที่ซ้ำ: ${skippedDuplicateCount} รายการ`;
+      }
       if (errorNames.length > 0) {
         resultMessage += `\n\n⚠️ ขัดข้อง (สร้างโปรไฟล์ไม่สำเร็จ): ${errorNames.length} รายการ`;
       }
@@ -680,13 +717,15 @@ function AttendeesReportContent() {
 
   // 1. ฟังก์ชันดึงรายชื่องานเก่า 10 งานล่าสุด (ไม่เอางานปัจจุบัน)
   const fetchOldEventsForImport = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
     const { data, error } = await supabase
       .from('events')
       .select('id, title, event_date, location_hotel')
-      .neq('id', eventId) // ไม่เอางานปัจจุบัน
+      .eq('user_id', user.id) // 🌟 เฉพาะงานของตัวเอง
+      .neq('id', eventId)
       .order('created_at', { ascending: false })
       .limit(10);
-
     if (data && !error) setPreviousEventsList(data);
   };
 
@@ -787,13 +826,17 @@ function AttendeesReportContent() {
     fetchEventDetails();
 
     // 🌟 ดักจับ Real-time: ถ้าหน้า VIP มีการสลับคิว ให้หน้านี้ดึงข้อมูลมาเรียงใหม่ทันที
-    const channel = supabase.channel('attendees_realtime_sync')
+    const channel = supabase.channel(`attendees_realtime_sync_${eventId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'event_attendees' },
-        (payload) => {
-          console.log("🔄 ข้อมูลรายชื่อมีการเปลี่ยนแปลง (ซิงค์ใหม่แบบ Real-time)");
-          fetchAttendees(); // สั่งรีเฟรชข้อมูลอัตโนมัติ
+        {
+          event: '*',
+          schema: 'public',
+          table: 'event_attendees',
+          filter: eventId && eventId !== 'current' ? `event_id=eq.${eventId}` : undefined
+        },
+        () => {
+          fetchAttendees();
         }
       )
       .subscribe();
@@ -891,60 +934,63 @@ function AttendeesReportContent() {
   // 💾 ฟังก์ชันบันทึกรายชื่อใหม่ (เช็คชื่อซ้ำ + อัปโหลดรูป + จัดการ NiiVaa Code)
   const handleSaveNewAttendee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.firstName) return alert("กรุณากรอกชื่อ");
+    const firstName = (formData.firstName || '').trim();
+    const lastName = (formData.lastName || '').trim();
+    if (!firstName) return alert("กรุณากรอกชื่อ");
+
+    const targetEventId = eventId && eventId !== 'current' ? eventId : null;
+
     // ==========================================
-    // 🛑 [ด่าน Gatekeeper] ตรวจสอบโควตาผู้เข้าร่วม 
-    // เช็คเฉพาะกรณีเพิ่มคนใหม่ (ยังไม่มี formData.id)
+    // 🛑 [ด่าน Gatekeeper] ตรวจสอบโควตาผู้เข้าร่วม (เฉพาะเพิ่มคนใหม่)
     // ==========================================
     if (!(formData as any).id) {
       try {
-        const quota = await checkAttendeeQuota(eventId); // เรียกฟังก์ชันจาก actions
-
+        const quota = await checkAttendeeQuota(eventId);
         if (!quota.success) {
           return alert(`❌ ตรวจสอบโควตาล้มเหลว: ${quota.error}`);
         }
-
         if (!quota.allowed) {
-          // ถ้าโควตาเต็ม เด้งเตือนและเปิด Modal เสนอขาย (ถ้าคุณเตรียม State ไว้)
           alert(`ที่นั่งเต็มแล้ว! (แพ็กเกจ ${quota.tier} รับผู้เข้าร่วมได้สูงสุด ${quota.maxAttendees} คน)\nกรุณาอัปเกรดแพ็กเกจเพื่อรองรับผู้เข้าร่วมเพิ่มครับ`);
-
-          // setShowUpgradeModal(true); // <-- ถ้าคุณทำหน้าต่าง Modal อัปเกรดไว้ เอาคอมเมนต์ออกได้เลย
-
-          return; // ⛔ เบรกการทำงานทันที! ไม่ให้โค้ดส่วนอื่นทำงานต่อ
+          return;
         }
       } catch (err) {
         console.error("Gatekeeper error:", err);
         return alert("เกิดข้อผิดพลาดในการตรวจสอบสิทธิ์ กรุณาลองใหม่ครับ");
       }
     }
-    // ==========================================
-    const finalPrefix = formData.prefix === 'other' ? formData.customPrefix : formData.prefix;
-    const combinedFullName = `${formData.firstName} ${formData.lastName || ''}`.trim();
+
+    const finalPrefix = formData.prefix === 'other' ? (formData.customPrefix || '').trim() : (formData.prefix || '').trim();
+    const combinedFullName = `${firstName} ${lastName}`.trim().replace(/\s+/g, ' ');
+    const genderVal = formData.gender ? String(formData.gender).trim() : null;
 
     try {
+      // 🌟 ดึง user ปัจจุบันสำหรับผูกสมุดพกส่วนตัว (global_profiles)
+      const { data: { user } } = await supabase.auth.getUser();
+
       // ==========================================
       // 🌟 0. เช็คชื่อซ้ำในงานนี้ก่อน (กันลงทะเบียนเบิ้ล)
       // ==========================================
-      if (!(formData as any).id) { // เช็คเฉพาะกรณีเป็นรายชื่อใหม่ (ยังไม่มี ID)
-        const { data: duplicateCheck, error: dupError } = await supabase
+      if (!(formData as any).id && targetEventId) {
+        const { data: duplicateCheck } = await supabase
           .from('event_attendees')
           .select('id')
-          .eq('event_id', eventId !== 'current' ? eventId : null)
+          .eq('event_id', targetEventId)
           .eq('fullname', combinedFullName)
           .maybeSingle();
 
         if (duplicateCheck) {
           alert(`⚠️ มีชื่อ "${combinedFullName}" ลงทะเบียนในงานนี้เรียบร้อยแล้วครับ\n(ระบบได้ระงับการบันทึกเพื่อป้องกันข้อมูลซ้ำซ้อน)`);
-          return; // หยุดการทำงานทันที
+          return;
         }
       }
 
       let currentProfileId = (formData as any).profileId || null;
       let generatedCode = '';
+
       // ==========================================
-      // 🌟 [เพิ่มใหม่] อัปโหลดรูปภาพโปรไฟล์ไปที่ Bucket 'vip-profiles'
+      // 🌟 1. อัปโหลดรูปภาพโปรไฟล์ไปที่ Bucket 'vip-profiles'
       // ==========================================
-      let uploadedProfileImageUrl = null;
+      let uploadedProfileImageUrl: string | null = null;
       if (formData.profileImage) {
         try {
           let fileToUpload = formData.profileImage;
@@ -967,40 +1013,45 @@ function AttendeesReportContent() {
       }
 
       // ==========================================
-      // 🌟 1. จัดการข้อมูล Master Directory (ปรับให้บันทึกรูปด้วย)
+      // 🌟 2. จัดการข้อมูลสมุดพกส่วนตัว (global_profiles) แยกตาม user_id
       // ==========================================
-      if (formData.saveToGlobal && !currentProfileId) {
-        const { data: existingProfile } = await supabase
+      if (formData.saveToGlobal && !currentProfileId && user?.id) {
+        const { data: candidates } = await supabase
           .from('global_profiles')
-          .select('id, niivaa_code')
-          .eq('first_name', formData.firstName)
-          .eq('last_name', formData.lastName || '')
-          .maybeSingle();
+          .select('id, niivaa_code, last_name')
+          .eq('user_id', user.id) // 🔒 เฉพาะสมุดพกของบัญชีนี้
+          .eq('first_name', firstName);
+
+        const existingProfile = candidates?.find(
+          p => (p.last_name || '').trim() === lastName
+        );
 
         if (existingProfile) {
           currentProfileId = existingProfile.id;
           generatedCode = existingProfile.niivaa_code;
-          // 🟢 ถ้าเจอโปรไฟล์เก่า และถ่ายรูปใหม่หน้างาน ให้อัปเดตรูปใหม่เลย
           if (uploadedProfileImageUrl) {
-            await supabase.from('global_profiles').update({ profile_image_url: uploadedProfileImageUrl }).eq('id', currentProfileId);
+            await supabase
+              .from('global_profiles')
+              .update({ profile_image_url: uploadedProfileImageUrl })
+              .eq('id', currentProfileId);
           }
         } else {
-          // 🟢 สร้างโปรไฟล์ใหม่ พร้อมใส่รูปภาพ (ถ้ามี)
           const { data: profileData, error: profileError } = await supabase
             .from('global_profiles')
             .insert([{
+              user_id: user.id, // 🌟 ผูกเจ้าของสมุดพกส่วนตัว
               person_type: formData.personType || 'layperson',
               prefix: finalPrefix,
-              first_name: formData.firstName,
-              last_name: formData.lastName,
-              gender: formData.gender,
+              first_name: firstName,
+              last_name: lastName || null,
+              gender: genderVal,
               position: formData.position,
               organization: formData.organization,
               phone_number: formData.phoneNumber,
               bio_note: formData.honorsInfo,
               district: formData.guestDistrict,
               province: formData.guestProvince,
-              profile_image_url: uploadedProfileImageUrl // 👈 แทรกฟิลด์นี้เข้าไป
+              profile_image_url: uploadedProfileImageUrl
             }])
             .select('id, niivaa_code')
             .single();
@@ -1010,37 +1061,29 @@ function AttendeesReportContent() {
           generatedCode = profileData.niivaa_code;
         }
       } else if (currentProfileId && uploadedProfileImageUrl) {
-        // 🟢 กรณีดึงประวัติคนเก่ามา แต่หน้าโต๊ะถ่ายรูปอัปเดตให้ใหม่ ก็ให้บันทึกลงระบบกลางด้วย
-        await supabase.from('global_profiles').update({ profile_image_url: uploadedProfileImageUrl }).eq('id', currentProfileId);
+        await supabase
+          .from('global_profiles')
+          .update({ profile_image_url: uploadedProfileImageUrl })
+          .eq('id', currentProfileId);
       }
 
       // ==========================================
-      // 🌟 2. ระบบบีบอัดและอัปโหลดภาพของที่ระลึก (Modal 1)
+      // 🌟 3. บีบอัดและอัปโหลดภาพของที่ระลึก
       // ==========================================
-      let uploadedGiftImageUrl = null;
+      let uploadedGiftImageUrl: string | null = null;
       if (formData.giftImage) {
         try {
           let fileToUpload = formData.giftImage;
-
-          // ตรวจสอบฟังก์ชันบีบอัดภาพ (เผื่อไลบรารียังโหลดไม่สมบูรณ์)
           if (typeof imageCompression === 'function') {
-            const options = { maxSizeMB: 0.5, maxWidthOrHeight: 800, useWebWorker: true };
-            fileToUpload = await imageCompression(formData.giftImage, options);
+            fileToUpload = await imageCompression(formData.giftImage, { maxSizeMB: 0.5, maxWidthOrHeight: 800, useWebWorker: true });
           }
-
           const fileExt = fileToUpload.name.split('.').pop() || 'jpg';
           const fileName = `gift_reg_${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
 
-          const { error: uploadError } = await supabase.storage
-            .from('attendee-gifts')
-            .upload(fileName, fileToUpload);
-
+          const { error: uploadError } = await supabase.storage.from('attendee-gifts').upload(fileName, fileToUpload);
           if (uploadError) throw uploadError;
 
-          const { data: publicUrlData } = supabase.storage
-            .from('attendee-gifts')
-            .getPublicUrl(fileName);
-
+          const { data: publicUrlData } = supabase.storage.from('attendee-gifts').getPublicUrl(fileName);
           uploadedGiftImageUrl = publicUrlData.publicUrl;
         } catch (uploadErr) {
           console.error("Upload gift image failed:", uploadErr);
@@ -1049,22 +1092,25 @@ function AttendeesReportContent() {
       }
 
       // ==========================================
-      // 🌟 3. เตรียมก้อนข้อมูล Payload
+      // 🌟 4. เตรียม Payload และบันทึกลง event_attendees
       // ==========================================
+      const parsedPriority = parseInt(String(formData.priorityLevel ?? ''), 10);
+      const parsedActionSeq = parseInt(String(formData.actionSequence ?? ''), 10);
+
       const payload: any = {
         profile_id: currentProfileId,
         prefix: finalPrefix,
         fullname: combinedFullName,
-        gender: formData.gender, // 👈 เพิ่มบรรทัดนี้
+        gender: genderVal,
         position: formData.position,
         organization: formData.organization,
         contact_info: formData.phoneNumber,
         bio_note: formData.honorsInfo,
         attendee_type: formData.attendeeType || 'General',
         role_in_event: formData.roleInEvent,
-        priority_level: formData.priorityLevel || 50,
+        priority_level: Number.isNaN(parsedPriority) ? 50 : parsedPriority,
         seat_number: formData.seatNumber,
-        action_sequence: formData.actionSequence ? parseInt(formData.actionSequence, 10) : null,
+        action_sequence: Number.isNaN(parsedActionSeq) ? null : parsedActionSeq,
         is_present: formData.isPresent || false,
         guest_district: formData.guestDistrict,
         guest_province: formData.guestProvince,
@@ -1072,35 +1118,29 @@ function AttendeesReportContent() {
         gift_style: formData.giftStyle,
         special_act1: formData.specialAct1 === '✏️_' ? '' : formData.specialAct1,
         special_act2: formData.specialAct2 === '✏️_' ? '' : formData.specialAct2,
-
-        // ใช้ภาพที่เพิ่งอัปโหลด (ถ้ามี) หรือภาพเดิม หรือ null
         gift_image_url: uploadedGiftImageUrl || (formData as any).gift_image_url || null,
-        status: 'arrived' // ลงทะเบียนหน้าโต๊ะ ถือว่ามาถึงแล้ว
+        status: 'arrived'
       };
 
-      // ==========================================
-      // 🌟 4. บันทึกลงตารางงาน (Update หรือ Insert)
-      // ==========================================
       if ((formData as any).id) {
-        // Update ข้อมูลคนเก่าที่ค้นหาเจอ
         const { error: updateError } = await supabase
           .from('event_attendees')
           .update(payload)
           .eq('id', (formData as any).id);
         if (updateError) throw updateError;
       } else {
-        // Insert ข้อมูลคนใหม่
-        payload.event_id = eventId !== 'current' ? eventId : null;
+        payload.event_id = targetEventId;
         const { error: insertError } = await supabase
           .from('event_attendees')
           .insert([payload]);
         if (insertError) throw insertError;
       }
+
       // ==========================================
-      // 🌟 เสริม: จัดการ "ค่าเริ่มต้น (Default Act)" และ Custom Options จากหน้าลงทะเบียน
+      // 🌟 5. อัปเดต Default Act & Custom Options ใน events.meta_data
       // ==========================================
-      if ((formData as any).setAsDefaultAct || (formData as any).specialAct1 || (formData as any).specialAct2) {
-        const { data } = await supabase.from('events').select('meta_data').eq('id', eventId).single();
+      if (targetEventId && ((formData as any).setAsDefaultAct || formData.specialAct1 || formData.specialAct2)) {
+        const { data } = await supabase.from('events').select('meta_data').eq('id', targetEventId).single();
         const currentMeta = data?.meta_data || {};
         let metaUpdated = false;
 
@@ -1112,7 +1152,7 @@ function AttendeesReportContent() {
 
         const allActs = [formData.specialAct1, formData.specialAct2];
         const defaultOpts = ["", "✏️_", "รับรางวัลผู้บริหารดีเด่น", "รับเกียรติบัตร", "ขึ้นมอบของที่ระลึก"];
-        let newCustomOptions = [...(customOptions || [])];
+        const newCustomOptions = [...(customOptions || [])];
 
         allActs.forEach(act => {
           if (act && !defaultOpts.includes(act) && !newCustomOptions.includes(act)) {
@@ -1124,11 +1164,12 @@ function AttendeesReportContent() {
         if (metaUpdated) {
           currentMeta.custom_act_options = newCustomOptions;
           if (typeof setCustomOptions === 'function') setCustomOptions(newCustomOptions);
-          await supabase.from('events').update({ meta_data: currentMeta }).eq('id', eventId);
+          await supabase.from('events').update({ meta_data: currentMeta }).eq('id', targetEventId);
         }
       }
+
       // ==========================================
-      // 🌟 5. แจ้งเตือนความสำเร็จ & รีเซ็ตฟอร์ม
+      // 🌟 6. แจ้งเตือน & รีเซ็ตฟอร์ม (รวมล้างรูปโปรไฟล์ด้วย)
       // ==========================================
       if (generatedCode) {
         alert(`✅ บันทึกและเช็คอินสำเร็จ!\n(ผู้ร่วมงานได้รหัส NiiVaa: ${generatedCode})`);
@@ -1137,15 +1178,15 @@ function AttendeesReportContent() {
       }
 
       setShowAddModal(false);
-      fetchAttendees(); // รีเฟรชตาราง
+      fetchAttendees();
 
-      // เคลียร์ค่าทั้งหมดให้กลับเป็นฟอร์มว่างเปล่า (พร้อมรับคนต่อไป)
       setFormData({
         personType: 'layperson', prefix: '', customPrefix: '', firstName: '', lastName: '', gender: '',
         position: '', organization: '', phoneNumber: '', guestDistrict: '', guestProvince: 'สุรินทร์',
         attendeeType: 'VIP', roleInEvent: '', priorityLevel: 50, seatNumber: '', actionSequence: '',
         isPresent: false, giftNumber: '', giftStyle: '', specialAct1: '', specialAct2: '', honorsInfo: '',
-        saveToGlobal: true, id: null, profileId: null, giftImage: null, gift_image_url: null
+        saveToGlobal: true, id: null, profileId: null, giftImage: null, gift_image_url: null,
+        profileImage: null, profileImagePreview: null
       } as any);
 
     } catch (err: any) {
@@ -1250,8 +1291,15 @@ function AttendeesReportContent() {
       setIsUploadingImage(true);
     }
 
+    const targetEventId = eventId && eventId !== 'current' ? eventId : null;
+    const cleanedFullname = (editForm.fullname || '').trim().replace(/\s+/g, ' ');
+    const genderVal = editForm.gender ? String(editForm.gender).trim() : null;
+
     try {
-      let currentProfileId = selectedAttendee.profile_id;
+      // 🌟 ดึง user ปัจจุบันสำหรับผูกสมุดพกส่วนตัว (global_profiles)
+      const { data: { user } } = await supabase.auth.getUser();
+
+      let currentProfileId = selectedAttendee.profile_id || null;
       let uploadedProfileImageUrl: string | null = null;
       let uploadedGiftImageUrl: string | null = null;
 
@@ -1261,15 +1309,13 @@ function AttendeesReportContent() {
       if (editProfileImage) {
         let fileToUpload = editProfileImage;
 
-        // ถ้ามี imageCompression ให้บีบอัดไฟล์ก่อนอัปโหลด
         try {
           if (typeof imageCompression === 'function') {
-            const options = {
+            fileToUpload = await imageCompression(editProfileImage, {
               maxSizeMB: 0.5,
               maxWidthOrHeight: 800,
               useWebWorker: true,
-            };
-            fileToUpload = await imageCompression(editProfileImage, options);
+            });
           }
         } catch (compErr) {
           console.warn("Image compression skipped:", compErr);
@@ -1279,14 +1325,12 @@ function AttendeesReportContent() {
         const fileName = `vip_${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
         const filePath = `profiles/${fileName}`;
 
-        // ส่งไฟล์ขึ้น Bucket 'vip-profiles'
         const { error: uploadError } = await supabase.storage
           .from('vip-profiles')
           .upload(filePath, fileToUpload);
 
         if (uploadError) throw uploadError;
 
-        // ขอ Public URL
         const { data: publicUrlData } = supabase.storage
           .from('vip-profiles')
           .getPublicUrl(filePath);
@@ -1300,11 +1344,13 @@ function AttendeesReportContent() {
       if (editForm.giftImage) {
         let fileToUpload = editForm.giftImage;
 
-        // ถ้ามี imageCompression ให้บีบอัดไฟล์ก่อนอัปโหลด
         try {
           if (typeof imageCompression === 'function') {
-            const options = { maxSizeMB: 0.5, maxWidthOrHeight: 800, useWebWorker: true };
-            fileToUpload = await imageCompression(editForm.giftImage, options);
+            fileToUpload = await imageCompression(editForm.giftImage, {
+              maxSizeMB: 0.5,
+              maxWidthOrHeight: 800,
+              useWebWorker: true,
+            });
           }
         } catch (compErr) {
           console.warn("Gift image compression skipped:", compErr);
@@ -1327,61 +1373,98 @@ function AttendeesReportContent() {
       }
 
       // ==========================================
-      // 🌟 3. จัดการ NiiVaa Code=NiiVaa ID และ โปรไฟล์กลาง
+      // 🌟 3. จัดการ NiiVaa ID และสมุดพกส่วนตัว (global_profiles)
       // ==========================================
+      const safePreviewUrl =
+        editImagePreview && editImagePreview.startsWith('http') ? editImagePreview : null;
+      const finalProfileImgUrl = uploadedProfileImageUrl || safePreviewUrl;
+
       if (!currentProfileId && requestNiiVaaCode) {
-        const nameParts = (editForm.fullname || '').trim().split(' ');
-        const fName = nameParts[0];
+        if (!user?.id) {
+          throw new Error("กรุณาเข้าสู่ระบบก่อนสร้าง NiiVaa ID");
+        }
+
+        const nameParts = cleanedFullname.split(/\s+/);
+        const fName = nameParts[0] || '';
         const lName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
 
-        const { data: newProfile, error: profileError } = await supabase
+        // เช็กชื่อซ้ำในสมุดพกส่วนตัวก่อนสร้างใหม่
+        const { data: candidates } = await supabase
           .from('global_profiles')
-          .insert([{
-            first_name: fName,
-            last_name: lName,
-            prefix: editForm.prefix,
-            gender: editForm.gender, // 👈 เพิ่มบรรทัดนี้
-            position: editForm.position,
-            organization: editForm.organization,
-            phone_number: editForm.contact_info,
-            bio_note: editForm.bio_note,
-            district: editForm.guest_district,
-            province: editForm.guest_province,
-            profile_image_url: uploadedProfileImageUrl || editImagePreview
-          }])
-          .select('id, niivaa_code')
-          .single();
+          .select('id, niivaa_code, last_name')
+          .eq('user_id', user.id)
+          .eq('first_name', fName);
 
-        if (profileError) throw profileError;
-        currentProfileId = newProfile.id;
-        alert(`🎉 สร้าง NiiVaa Code=NiiVaa ID สำเร็จ: ${newProfile.niivaa_code}`);
-      } else if (currentProfileId && uploadedProfileImageUrl) {
-        // กรณีมี profile_id อยู่แล้ว ให้อัปเดตรูปใหม่เข้า global_profiles โดยตรง
-        await supabase
-          .from('global_profiles')
-          .update({ profile_image_url: uploadedProfileImageUrl })
-          .eq('id', currentProfileId);
+        const existingProfile = candidates?.find(
+          p => (p.last_name || '').trim() === lName
+        );
+
+        if (existingProfile) {
+          currentProfileId = existingProfile.id;
+          if (uploadedProfileImageUrl) {
+            await supabase
+              .from('global_profiles')
+              .update({ profile_image_url: uploadedProfileImageUrl })
+              .eq('id', currentProfileId);
+          }
+          alert(`🔄 เชื่อมต่อกับ NiiVaa ID เดิมในสมุดพกแล้ว: ${existingProfile.niivaa_code}`);
+        } else {
+          const { data: newProfile, error: profileError } = await supabase
+            .from('global_profiles')
+            .insert([{
+              user_id: user.id, // 🌟 ผูกเจ้าของสมุดพกส่วนตัว
+              person_type: 'layperson',
+              first_name: fName,
+              last_name: lName || null,
+              prefix: editForm.prefix || '',
+              gender: genderVal,
+              position: editForm.position || '',
+              organization: editForm.organization || '',
+              phone_number: editForm.contact_info || '',
+              bio_note: editForm.bio_note || '',
+              district: editForm.guest_district || '',
+              province: editForm.guest_province || '',
+              profile_image_url: finalProfileImgUrl
+            }])
+            .select('id, niivaa_code')
+            .single();
+
+          if (profileError) throw profileError;
+          currentProfileId = newProfile.id;
+          alert(`🎉 สร้าง NiiVaa ID สำเร็จ: ${newProfile.niivaa_code}`);
+        }
+      } else if (currentProfileId) {
+        // อัปเดตรูปใหม่ หรือเคลียร์รูปกรณีผู้ใช้กด "ลบภาพออก"
+        if (uploadedProfileImageUrl) {
+          await supabase
+            .from('global_profiles')
+            .update({ profile_image_url: uploadedProfileImageUrl })
+            .eq('id', currentProfileId);
+        } else if (editImagePreview === null) {
+          await supabase
+            .from('global_profiles')
+            .update({ profile_image_url: null })
+            .eq('id', currentProfileId);
+        }
       }
 
       // ==========================================
       // 🌟 4. จัดการ "ค่าเริ่มต้น (Default Act)" และ Custom Options
       // ==========================================
-      if (editForm.setAsDefaultAct || editForm.special_act1 || editForm.special_act2) {
-        const { data } = await supabase.from('events').select('meta_data').eq('id', eventId).single();
+      if (targetEventId && (editForm.setAsDefaultAct || editForm.special_act1 || editForm.special_act2)) {
+        const { data } = await supabase.from('events').select('meta_data').eq('id', targetEventId).single();
         const currentMeta = data?.meta_data || {};
         let metaUpdated = false;
 
-        // ตั้งค่า Default Act
         if (editForm.setAsDefaultAct) {
           currentMeta.default_act = editForm.setAsDefaultAct;
           if (typeof setDefaultActValue === 'function') setDefaultActValue(editForm.setAsDefaultAct);
           metaUpdated = true;
         }
 
-        // เก็บศัพท์ใหม่ลง Dropdown
         const allActs = [editForm.special_act1, editForm.special_act2];
         const defaultOpts = ["", "✏️_", "รับรางวัลผู้บริหารดีเด่น", "รับเกียรติบัตร", "ขึ้นมอบของที่ระลึก"];
-        let newCustomOptions = [...(customOptions || [])];
+        const newCustomOptions = [...(customOptions || [])];
 
         allActs.forEach(act => {
           if (act && !defaultOpts.includes(act) && !newCustomOptions.includes(act)) {
@@ -1393,52 +1476,39 @@ function AttendeesReportContent() {
         if (metaUpdated) {
           currentMeta.custom_act_options = newCustomOptions;
           if (typeof setCustomOptions === 'function') setCustomOptions(newCustomOptions);
-          await supabase.from('events').update({ meta_data: currentMeta }).eq('id', eventId);
+          await supabase.from('events').update({ meta_data: currentMeta }).eq('id', targetEventId);
         }
       }
 
       // ==========================================
       // 🌟 5. อัปเดตข้อมูลผู้ร่วมงานใน event_attendees
       // ==========================================
+      const parsedPriority = parseInt(String(editForm.priority_level ?? ''), 10);
+      const parsedActionSeq = parseInt(String(editForm.action_sequence ?? ''), 10);
+
       const updatePayload: any = {
         profile_id: currentProfileId,
         prefix: editForm.prefix,
-        gender: editForm.gender === '' ? null : editForm.gender, // 👈 แปลงสตริงว่างเป็น null
-        fullname: editForm.fullname,
+        gender: genderVal,
+        fullname: cleanedFullname,
         position: editForm.position,
         organization: editForm.organization,
         contact_info: editForm.contact_info,
         guest_district: editForm.guest_district,
         guest_province: editForm.guest_province,
-
         attendee_type: editForm.attendee_type,
         role_in_event: editForm.role_in_event,
-
-        // ✅ ดักค่าว่าง ป้องกัน Error (ถ้าเป็นค่าว่างให้ส่ง null, ถ้ามีค่าให้แปลงเป็นตัวเลข)
-        priority_level: (editForm.priority_level === '' || editForm.priority_level === null) ? null : parseInt(editForm.priority_level, 10),
-        action_sequence: (editForm.action_sequence === '' || editForm.action_sequence === null) ? null : parseInt(editForm.action_sequence, 10),
-
+        priority_level: Number.isNaN(parsedPriority) ? null : parsedPriority,
+        action_sequence: Number.isNaN(parsedActionSeq) ? null : parsedActionSeq,
         seat_number: editForm.seat_number,
         is_present: editForm.is_present,
-
         gift_number: editForm.gift_number,
         gift_style: editForm.gift_style,
-
         special_act1: editForm.special_act1 === '✏️_' ? '' : editForm.special_act1,
         special_act2: editForm.special_act2 === '✏️_' ? '' : editForm.special_act2,
-
         bio_note: editForm.bio_note,
+        gift_image_url: uploadedGiftImageUrl || editForm.gift_image_url || null,
       };
-
-      // 🌟 จัดการสถานะภาพของที่ระลึก (รองรับการเพิ่ม, แก้ไข, และลบ)
-      if (uploadedGiftImageUrl) {
-        // กรณี: มีการเลือกไฟล์ภาพใหม่และอัปโหลดสำเร็จ
-        updatePayload.gift_image_url = uploadedGiftImageUrl;
-      } else {
-        // กรณี: ไม่ได้อัปโหลดใหม่ ให้ยึดตามค่าใน State 
-        // (ถ้าสตาฟกดปุ่มลบ ค่า editForm.gift_image_url จะกลายเป็น null และถูกบันทึกลง DB เพื่อเคลียร์ภาพ)
-        updatePayload.gift_image_url = editForm.gift_image_url;
-      }
 
       const { error: updateError } = await supabase
         .from('event_attendees')
@@ -1451,11 +1521,7 @@ function AttendeesReportContent() {
       // ✅ 6. บันทึกสำเร็จ
       // ==========================================
       alert("✅ บันทึกการแก้ไขข้อมูลเรียบร้อยแล้ว!");
-
-      // ดึงข้อมูลใหม่มาแสดง
       if (typeof fetchAttendees === 'function') fetchAttendees();
-
-      // ปิด Modal
       if (typeof setShowEditTypeModal === 'function') setShowEditTypeModal(false);
 
     } catch (err: any) {
@@ -1789,11 +1855,11 @@ function AttendeesReportContent() {
       </div>
 
       {/* ฝั่งขวา: เครื่องมือ (ห้ามหดเด็ดขาด) */}
-      
-        {/* 🆕 ปุ่มลัดไปหน้า MC Prompter (สีน้ำเงิน) - ใช้ <a> tag ป้องกันปัญหาไม่ Active */}
-        {/* ฝั่งขวา: เครื่องมือ (ห้ามหดเด็ดขาด) */}
+
+      {/* 🆕 ปุ่มลัดไปหน้า MC Prompter (สีน้ำเงิน) - ใช้ <a> tag ป้องกันปัญหาไม่ Active */}
+      {/* ฝั่งขวา: เครื่องมือ (ห้ามหดเด็ดขาด) */}
       <div className="flex items-center gap-4 justify-end shrink-0 flex-none">
-        
+
         {/* 🌟 1. ปุ่มกลับหน้าหลัก (แสดงเมื่อไม่ได้มาจาก dashboard คือมาจาก hub) */}
         {source !== 'dashboard' && (
           <a
@@ -4123,7 +4189,7 @@ function AttendeesReportContent() {
 
             <div className="space-y-4">
               <p className="text-sm text-zinc-400 leading-relaxed">
-                เลือกงานอีเวนต์ที่เคยจัดไปแล้ว ระบบจะคัดลอกรายชื่อทั้งหมดมาเพิ่มในงานนี้ <br/>
+                เลือกงานอีเวนต์ที่เคยจัดไปแล้ว ระบบจะคัดลอกรายชื่อทั้งหมดมาเพิ่มในงานนี้ <br />
                 <span className="text-emerald-400 text-xs">(ข้ามรายชื่อที่ซ้ำ, รีเซ็ตสถานะการเช็คอิน, คิว และที่นั่งให้โดยอัตโนมัติ)</span>
               </p>
 
@@ -4137,11 +4203,10 @@ function AttendeesReportContent() {
                     <div
                       key={evt.id}
                       onClick={() => setSelectedImportOldEventId(evt.id)}
-                      className={`p-4 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                        selectedImportOldEventId === evt.id
-                          ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
-                          : 'bg-zinc-900 border-white/10 hover:border-blue-500/50 hover:bg-zinc-800'
-                      }`}
+                      className={`p-4 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${selectedImportOldEventId === evt.id
+                        ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
+                        : 'bg-zinc-900 border-white/10 hover:border-blue-500/50 hover:bg-zinc-800'
+                        }`}
                     >
                       <div className={`p-2 rounded-full ${selectedImportOldEventId === evt.id ? 'bg-blue-500 text-black' : 'bg-zinc-800 text-zinc-400'}`}>
                         <Users size={14} />

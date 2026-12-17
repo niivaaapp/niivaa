@@ -1,0 +1,1309 @@
+"use client";
+
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { createClient } from '@/utils/supabase/client';
+import RouteGuard from '@/components/RouteGuard';
+import ImportAttendeesModal from '@/components/ImportAttendeesModal';
+import {
+    ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3,
+    Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock,
+    Unlock, MonitorPlay, FileText, Share2, Loader2, X, UserPlus,
+    Flower2, Camera, Upload, Image as ImageIcon
+} from 'lucide-react';
+
+interface FuneralSession {
+    id: string;
+    profile_id?: string | null; // 🌟 เพิ่มบรรทัดนี้
+    event_id: string;
+    ceremony_type: 'watering' | 'chanting' | 'cremation';
+    day_number: number;
+    title: string;
+    session_date: string;
+    start_time: string;
+    status: string;
+}
+
+interface Attendee {
+    id: string;
+    profile_id?: string | null; // ✅ เพิ่มบรรทัดนี้
+    prefix?: string;
+    fullname: string;
+    position?: string;
+    organization?: string;
+    bio_note?: string;
+    attendee_type: string;
+    gift_image_url?: string;
+    global_profiles?: {
+        profile_image_url?: string;
+    } | null;
+}
+
+interface RoleAssignment {
+    id: string;
+    event_id: string;
+    session_id: string;
+    attendee_id: string;
+    role_type: string;
+    group_name?: string;
+    sequence_order: number;
+    is_revealed: boolean;
+    is_completed: boolean;
+    note?: string;
+    extra_details?: {
+        org_name?: string;
+        cash_amount?: string;
+        items?: string;
+        act_name?: string;
+        performers?: string;
+        trainers?: string;
+        director?: string;
+        wreath_style?: string;
+        image_url?: string;
+    };
+    event_attendees?: Attendee;
+}
+
+const ROLE_DEFINITIONS = [
+    {
+        id: 'monk_chanting',
+        label: 'พระสงฆ์ (สวดพระอภิธรรม / พิจารณาผ้าบังสุกุล)',
+        icon: Sparkles,
+        color: 'text-amber-400',
+        borderLeft: 'border-l-amber-400',
+        headerBg: 'bg-amber-950/35 border-b border-amber-500/20',
+        ceremonies: ['watering', 'chanting', 'cremation']
+    },
+    {
+        id: 'incense_buddha',
+        label: 'ประธานจุดธูปเทียนบูชาพระรัตนตรัย',
+        icon: Flame,
+        color: 'text-yellow-400',
+        borderLeft: 'border-l-yellow-400',
+        headerBg: 'bg-yellow-950/35 border-b border-yellow-500/20',
+        ceremonies: ['chanting', 'cremation']
+    },
+    {
+        id: 'incense_dhamma',
+        label: 'ผู้จุดธูปเทียนบูชาพระธรรม (ตู้พระธรรม)',
+        icon: Flame,
+        color: 'text-orange-400',
+        borderLeft: 'border-l-orange-500',
+        headerBg: 'bg-orange-950/35 border-b border-orange-500/20',
+        ceremonies: ['chanting']
+    },
+    {
+        id: 'incense_deceased',
+        label: 'ผู้จุดธูปบอกดวงวิญญาณ (จุดธูปเคารพศพ)',
+        icon: Flame,
+        color: 'text-cyan-400',
+        borderLeft: 'border-l-cyan-400',
+        headerBg: 'bg-cyan-950/35 border-b border-cyan-500/20',
+        ceremonies: ['watering', 'chanting', 'cremation']
+    },
+    {
+        id: 'co_host_group',
+        label: 'คณะเจ้าภาพร่วมสวดพระอภิธรรม (ถวายปัจจัย)',
+        icon: Users,
+        color: 'text-emerald-400',
+        borderLeft: 'border-l-emerald-400',
+        headerBg: 'bg-emerald-950/35 border-b border-emerald-500/20',
+        ceremonies: ['chanting']
+    },
+    {
+        id: 'wreath_giver',
+        label: 'แขกที่วางหรีดเคารพศพ',
+        icon: Flower2,
+        color: 'text-rose-400',
+        borderLeft: 'border-l-rose-400',
+        headerBg: 'bg-rose-950/35 border-b border-rose-500/20',
+        ceremonies: ['watering', 'chanting', 'cremation']
+    },
+    {
+        id: 'donation_recipient',
+        label: 'ตัวแทนหน่วยงานรับมอบเงินบริจาค / สิ่งของ',
+        icon: Gift,
+        color: 'text-teal-400',
+        borderLeft: 'border-l-teal-400',
+        headerBg: 'bg-teal-950/35 border-b border-teal-500/20',
+        ceremonies: ['cremation']
+    },
+    {
+        id: 'performance_group',
+        label: 'ชุดการแสดงก่อนพิธีทอดผ้าบังสุกุล',
+        icon: Music,
+        color: 'text-purple-400',
+        borderLeft: 'border-l-purple-400',
+        headerBg: 'bg-purple-950/35 border-b border-purple-500/20',
+        ceremonies: ['cremation']
+    },
+    {
+        id: 'pangsukul',
+        label: 'ผู้ทอดผ้าบังสุกุล (เรียงลำดับชุด)',
+        icon: Users,
+        color: 'text-blue-400',
+        borderLeft: 'border-l-blue-400',
+        headerBg: 'bg-blue-950/35 border-b border-blue-500/20',
+        ceremonies: ['chanting', 'cremation']
+    },
+    {
+        id: 'cremation_chair',
+        label: 'ประธานพิธีฌาปนกิจ / ประชุมเพลิง',
+        icon: Sparkles,
+        color: 'text-amber-300',
+        borderLeft: 'border-l-amber-300',
+        headerBg: 'bg-amber-900/30 border-b border-amber-400/20',
+        ceremonies: ['cremation']
+    },
+];
+
+function FuneralRolesContent() {
+    const supabase = createClient();
+    const searchParams = useSearchParams();
+    const eventId = searchParams.get('event_id') || '';
+
+    const [eventData, setEventData] = useState<any>(null);
+    const [sessions, setSessions] = useState<FuneralSession[]>([]);
+    const [activeSessionId, setActiveSessionId] = useState<string>('');
+    const [attendees, setAttendees] = useState<Attendee[]>([]);
+    const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [showImportModal, setShowImportModal] = useState(false);
+    const [enlargedPhoto, setEnlargedPhoto] = useState<{
+        url: string;
+        title: string;
+        subtitle?: string;
+        bio?: string;
+    } | null>(null);
+    const [showCardUploadModal, setShowCardUploadModal] = useState(false);
+    const [cardFrontFile, setCardFrontFile] = useState<File | null>(null);
+    const [cardInsideFile, setCardInsideFile] = useState<File | null>(null);
+    const [isSavingCardImages, setIsSavingCardImages] = useState(false);
+
+    const handleSaveCardImages = async () => {
+        if (!eventId) return;
+        setIsSavingCardImages(true);
+        try {
+            const currentMeta = eventData?.meta_data || {};
+            let frontUrl = currentMeta.card_front_url || null;
+            let insideUrl = currentMeta.card_inside_url || null;
+
+            if (cardFrontFile) {
+                const ext = cardFrontFile.name.split('.').pop() || 'jpg';
+                const path = `funeral-cards/${eventId}/front_${Date.now()}.${ext}`;
+                const { error } = await supabase.storage.from('vip-profiles').upload(path, cardFrontFile);
+                if (error) throw error;
+                frontUrl = supabase.storage.from('vip-profiles').getPublicUrl(path).data.publicUrl;
+            }
+
+            if (cardInsideFile) {
+                const ext = cardInsideFile.name.split('.').pop() || 'jpg';
+                const path = `funeral-cards/${eventId}/inside_${Date.now()}.${ext}`;
+                const { error } = await supabase.storage.from('vip-profiles').upload(path, cardInsideFile);
+                if (error) throw error;
+                insideUrl = supabase.storage.from('vip-profiles').getPublicUrl(path).data.publicUrl;
+            }
+
+            const updatedMeta = {
+                ...currentMeta,
+                card_front_url: frontUrl,
+                card_inside_url: insideUrl,
+            };
+
+            const { error: updateErr } = await supabase
+                .from('events')
+                .update({ meta_data: updatedMeta })
+                .eq('id', eventId);
+
+            if (updateErr) throw updateErr;
+
+            setEventData((prev: any) => ({ ...prev, meta_data: updatedMeta }));
+            setCardFrontFile(null);
+            setCardInsideFile(null);
+            setShowCardUploadModal(false);
+            alert('✅ บันทึกภาพการ์ดเชิญเรียบร้อยแล้ว');
+        } catch (err: any) {
+            alert(`อัปโหลดไม่สำเร็จ: ${err.message}`);
+        } finally {
+            setIsSavingCardImages(false);
+        }
+    };
+
+    // Modal สร้างรอบพิธีใหม่
+    const [showSessionModal, setShowSessionModal] = useState(false);
+    const [newSessionTitle, setNewSessionTitle] = useState('พิธีสวดพระอภิธรรม คืนที่ 1');
+    const [newSessionType, setNewSessionType] = useState<'watering' | 'chanting' | 'cremation'>('chanting');
+    const [newSessionDate, setNewSessionDate] = useState(new Date().toISOString().split('T')[0]);
+    const [newSessionTime, setNewSessionTime] = useState('19:00');
+
+    // Modal เพิ่มผู้ปฏิบัติหน้าที่
+    const [activeRoleModal, setActiveRoleModal] = useState<string | null>(null);
+    const [assignMode, setAssignMode] = useState<'existing' | 'new'>('new');
+    const [selectedAttendeeId, setSelectedAttendeeId] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
+    const [editingAssignment, setEditingAssignment] = useState<RoleAssignment | null>(null);
+
+    // 🌟 เปิด Modal พร้อมดึงข้อมูลเดิมมาใส่ฟอร์ม
+    const handleOpenEditModal = (item: RoleAssignment) => {
+        const att = item.event_attendees;
+        const extra = item.extra_details || {};
+
+        setEditingAssignment(item);
+        setActiveRoleModal(item.role_type);
+        setAssignMode('new'); // แสดงฟอร์มกรอกข้อมูล
+
+        setFormPrefix(att?.prefix || '');
+        setFormFullname(att?.fullname || '');
+        setFormPosition(att?.position || '');
+        setFormOrg(extra.org_name || att?.organization || '');
+        setFormRelation(att?.bio_note || '');
+        setFormGroupName(item.group_name || '');
+        setFormNote(item.note || '');
+
+        setFormImageFile(null);
+        setFormImagePreview(getItemImageUrl(item));
+
+        setFormWreathStyle(extra.wreath_style || '');
+        setFormCashAmount(extra.cash_amount || '');
+        setFormItems(extra.items || '');
+        setFormActName(extra.act_name || '');
+        setFormPerformers(extra.performers || '');
+        setFormTrainers(extra.trainers || '');
+        setFormDirector(extra.director || '');
+    };
+    // Form ข้อมูลบุคคลใหม่ + รูปภาพ + ข้อมูลเฉพาะบทบาท
+    const [formPrefix, setFormPrefix] = useState('');
+    const [formFullname, setFormFullname] = useState('');
+    const [formPosition, setFormPosition] = useState('');
+    const [formOrg, setFormOrg] = useState('');
+    const [formRelation, setFormRelation] = useState(''); // เกียรติประวัติ / ความเกี่ยวข้อง
+    const [formGroupName, setFormGroupName] = useState('');
+    const [formNote, setFormNote] = useState('');
+    const [formImageFile, setFormImageFile] = useState<File | null>(null);
+    const [formImagePreview, setFormImagePreview] = useState<string | null>(null);
+    const [formWreathStyle, setFormWreathStyle] = useState('');
+    const [formCashAmount, setFormCashAmount] = useState('');
+    const [formItems, setFormItems] = useState('');
+    const [formActName, setFormActName] = useState('');
+    const [formPerformers, setFormPerformers] = useState('');
+    const [formTrainers, setFormTrainers] = useState('');
+    const [formDirector, setFormDirector] = useState('');
+
+    const fetchAllData = async () => {
+        if (!eventId) {
+            setIsLoading(false);
+            return;
+        }
+        setIsLoading(true);
+        try {
+            const [evtRes, sessRes, attRes] = await Promise.all([
+                supabase.from('events').select('*').eq('id', eventId).single(),
+                supabase.from('funeral_sessions').select('*').eq('event_id', eventId).order('session_date', { ascending: true }).order('start_time', { ascending: true }),
+                supabase
+                    .from('event_attendees')
+                    .select('*, global_profiles (profile_image_url)')
+                    .eq('event_id', eventId)
+                    .order('created_at', { ascending: false })
+            ]);
+
+            if (evtRes.data) setEventData(evtRes.data);
+            if (attRes.data) setAttendees(attRes.data as any[]);
+            if (sessRes.data) {
+                setSessions(sessRes.data);
+                if (sessRes.data.length > 0 && !activeSessionId) {
+                    setActiveSessionId(sessRes.data[0].id);
+                }
+            }
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const fetchAssignments = async (sessId: string) => {
+        if (!sessId) return;
+        const { data } = await supabase
+            .from('funeral_role_assignments')
+            .select(`*, event_attendees (*, global_profiles (profile_image_url))`)
+            .eq('session_id', sessId)
+            .order('sequence_order', { ascending: true });
+        if (data) setAssignments(data as any[]);
+    };
+
+    useEffect(() => {
+        fetchAllData();
+    }, [eventId]);
+
+    useEffect(() => {
+        if (!activeSessionId) return;
+        fetchAssignments(activeSessionId);
+
+        const channel = supabase
+            .channel(`funeral_roles_${activeSessionId}`)
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'funeral_role_assignments',
+                filter: `session_id=eq.${activeSessionId}`
+            }, () => {
+                fetchAssignments(activeSessionId);
+            })
+            .subscribe();
+
+        return () => { supabase.removeChannel(channel); };
+    }, [activeSessionId]);
+
+    const activeSession = useMemo(
+        () => sessions.find(s => s.id === activeSessionId) || null,
+        [sessions, activeSessionId]
+    );
+
+    const visibleRoles = useMemo(() => {
+        if (!activeSession) return ROLE_DEFINITIONS;
+        return ROLE_DEFINITIONS.filter(r => r.ceremonies.includes(activeSession.ceremony_type));
+    }, [activeSession]);
+
+    const selectedExistingAttendee = useMemo(
+        () => attendees.find(a => a.id === selectedAttendeeId) || null,
+        [attendees, selectedAttendeeId]
+    );
+
+    const getItemImageUrl = (item: RoleAssignment): string | null => {
+        return (
+            item.extra_details?.image_url ||
+            item.event_attendees?.global_profiles?.profile_image_url ||
+            item.event_attendees?.gift_image_url ||
+            null
+        );
+    };
+
+    const handleCreateSession = async () => {
+        if (!eventId || !newSessionTitle.trim()) return;
+        setIsSaving(true);
+        try {
+            const { data, error } = await supabase.from('funeral_sessions').insert([{
+                event_id: eventId,
+                title: newSessionTitle.trim(),
+                ceremony_type: newSessionType,
+                day_number: sessions.length + 1,
+                session_date: newSessionDate,
+                start_time: newSessionTime
+            }]).select().single();
+
+            if (error) {
+                alert(`บันทึกไม่สำเร็จ: ${error.message}`);
+                return;
+            }
+
+            if (data) {
+                setSessions(prev => [...prev, data]);
+                setActiveSessionId(data.id);
+                setShowSessionModal(false);
+            }
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    const handleToggleReveal = async (assignment: RoleAssignment) => {
+        const nextState = !assignment.is_revealed;
+        setAssignments(prev => prev.map(a => a.id === assignment.id ? { ...a, is_revealed: nextState } : a));
+        await supabase
+            .from('funeral_role_assignments')
+            .update({ is_revealed: nextState, updated_at: new Date().toISOString() })
+            .eq('id', assignment.id);
+    };
+
+    const handleRevealRoleGroup = async (roleType: string, reveal: boolean) => {
+        if (!activeSessionId) return;
+        setAssignments(prev => prev.map(a => a.role_type === roleType ? { ...a, is_revealed: reveal } : a));
+        await supabase
+            .from('funeral_role_assignments')
+            .update({ is_revealed: reveal, updated_at: new Date().toISOString() })
+            .eq('session_id', activeSessionId)
+            .eq('role_type', roleType);
+    };
+
+    const handleDeleteAssignment = async (id: string) => {
+        if (!confirm('ต้องการนำรายชื่อนี้ออกจากรอบพิธีนี้ใช่หรือไม่?')) return;
+        await supabase.from('funeral_role_assignments').delete().eq('id', id);
+        setAssignments(prev => prev.filter(a => a.id !== id));
+    };
+
+    const handleCopyMonksFromPrevious = async () => {
+        const currIdx = sessions.findIndex(s => s.id === activeSessionId);
+        if (currIdx <= 0) return alert('ไม่มีรอบพิธีก่อนหน้าให้คัดลอกครับ');
+        const prevSessionId = sessions[currIdx - 1].id;
+
+        const { data: prevMonks } = await supabase
+            .from('funeral_role_assignments')
+            .select('*')
+            .eq('session_id', prevSessionId)
+            .eq('role_type', 'monk_chanting');
+
+        if (!prevMonks || prevMonks.length === 0) return alert('ไม่พบรายชื่อพระสงฆ์ในรอบก่อนหน้า');
+
+        const payload = prevMonks.map(m => ({
+            event_id: eventId,
+            session_id: activeSessionId,
+            attendee_id: m.attendee_id,
+            role_type: 'monk_chanting',
+            sequence_order: m.sequence_order,
+            is_revealed: false,
+            note: m.note
+        }));
+
+        await supabase.from('funeral_role_assignments').insert(payload);
+        fetchAssignments(activeSessionId);
+    };
+
+    const resetRoleForm = () => {
+        setFormPrefix(''); setFormFullname(''); setFormPosition('');
+        setFormOrg(''); setFormRelation(''); setFormGroupName('');
+        setFormNote(''); setFormCashAmount(''); setFormItems('');
+        setFormActName(''); setFormPerformers(''); setFormTrainers(''); setFormDirector('');
+        setFormWreathStyle(''); setFormImageFile(null); setFormImagePreview(null);
+        setSelectedAttendeeId('');
+        setEditingAssignment(null);
+    };
+
+    const handleSaveAssignment = async () => {
+        if (!activeRoleModal || !activeSessionId) return;
+        setIsSaving(true);
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+
+            // 1. อัปโหลดรูปภาพใหม่ (ถ้ามีการเลือกไฟล์)
+            let uploadedImageUrl: string | null = null;
+            if (formImageFile) {
+                const ext = formImageFile.name.split('.').pop() || 'jpg';
+                const filePath = `profiles/${eventId}/funeral_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+                const { error: upErr } = await supabase.storage.from('vip-profiles').upload(filePath, formImageFile);
+                if (!upErr) {
+                    uploadedImageUrl = supabase.storage.from('vip-profiles').getPublicUrl(filePath).data.publicUrl;
+                }
+            }
+
+            // เตรียม extra_details ตามบทบาท
+            const buildExtraDetails = (prevExtra: any = {}) => {
+                const extra: any = { ...prevExtra };
+                if (uploadedImageUrl) extra.image_url = uploadedImageUrl;
+                if (activeRoleModal === 'wreath_giver') {
+                    extra.wreath_style = formWreathStyle.trim();
+                } else if (activeRoleModal === 'donation_recipient') {
+                    extra.org_name = formOrg.trim();
+                    extra.cash_amount = formCashAmount.trim();
+                    extra.items = formItems.trim();
+                } else if (activeRoleModal === 'performance_group') {
+                    extra.act_name = formActName.trim();
+                    extra.org_name = formOrg.trim();
+                    extra.performers = formPerformers.trim();
+                    extra.trainers = formTrainers.trim();
+                    extra.director = formDirector.trim();
+                }
+                return extra;
+            };
+
+            // ==========================================
+            // ✏️ โหมดแก้ไขข้อมูลเดิม (EDIT MODE)
+            // ==========================================
+            if (editingAssignment) {
+                const displayName = activeRoleModal === 'performance_group'
+                    ? (formActName.trim() || formOrg.trim() || 'ชุดการแสดง')
+                    : formFullname.trim();
+
+                if (!displayName) {
+                    alert('กรุณากรอกชื่อ-สกุล หรือชื่อชุดการแสดง');
+                    setIsSaving(false);
+                    return;
+                }
+
+                // 1) อัปเดตข้อมูลบุคคลใน event_attendees
+                const { error: attUpdateErr } = await supabase
+                    .from('event_attendees')
+                    .update({
+                        prefix: formPrefix.trim(),
+                        fullname: displayName,
+                        position: formPosition.trim(),
+                        organization: formOrg.trim(),
+                        bio_note: formRelation.trim(),
+                    })
+                    .eq('id', editingAssignment.attendee_id);
+
+                if (attUpdateErr) throw attUpdateErr;
+
+                // 2) อัปเดตสมุดพกส่วนตัว global_profiles (ถ้าผูก profile_id ไว้)
+                const profileId = editingAssignment.event_attendees?.profile_id;
+                if (profileId && activeRoleModal !== 'performance_group') {
+                    const [fName, ...restName] = displayName.split(/\s+/);
+                    const gpUpdate: any = {
+                        prefix: formPrefix.trim(),
+                        first_name: fName,
+                        last_name: restName.join(' ') || null,
+                        position: formPosition.trim(),
+                        organization: formOrg.trim(),
+                        bio_note: formRelation.trim(),
+                        updated_at: new Date().toISOString(),
+                    };
+                    if (uploadedImageUrl) gpUpdate.profile_image_url = uploadedImageUrl;
+                    await supabase.from('global_profiles').update(gpUpdate).eq('id', profileId);
+                }
+
+                // 3) อัปเดตบทบาทใน funeral_role_assignments
+                const { error: roleUpdateErr } = await supabase
+                    .from('funeral_role_assignments')
+                    .update({
+                        group_name: formGroupName.trim() || null,
+                        note: formNote.trim() || null,
+                        extra_details: buildExtraDetails(editingAssignment.extra_details),
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', editingAssignment.id);
+
+                if (roleUpdateErr) throw roleUpdateErr;
+
+                resetRoleForm();
+                setActiveRoleModal(null);
+                await Promise.all([fetchAssignments(activeSessionId), fetchAllData()]);
+                return;
+            }
+
+            // ==========================================
+            // ➕ โหมดเพิ่มใหม่ (CREATE MODE)
+            // ==========================================
+            let targetAttendeeId = selectedAttendeeId;
+
+            if (assignMode === 'new') {
+                const displayName = activeRoleModal === 'performance_group'
+                    ? (formActName.trim() || formOrg.trim() || 'ชุดการแสดง')
+                    : formFullname.trim();
+
+                if (!displayName) {
+                    alert('กรุณากรอกชื่อ-สกุล หรือชื่อชุดการแสดง');
+                    setIsSaving(false);
+                    return;
+                }
+
+                const attendeeType = activeRoleModal === 'monk_chanting' ? 'monk'
+                    : activeRoleModal === 'co_host_group' ? 'co_host' : 'vip';
+
+                let newProfileId: string | null = null;
+                if (activeRoleModal !== 'performance_group' && user?.id) {
+                    const [fName, ...restName] = displayName.split(/\s+/);
+                    const { data: gp } = await supabase
+                        .from('global_profiles')
+                        .insert([{
+                            user_id: user.id,
+                            person_type: attendeeType === 'monk' ? 'monk' : 'layperson',
+                            prefix: formPrefix.trim(),
+                            first_name: fName,
+                            last_name: restName.join(' ') || null,
+                            position: formPosition.trim(),
+                            organization: formOrg.trim(),
+                            bio_note: formRelation.trim(),
+                            profile_image_url: uploadedImageUrl
+                        }])
+                        .select('id')
+                        .single();
+                    if (gp) newProfileId = gp.id;
+                }
+
+                const { data: newAtt, error: attErr } = await supabase
+                    .from('event_attendees')
+                    .insert([{
+                        event_id: eventId,
+                        profile_id: newProfileId,
+                        attendee_type: attendeeType,
+                        prefix: formPrefix.trim(),
+                        fullname: displayName,
+                        position: formPosition.trim(),
+                        organization: formOrg.trim(),
+                        bio_note: formRelation.trim(),
+                        status: 'pending'
+                    }])
+                    .select('*, global_profiles (profile_image_url)')
+                    .single();
+
+                if (attErr || !newAtt) throw attErr;
+                targetAttendeeId = newAtt.id;
+                setAttendees(prev => [newAtt as any, ...prev]);
+            }
+
+            if (!targetAttendeeId) {
+                alert('กรุณาเลือกรายชื่อบุคคล');
+                setIsSaving(false);
+                return;
+            }
+
+            const existingInRole = assignments.filter(a => a.role_type === activeRoleModal);
+            const nextSeq = existingInRole.length + 1;
+
+            await supabase.from('funeral_role_assignments').insert([{
+                event_id: eventId,
+                session_id: activeSessionId,
+                attendee_id: targetAttendeeId,
+                role_type: activeRoleModal,
+                group_name: formGroupName.trim() || null,
+                sequence_order: nextSeq,
+                is_revealed: false,
+                note: formNote.trim() || null,
+                extra_details: buildExtraDetails()
+            }]);
+
+            resetRoleForm();
+            setActiveRoleModal(null);
+            fetchAssignments(activeSessionId);
+        } catch (err: any) {
+            console.error(err);
+            alert(`เกิดข้อผิดพลาดในการบันทึกข้อมูล: ${err.message || ''}`);
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    return (
+        <div className="min-h-screen bg-[#020617] text-slate-100 font-sans pb-16">
+            {/* ================= STICKY HEADER ================= */}
+            <header className="sticky top-0 z-40 bg-[#0b1430]/95 backdrop-blur-xl border-b border-white/10 shadow-xl">
+                <div className="max-w-7xl mx-auto px-4 md:px-6 py-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                    <div className="flex items-center gap-3">
+                        <Link
+                            href={`/events/event-dashboard/${eventId}`}
+                            className="p-2.5 bg-white/5 hover:bg-white/10 rounded-xl border border-white/10 transition-colors"
+                        >
+                            <ArrowLeft size={18} />
+                        </Link>
+                        <div>
+                            <h1 className="text-lg md:text-xl font-black text-white flex items-center gap-2">
+                                <Flame className="text-amber-400" size={20} />
+                                จัดการบทบาทและคิวงานศพรายวัน
+                            </h1>
+                            <p className="text-xs text-slate-400 mt-0.5">
+                                {eventData?.title || 'ระบบเตรียมรายชื่อและยืนยันเปิดเผยข้อมูลให้พิธีกรแบบ Realtime'}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            onClick={() => setShowCardUploadModal(true)}
+                            className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition-all"
+                        >
+                            <ImageIcon size={14} /> ภาพการ์ดเชิญจริง
+                        </button>
+                        <button
+                            onClick={() => setShowImportModal(true)}
+                            className="flex items-center gap-1.5 px-3.5 py-2 bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/40 rounded-xl text-xs font-bold transition-all"
+                        >
+                            <Users size={14} /> นำเข้ารายชื่อ
+                        </button>
+                        <Link
+                            href={`/officialeventdashboard/script-builder?event_id=${eventId}`}
+                            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-white/10 transition-all"
+                        >
+                            <FileText size={14} className="text-cyan-400" /> สคริปต์พิธีกร
+                        </Link>
+                        <Link
+                            href={`/funeraleventdashboard/mc-live?event_id=${eventId}&session_id=${activeSessionId}`}
+                            target="_blank"
+                            className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-black rounded-xl text-xs font-black shadow-[0_0_15px_rgba(245,158,11,0.3)] transition-all"
+                        >
+                            <MonitorPlay size={14} /> เปิดหน้าจอพิธีกร (MC Live)
+                        </Link>
+                    </div>
+                </div>
+
+                {/* SESSION TABS */}
+                <div className="max-w-7xl mx-auto px-4 md:px-6 pb-3 flex items-center gap-2 overflow-x-auto custom-scrollbar">
+                    {sessions.map((sess) => {
+                        const isActive = sess.id === activeSessionId;
+                        return (
+                            <button
+                                key={sess.id}
+                                onClick={() => setActiveSessionId(sess.id)}
+                                className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all border flex items-center gap-2 ${isActive
+                                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 shadow-[0_0_15px_rgba(34,211,238,0.2)]'
+                                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
+                                    }`}
+                            >
+                                <Calendar size={13} />
+                                <span>{sess.title}</span>
+                                <span className="text-[10px] opacity-70">({sess.start_time} น.)</span>
+                            </button>
+                        );
+                    })}
+                    <button
+                        onClick={() => setShowSessionModal(true)}
+                        className="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-dashed border-emerald-500/40 flex items-center gap-1.5 transition-all"
+                    >
+                        <Plus size={14} /> เพิ่มรอบพิธี / วันใหม่
+                    </button>
+                </div>
+            </header>
+
+            {/* ================= MAIN WORKSPACE ================= */}
+            <main className="max-w-7xl mx-auto px-4 md:px-6 py-6">
+                {isLoading ? (
+                    <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
+                        <Loader2 className="animate-spin text-amber-400" size={32} />
+                        <span className="text-sm font-bold">กำลังโหลดข้อมูลรอบพิธี...</span>
+                    </div>
+                ) : !activeSession ? (
+                    <div className="py-20 text-center bg-slate-900/50 border border-dashed border-white/10 rounded-3xl">
+                        <Calendar className="mx-auto text-slate-500 mb-3" size={40} />
+                        <h2 className="text-lg font-bold text-white mb-2">ยังไม่มีรอบพิธีในงานนี้</h2>
+                        <button
+                            onClick={() => setShowSessionModal(true)}
+                            className="mt-2 px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-black text-sm rounded-xl inline-flex items-center gap-2"
+                        >
+                            <Plus size={16} /> สร้างรอบพิธีแรก
+                        </button>
+                    </div>
+                ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                        {visibleRoles.map((role) => {
+                            const Icon = role.icon;
+                            const roleItems = assignments.filter(a => a.role_type === role.id);
+                            const allRevealed = roleItems.length > 0 && roleItems.every(i => i.is_revealed);
+
+                            return (
+                                <div
+                                    key={role.id}
+                                    className={`bg-slate-900/65 backdrop-blur-md border-y border-r border-white/10 border-l-[5px] ${role.borderLeft} rounded-3xl overflow-hidden flex flex-col shadow-lg`}
+                                >
+                                    {/* Role Card Header แยกสีชัดเจน */}
+                                    <div className={`px-5 py-4 flex flex-wrap items-center justify-between gap-2 ${role.headerBg}`}>
+                                        <div className="flex items-center gap-2.5">
+                                            <div className={`p-2 rounded-xl bg-black/40 ${role.color}`}>
+                                                <Icon size={18} />
+                                            </div>
+                                            <div>
+                                                <h3 className={`text-sm font-black ${role.color}`}>
+                                                    {role.label} ({roleItems.length})
+                                                </h3>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                            {role.id === 'monk_chanting' && sessions.length > 1 && (
+                                                <button
+                                                    onClick={handleCopyMonksFromPrevious}
+                                                    className="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                >
+                                                    <Copy size={12} /> ดึงจากคืนก่อน
+                                                </button>
+                                            )}
+                                            {roleItems.length > 1 && (
+                                                <button
+                                                    onClick={() => handleRevealRoleGroup(role.id, !allRevealed)}
+                                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all ${allRevealed
+                                                        ? 'bg-slate-800 text-slate-300 border-slate-700'
+                                                        : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                                        }`}
+                                                >
+                                                    {allRevealed ? 'ซ่อนทั้งหมด' : 'เปิดเผยทั้งหมด'}
+                                                </button>
+                                            )}
+                                            <button
+                                                onClick={() => { resetRoleForm(); setActiveRoleModal(role.id); }}
+                                                className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+                                            >
+                                                <Plus size={14} /> เพิ่ม
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Role Items List */}
+                                    <div className="p-4 space-y-2.5 flex-1">
+                                        {roleItems.length === 0 ? (
+                                            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-white/5 rounded-2xl">
+                                                ยังไม่ได้กำหนดรายชื่อในหมวดนี้
+                                            </div>
+                                        ) : (
+                                            roleItems.map((item, idx) => {
+                                                const att = item.event_attendees;
+                                                const extra = item.extra_details || {};
+                                                const thumbUrl = getItemImageUrl(item);
+
+                                                return (
+                                                    <div
+                                                        key={item.id}
+                                                        className={`p-3 rounded-2xl border-y border-r border-l-4 ${role.borderLeft} transition-all flex items-start justify-between gap-3 ${item.is_revealed
+                                                            ? 'bg-emerald-950/25 border-y-emerald-500/40 border-r-emerald-500/40'
+                                                            : 'bg-black/40 border-y-white/10 border-r-white/10 opacity-85'
+                                                            }`}
+                                                    >
+                                                        <div className="flex items-start gap-3 min-w-0">
+                                                            <span className="w-6 h-6 rounded-lg bg-white/5 text-cyan-400 font-mono text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
+                                                                {idx + 1}
+                                                            </span>
+
+                                                            {/* Thumbnail รูปบุคคล/พวงหรีด */}
+                                                            {thumbUrl ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        setEnlargedPhoto({
+                                                                            url: thumbUrl,
+                                                                            title: `${att?.prefix || ''}${att?.fullname || ''}`.trim(),
+                                                                            subtitle: [att?.position, att?.organization].filter(Boolean).join(' • '),
+                                                                            bio: att?.bio_note,
+                                                                        })
+                                                                    }
+                                                                    className="w-11 h-12 rounded-lg overflow-hidden border border-white/20 hover:border-amber-400 transition-all hover:scale-105 shrink-0 bg-black block"
+                                                                    title="แตะเพื่อขยายภาพใหญ่"
+                                                                >
+                                                                    <img src={thumbUrl} alt={att?.fullname} className="w-full h-full object-cover" />
+                                                                </button>
+                                                            ) : (
+                                                                <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/5 flex items-center justify-center text-slate-600 shrink-0">
+                                                                    <ImageIcon size={16} />
+                                                                </div>
+                                                            )}
+
+                                                            <div className="min-w-0">
+                                                                {item.group_name && (
+                                                                    <span className="inline-block text-[10px] font-black text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded mb-1">
+                                                                        คณะ: {item.group_name}
+                                                                    </span>
+                                                                )}
+                                                                <div className="text-sm font-bold text-white leading-snug">
+                                                                    {att?.prefix}{att?.fullname}
+                                                                </div>
+                                                                {(att?.position || att?.organization) && (
+                                                                    <div className="text-xs text-slate-300 mt-0.5">
+                                                                        {att?.position} {att?.organization && <span className="text-cyan-400">• {att.organization}</span>}
+                                                                    </div>
+                                                                )}
+                                                                {att?.bio_note && (
+                                                                    <div className="text-[11px] text-amber-200/80 mt-0.5">
+                                                                        เกียรติประวัติ/ความเกี่ยวข้อง: {att.bio_note}
+                                                                    </div>
+                                                                )}
+
+                                                                {role.id === 'wreath_giver' && extra.wreath_style && (
+                                                                    <div className="mt-1 text-[11px] text-rose-300 bg-rose-950/40 px-2 py-1 rounded-lg">
+                                                                        💐 พวงหรีด: {extra.wreath_style}
+                                                                    </div>
+                                                                )}
+                                                                {role.id === 'donation_recipient' && (extra.cash_amount || extra.items) && (
+                                                                    <div className="mt-1.5 text-[11px] bg-teal-950/50 border border-teal-500/30 rounded-lg px-2.5 py-1.5 text-teal-200 space-y-0.5">
+                                                                        {extra.cash_amount && <div>💰 เงินบริจาค: <strong>{extra.cash_amount}</strong></div>}
+                                                                        {extra.items && <div>📦 สิ่งของเพิ่มเติม: <strong>{extra.items}</strong></div>}
+                                                                    </div>
+                                                                )}
+                                                                {role.id === 'performance_group' && (
+                                                                    <div className="mt-1.5 text-[11px] bg-purple-950/50 border border-purple-500/30 rounded-lg px-2.5 py-1.5 text-purple-200 space-y-0.5">
+                                                                        {extra.performers && <div>💃 ผู้แสดง: {extra.performers}</div>}
+                                                                        {extra.trainers && <div>🎓 ผู้ฝึกสอน: {extra.trainers}</div>}
+                                                                        {extra.director && <div>🏫 ผู้อำนวยการฝึกสอน: {extra.director}</div>}
+                                                                    </div>
+                                                                )}
+                                                                {item.note && (
+                                                                    <div className="text-[11px] text-amber-300/80 italic mt-1">หมายเหตุ: {item.note}</div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="flex flex-col items-end gap-2 shrink-0">
+                                                            <button
+                                                                onClick={() => handleToggleReveal(item)}
+                                                                className={`px-3 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1.5 transition-all border ${item.is_revealed
+                                                                    ? 'bg-[#00E676] text-black border-[#00E676] shadow-[0_0_12px_rgba(0,230,118,0.4)]'
+                                                                    : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+                                                                    }`}
+                                                            >
+                                                                {item.is_revealed ? <Eye size={13} /> : <EyeOff size={13} />}
+                                                                {item.is_revealed ? 'เปิดเผยแล้ว' : 'ซ่อนอยู่'}
+                                                            </button>
+                                                            <div className="flex items-center gap-1">
+                                                                <button
+                                                                    onClick={() => handleOpenEditModal(item)}
+                                                                    className="p-1.5 text-slate-400 hover:text-cyan-400 hover:bg-cyan-500/10 rounded-lg transition-colors"
+                                                                    title="แก้ไขข้อมูลแขก"
+                                                                >
+                                                                    <Edit3 size={14} />
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => handleDeleteAssignment(item.id)}
+                                                                    className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                                                                    title="ลบออกจากรอบนี้"
+                                                                >
+                                                                    <Trash2 size={14} />
+                                                                </button>
+                                                            </div>
+                                                            <button
+                                                                onClick={() => handleDeleteAssignment(item.id)}
+                                                                className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </main>
+
+            {/* ================= MODAL: สร้างรอบพิธีใหม่ ================= */}
+            {showSessionModal && (
+                <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-[#0f172a] border border-white/10 rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl">
+                        <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                            <h3 className="font-black text-base text-white">เพิ่มรอบพิธี / วันจัดงาน</h3>
+                            <button onClick={() => setShowSessionModal(false)} className="text-slate-400 hover:text-white"><X size={18} /></button>
+                        </div>
+                        <div className="space-y-3 text-xs">
+                            <div>
+                                <label className="text-slate-400 font-bold block mb-1">ประเภทพิธี</label>
+                                <select
+                                    value={newSessionType}
+                                    onChange={(e) => {
+                                        const val = e.target.value as any;
+                                        setNewSessionType(val);
+                                        if (val === 'watering') setNewSessionTitle('พิธีรดน้ำศพ');
+                                        if (val === 'chanting') setNewSessionTitle(`พิธีสวดพระอภิธรรม คืนที่ ${sessions.length + 1}`);
+                                        if (val === 'cremation') setNewSessionTitle('พิธีฌาปนกิจศพ');
+                                    }}
+                                    className="w-full bg-black border border-white/15 rounded-xl px-3 py-2.5 text-white outline-none"
+                                >
+                                    <option value="watering">พิธีรดน้ำศพ</option>
+                                    <option value="chanting">พิธีบำเพ็ญกุศล สวดพระอภิธรรม (ภาคค่ำ)</option>
+                                    <option value="cremation">พิธีฌาปนกิจศพ / พระราชทานเพลิง</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="text-slate-400 font-bold block mb-1">ชื่อรอบพิธี</label>
+                                <input type="text" value={newSessionTitle} onChange={e => setNewSessionTitle(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2.5 text-white outline-none" />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="text-slate-400 font-bold block mb-1">วันที่</label>
+                                    <input type="date" value={newSessionDate} onChange={e => setNewSessionDate(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2.5 text-white outline-none" />
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 font-bold block mb-1">เวลาเริ่ม</label>
+                                    <input type="time" value={newSessionTime} onChange={e => setNewSessionTime(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2.5 text-white outline-none" />
+                                </div>
+                            </div>
+                        </div>
+                        <div className="flex gap-2 pt-3 border-t border-white/10">
+                            <button onClick={() => setShowSessionModal(false)} className="flex-1 py-2.5 bg-slate-800 rounded-xl text-xs font-bold">ยกเลิก</button>
+                            <button onClick={handleCreateSession} disabled={isSaving} className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-400 text-black rounded-xl text-xs font-black">
+                                {isSaving ? 'กำลังบันทึก...' : 'สร้างรอบพิธี'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ================= MODAL: เพิ่มรายชื่อในบทบาท (รองรับรูปภาพทุกกลุ่ม) ================= */}
+            {activeRoleModal && (
+                <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+                    <div className="bg-[#0f172a] border border-cyan-500/30 rounded-3xl p-6 w-full max-w-lg space-y-4 shadow-2xl my-auto">
+                        <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                            <h3 className="font-black text-base text-cyan-400 flex items-center gap-2">
+                                <UserPlus size={18} />
+                                {ROLE_DEFINITIONS.find(r => r.id === activeRoleModal)?.label}
+                            </h3>
+                            <button onClick={() => setActiveRoleModal(null)} className="text-slate-400 hover:text-white"><X size={18} /></button>
+                        </div>
+
+                        <div className="flex bg-black p-1 rounded-xl border border-white/10 text-xs font-bold">
+                            <button onClick={() => setAssignMode('new')} className={`flex-1 py-2 rounded-lg transition-all ${assignMode === 'new' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}>
+                                + เพิ่มรายชื่อใหม่
+                            </button>
+                            <button onClick={() => setAssignMode('existing')} className={`flex-1 py-2 rounded-lg transition-all ${assignMode === 'existing' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}>
+                                เลือกจากคลังรายชื่อในงาน ({attendees.length})
+                            </button>
+                        </div>
+
+                        <div className="space-y-3 text-xs max-h-[60vh] overflow-y-auto pr-1 custom-scrollbar">
+                            {/* กล่องอัปโหลดรูปภาพ (ใช้ได้ทุกกลุ่ม ทั้งรูปบุคคล หรือรูปพวงหรีด) */}
+                            <div className="p-3 bg-black/40 border border-white/10 rounded-2xl flex items-center gap-4">
+                                <div className="w-16 h-20 rounded-xl bg-slate-900 border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
+                                    {formImagePreview ? (
+                                        <img src={formImagePreview} alt="Preview" className="w-full h-full object-cover" />
+                                    ) : selectedExistingAttendee?.global_profiles?.profile_image_url ? (
+                                        <img src={selectedExistingAttendee.global_profiles.profile_image_url} alt="Existing" className="w-full h-full object-cover" />
+                                    ) : (
+                                        <ImageIcon size={22} className="text-slate-600" />
+                                    )}
+                                </div>
+                                <div className="flex-1 space-y-1.5">
+                                    <div className="font-bold text-white">
+                                        {activeRoleModal === 'wreath_giver' ? 'แนบภาพพวงหรีด / ภาพผู้วางหรีด' : 'แนบภาพบุคคล (แสดงบนหน้าจอพิธีกร)'}
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        <label className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg font-bold cursor-pointer flex items-center gap-1 border border-white/10">
+                                            <Camera size={13} /> ถ่ายภาพ
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                capture="environment"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    const f = e.target.files?.[0];
+                                                    if (f) { setFormImageFile(f); setFormImagePreview(URL.createObjectURL(f)); }
+                                                }}
+                                            />
+                                        </label>
+                                        <label className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg font-bold cursor-pointer flex items-center gap-1 border border-white/10">
+                                            <Upload size={13} /> เลือกรูป
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    const f = e.target.files?.[0];
+                                                    if (f) { setFormImageFile(f); setFormImagePreview(URL.createObjectURL(f)); }
+                                                }}
+                                            />
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {assignMode === 'existing' ? (
+                                <div className="space-y-2">
+                                    <label className="text-slate-400 font-bold block">เลือกบุคคลที่มีในระบบ (ดึงรูปและเกียรติประวัติมาอัตโนมัติ)</label>
+                                    <select
+                                        value={selectedAttendeeId}
+                                        onChange={e => setSelectedAttendeeId(e.target.value)}
+                                        className="w-full bg-black border border-white/15 rounded-xl px-3 py-2.5 text-white outline-none focus:border-cyan-400"
+                                    >
+                                        <option value="">-- กรุณาเลือกรายชื่อ --</option>
+                                        {attendees.map(a => (
+                                            <option key={a.id} value={a.id}>
+                                                {a.prefix}{a.fullname} {a.position ? `(${a.position})` : ''} {a.organization ? `- ${a.organization}` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {selectedExistingAttendee?.bio_note && (
+                                        <div className="p-2.5 bg-amber-950/30 border border-amber-500/30 rounded-xl text-[11px] text-amber-200">
+                                            <strong>เกียรติประวัติ/ความเกี่ยวข้องเดิม:</strong> {selectedExistingAttendee.bio_note}
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <>
+                                    {activeRoleModal === 'co_host_group' && (
+                                        <div>
+                                            <label className="text-amber-400 font-bold block mb-1">ชื่อคณะเจ้าภาพร่วม</label>
+                                            <input type="text" value={formGroupName} onChange={e => setFormGroupName(e.target.value)} placeholder="ระบุชื่อคณะ" className="w-full bg-black border border-amber-500/40 rounded-xl px-3 py-2 text-white outline-none" />
+                                        </div>
+                                    )}
+
+                                    {activeRoleModal === 'performance_group' ? (
+                                        <>
+                                            <div>
+                                                <label className="text-purple-400 font-bold block mb-1">ชื่อชุดการแสดง *</label>
+                                                <input type="text" value={formActName} onChange={e => setFormActName(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-slate-400 font-bold block mb-1">หน่วยงาน / โรงเรียน</label>
+                                                <input type="text" value={formOrg} onChange={e => setFormOrg(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-slate-400 font-bold block mb-1">รายชื่อผู้แสดง</label>
+                                                <textarea rows={2} value={formPerformers} onChange={e => setFormPerformers(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-3">
+                                                <div>
+                                                    <label className="text-slate-400 font-bold block mb-1">ผู้ฝึกสอน</label>
+                                                    <input type="text" value={formTrainers} onChange={e => setFormTrainers(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                                </div>
+                                                <div>
+                                                    <label className="text-slate-400 font-bold block mb-1">ผู้อำนวยการฝึกสอน</label>
+                                                    <input type="text" value={formDirector} onChange={e => setFormDirector(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <div className="grid grid-cols-3 gap-2">
+                                                <div>
+                                                    <label className="text-slate-400 font-bold block mb-1">{activeRoleModal === 'monk_chanting' ? 'สมณศักดิ์' : 'คำนำหน้า'}</label>
+                                                    <input type="text" value={formPrefix} onChange={e => setFormPrefix(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                                </div>
+                                                <div className="col-span-2">
+                                                    <label className="text-slate-400 font-bold block mb-1">ชื่อ - นามสกุล *</label>
+                                                    <input type="text" value={formFullname} onChange={e => setFormFullname(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                                </div>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <label className="text-slate-400 font-bold block mb-1">ตำแหน่ง</label>
+                                                    <input type="text" value={formPosition} onChange={e => setFormPosition(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                                </div>
+                                                <div>
+                                                    <label className="text-slate-400 font-bold block mb-1">{activeRoleModal === 'monk_chanting' ? 'วัด' : 'หน่วยงาน'}</label>
+                                                    <input type="text" value={formOrg} onChange={e => setFormOrg(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="text-slate-400 font-bold block mb-1">เกียรติประวัติ / ความเกี่ยวข้องกับเจ้าภาพ</label>
+                                                <input type="text" value={formRelation} onChange={e => setFormRelation(e.target.value)} placeholder="เช่น อดีตผู้บังคับบัญชา, เพื่อนร่วมรุ่น" className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                                            </div>
+                                        </>
+                                    )}
+                                </>
+                            )}
+
+                            {/* ฟิลด์เฉพาะ: พวงหรีด */}
+                            {activeRoleModal === 'wreath_giver' && (
+                                <div>
+                                    <label className="text-rose-400 font-bold block mb-1">รายละเอียดพวงหรีด</label>
+                                    <input type="text" value={formWreathStyle} onChange={e => setFormWreathStyle(e.target.value)} placeholder="เช่น พวงหรีดพัดลม, พวงหรีดดอกไม้สด, พวงหรีดผ้าห่ม" className="w-full bg-black border border-rose-500/40 rounded-xl px-3 py-2 text-white outline-none" />
+                                </div>
+                            )}
+
+                            {/* ฟิลด์เฉพาะ: รับมอบบริจาค */}
+                            {activeRoleModal === 'donation_recipient' && (
+                                <div className="p-3 bg-teal-950/30 border border-teal-500/30 rounded-xl grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label className="text-slate-400 block mb-1">จำนวนเงินบริจาค</label>
+                                        <input type="text" value={formCashAmount} onChange={e => setFormCashAmount(e.target.value)} placeholder="เช่น 10,000 บาท" className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-1.5 text-white outline-none" />
+                                    </div>
+                                    <div>
+                                        <label className="text-slate-400 block mb-1">สิ่งของเพิ่มเติม + จำนวน</label>
+                                        <input type="text" value={formItems} onChange={e => setFormItems(e.target.value)} placeholder="เช่น พัดลม 2 ตัว" className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-1.5 text-white outline-none" />
+                                    </div>
+                                </div>
+                            )}
+
+                            <div>
+                                <label className="text-slate-400 font-bold block mb-1">หมายเหตุเพิ่มเติมสำหรับพิธีกร</label>
+                                <input type="text" value={formNote} onChange={e => setFormNote(e.target.value)} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-white outline-none" />
+                            </div>
+                        </div>
+
+                        <div className="flex gap-2 pt-3 border-t border-white/10">
+                            <button onClick={() => setActiveRoleModal(null)} className="flex-1 py-2.5 bg-slate-800 rounded-xl text-xs font-bold">ยกเลิก</button>
+                            <button onClick={handleSaveAssignment} disabled={isSaving} className="flex-1 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5">
+                                {isSaving ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                                บันทึก (สถานะซ่อนไว้ก่อน)
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal นำเข้ารายชื่อจากสมุดพกส่วนตัวและงานเดิม */}
+            <ImportAttendeesModal
+                isOpen={showImportModal}
+                onClose={() => setShowImportModal(false)}
+                currentEventId={eventId}
+                existingNames={attendees.map(a => a.fullname)}
+                onSuccess={fetchAllData}
+            />
+            {/* ================= POPUP ขยายรูปภาพใหญ่แบบลอยตัว ================= */}
+            {enlargedPhoto && (
+                <div
+                    className="fixed inset-0 z-[200] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+                    onClick={() => setEnlargedPhoto(null)}
+                >
+                    <div
+                        className="relative max-w-2xl w-full bg-[#0b1430] border-2 border-amber-400/50 rounded-2xl overflow-hidden shadow-[0_0_60px_rgba(0,0,0,0.9)]"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <button
+                            onClick={() => setEnlargedPhoto(null)}
+                            className="absolute top-4 right-4 z-10 p-2.5 bg-black/70 hover:bg-red-600 text-white rounded-full border border-white/20 transition-colors"
+                        >
+                            <X size={22} />
+                        </button>
+                        <div className="bg-black flex items-center justify-center max-h-[65vh] overflow-hidden">
+                            <img src={enlargedPhoto.url} alt={enlargedPhoto.title} className="w-full max-h-[65vh] object-contain" />
+                        </div>
+                        <div className="p-5 bg-gradient-to-t from-[#060d20] to-[#0b1430] border-t border-white/10 text-center space-y-1">
+                            <h3 className="text-xl md:text-2xl font-black text-amber-400">{enlargedPhoto.title}</h3>
+                            {enlargedPhoto.subtitle && <p className="text-sm font-bold text-cyan-300">{enlargedPhoto.subtitle}</p>}
+                            {enlargedPhoto.bio && <p className="text-xs text-slate-300 pt-2 max-w-xl mx-auto leading-relaxed">{enlargedPhoto.bio}</p>}
+                        </div>
+                    </div>
+                </div>
+            )}
+            {showCardUploadModal && (
+                <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-[#0f172a] border border-amber-500/30 rounded-2xl p-6 w-full max-w-lg space-y-4 shadow-2xl">
+                        <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                            <h3 className="font-black text-base text-amber-400 flex items-center gap-2">
+                                <ImageIcon size={18} /> อัปโหลดภาพการ์ดเชิญจริง (หน้าปก & ด้านใน)
+                            </h3>
+                            <button onClick={() => setShowCardUploadModal(false)} className="text-slate-400 hover:text-white">
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                            {/* 1. ด้านหน้าปกการ์ด */}
+                            <div className="p-3 bg-black/40 border border-white/10 rounded-xl flex flex-col items-center gap-3">
+                                <span className="font-bold text-slate-200">1. ด้านหน้าปกการ์ด</span>
+                                <div className="w-28 h-36 rounded-lg bg-slate-900 border border-white/10 overflow-hidden flex items-center justify-center">
+                                    {cardFrontFile ? (
+                                        <img src={URL.createObjectURL(cardFrontFile)} alt="Front" className="w-full h-full object-cover" />
+                                    ) : eventData?.meta_data?.card_front_url ? (
+                                        <img src={eventData.meta_data.card_front_url} alt="Front" className="w-full h-full object-cover" />
+                                    ) : (
+                                        <ImageIcon size={24} className="text-slate-600" />
+                                    )}
+                                </div>
+                                <label className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg font-bold text-center cursor-pointer border border-white/10">
+                                    เลือกรูปหน้าปก
+                                    <input type="file" accept="image/*" className="hidden" onChange={e => setCardFrontFile(e.target.files?.[0] || null)} />
+                                </label>
+                            </div>
+
+                            {/* 2. ด้านในการ์ด */}
+                            <div className="p-3 bg-black/40 border border-white/10 rounded-xl flex flex-col items-center gap-3">
+                                <span className="font-bold text-slate-200">2. ด้านในการ์ด</span>
+                                <div className="w-28 h-36 rounded-lg bg-slate-900 border border-white/10 overflow-hidden flex items-center justify-center">
+                                    {cardInsideFile ? (
+                                        <img src={URL.createObjectURL(cardInsideFile)} alt="Inside" className="w-full h-full object-cover" />
+                                    ) : eventData?.meta_data?.card_inside_url ? (
+                                        <img src={eventData.meta_data.card_inside_url} alt="Inside" className="w-full h-full object-cover" />
+                                    ) : (
+                                        <ImageIcon size={24} className="text-slate-600" />
+                                    )}
+                                </div>
+                                <label className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg font-bold text-center cursor-pointer border border-white/10">
+                                    เลือกรูปด้านใน
+                                    <input type="file" accept="image/*" className="hidden" onChange={e => setCardInsideFile(e.target.files?.[0] || null)} />
+                                </label>
+                            </div>
+                        </div>
+
+                        <div className="flex gap-2 pt-3 border-t border-white/10">
+                            <button onClick={() => setShowCardUploadModal(false)} className="flex-1 py-2.5 bg-slate-800 rounded-xl text-xs font-bold">ยกเลิก</button>
+                            <button
+                                onClick={handleSaveCardImages}
+                                disabled={isSavingCardImages || (!cardFrontFile && !cardInsideFile)}
+                                className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-black rounded-xl text-xs font-black flex items-center justify-center gap-1.5"
+                            >
+                                {isSavingCardImages ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                                บันทึกภาพการ์ด
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default function FuneralRolesPage() {
+    return (
+        <Suspense fallback={<div className="min-h-screen bg-[#020617] flex items-center justify-center text-amber-400 font-bold">กำลังโหลดระบบจัดการบทบาทงานศพ...</div>}>
+            <RouteGuard allowedRoles={['admin', 'mc']}>
+                <FuneralRolesContent />
+            </RouteGuard>
+        </Suspense>
+    );
+}

@@ -421,11 +421,12 @@ function McShowtimeContent() {
   };
 
   const handleSaveQuickVip = async () => {
-    if (!quickName.trim()) { alert('กรุณากรอกชื่อ-นามสกุล VIP'); return; }
-    setIsSavingQuickVip(true);
-    try {
-      let imageUrl = '';
-      let profileId = null;
+  if (!quickName.trim()) { alert('กรุณากรอกชื่อ-นามสกุล VIP'); return; }
+  setIsSavingQuickVip(true);
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    let imageUrl = '';
+    let profileId = null;
 
       if (quickFile) {
         const ext = quickFile.name.split('.').pop();
@@ -435,8 +436,14 @@ function McShowtimeContent() {
       }
 
       const { data: profile } = await supabase.from('global_profiles').insert([{
-        first_name: quickName, position: quickPosition, organization: quickOrg, bio_note: quickBio, profile_image_url: imageUrl, person_type: 'layperson'
-      }]).select('id').single();
+      user_id: user?.id || null, // 🌟 แนบเจ้าของสมุดพกส่วนตัว
+      first_name: quickName,
+      position: quickPosition,
+      organization: quickOrg,
+      bio_note: quickBio,
+      profile_image_url: imageUrl,
+      person_type: 'layperson'
+    }]).select('id').single();
 
       if (profile) profileId = profile.id;
 

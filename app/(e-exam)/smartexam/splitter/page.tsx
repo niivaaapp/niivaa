@@ -2,14 +2,17 @@
 
 import { useState, useRef, MouseEvent, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, HelpCircle, X, LayoutList, MonitorUp, Upload, Scissors, Trash2, Save, Image as ImageIcon, CheckCircle2, ChevronLeft, ChevronRight, FileText } from 'lucide-react';
+import { ArrowLeft, HelpCircle, X, LayoutList, MonitorUp, Upload, Scissors, Trash2, Save, Image as ImageIcon, CheckCircle2, ChevronLeft, ChevronRight, FileText, ZoomIn, ZoomOut, RotateCcw, ScrollText, Square } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { supabase } from '@/lib/supabase';
 
 
 // ตั้งค่า Worker ของ PDF.js ผ่าน CDN เพื่อไม่ให้เกิด Error ใน Next.js
+// แทนที่บล็อก if (typeof window !== 'undefined') เดิม
 if (typeof window !== 'undefined') {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+    const majorVersion = parseInt(pdfjsLib.version.split('.')[0], 10);
+    const workerExt = majorVersion >= 4 ? 'mjs' : 'js';
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.${workerExt}`;
 }
 
 interface CroppedItem {
@@ -25,7 +28,38 @@ export default function SmartSplitterPage() {
 
     const [sourceImage, setSourceImage] = useState<string | null>(null);
     const imgRef = useRef<HTMLImageElement>(null);
+    const [zoom, setZoom] = useState<number>(100); // ระดับการซูม (%)
 
+    const [pdfViewMode, setPdfViewMode] = useState<'single' | 'continuous'>('single');
+    const [allPdfPages, setAllPdfPages] = useState<string[]>([]);
+    const [isRenderingAll, setIsRenderingAll] = useState(false);
+    const [activeCropPage, setActiveCropPage] = useState<number | null>(null);
+    const pageImgRefs = useRef<(HTMLImageElement | null)[]>([]);
+    const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+    // อัปเดตเลขหน้าปัจจุบันอัตโนมัติเมื่อเลื่อนดูในโหมดต่อเนื่อง
+    const handleContinuousScroll = () => {
+        if (pdfViewMode !== 'continuous' || !scrollContainerRef.current) return;
+
+        const container = scrollContainerRef.current;
+        const containerRect = container.getBoundingClientRect();
+        const triggerPoint = containerRect.top + containerRect.height * 0.35; // จุดอ้างอิงที่ 35% จากขอบบน
+
+        let visiblePage = currentPage;
+        for (let i = 0; i < pageImgRefs.current.length; i++) {
+            const imgEl = pageImgRefs.current[i];
+            if (!imgEl) continue;
+            const rect = imgEl.getBoundingClientRect();
+            if (rect.top <= triggerPoint && rect.bottom >= triggerPoint) {
+                visiblePage = i + 1;
+                break;
+            }
+        }
+
+        if (visiblePage !== currentPage) {
+            setCurrentPage(visiblePage);
+        }
+    };
     // 🌟 State สำหรับจัดการ PDF
     const [pdfDoc, setPdfDoc] = useState<any>(null);
     const [currentPage, setCurrentPage] = useState<number>(1);
@@ -67,25 +101,35 @@ export default function SmartSplitterPage() {
         if (!file) return;
 
         if (file.type === 'application/pdf') {
-            // กรณีเป็นไฟล์ PDF
             setIsPdfLoading(true);
-            const arrayBuffer = await file.arrayBuffer();
-            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-            setPdfDoc(pdf);
-            setTotalPages(pdf.numPages);
-            setCurrentPage(1);
-            await renderPdfPageToImage(pdf, 1);
-            setIsPdfLoading(false);
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+                const pdf = await loadingTask.promise;
+                setAllPdfPages([]); setPdfViewMode('single');
+                setPdfDoc(pdf);
+                setTotalPages(pdf.numPages);
+                setCurrentPage(1);
+                await renderPdfPageToImage(pdf, 1);
+            } catch (error: any) {
+                console.error("PDF Load Error:", error);
+                alert("ไม่สามารถเปิดไฟล์ PDF ได้: " + (error?.message || "กรุณาตรวจสอบไฟล์หรือการเชื่อมต่ออินเทอร์เน็ต"));
+                setPdfDoc(null);
+            } finally {
+                setIsPdfLoading(false);
+                e.target.value = ''; // รีเซ็ต input เพื่อให้เลือกไฟล์เดิมซ้ำได้
+            }
         } else if (file.type.startsWith('image/')) {
-            // กรณีเป็นไฟล์รูปภาพ
             const reader = new FileReader();
             reader.onload = (event) => {
                 setSourceImage(event.target?.result as string);
-                setPdfDoc(null); // เคลียร์สถานะ PDF ทิ้ง
+                setPdfDoc(null);
             };
             reader.readAsDataURL(file);
+            e.target.value = '';
         } else {
             alert('กรุณาอัปโหลดไฟล์รูปภาพหรือ PDF เท่านั้นครับ');
+            e.target.value = '';
         }
     };
     // 🌟 ฟังก์ชันดึงภาพหน้าจอ (Screen Capture)
@@ -146,6 +190,42 @@ export default function SmartSplitterPage() {
         }
     };
 
+    // แปลง PDF ทุกหน้าสำหรับโหมดเลื่อนต่อเนื่อง
+    const renderAllPdfPages = async (pdf: any) => {
+        setIsRenderingAll(true);
+        setAllPdfPages([]);
+        const rendered: string[] = [];
+        try {
+            for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                const viewport = page.getViewport({ scale: 1.8 }); // สมดุลระหว่างความคมชัดกับหน่วยความจำ
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.width = viewport.width;
+                canvas.height = viewport.height;
+
+                if (ctx) {
+                    await page.render({ canvasContext: ctx, viewport }).promise;
+                    rendered.push(canvas.toDataURL('image/jpeg', 0.85));
+                    // อัปเดตทีละหน้าเพื่อให้เห็นภาพทันที
+                    setAllPdfPages([...rendered]);
+                }
+            }
+        } catch (error) {
+            console.error("Error rendering all PDF pages:", error);
+        } finally {
+            setIsRenderingAll(false);
+        }
+    };
+
+    // สลับโหมด ทีละหน้า <-> ต่อเนื่องทั้งไฟล์
+    const handleSwitchViewMode = async (mode: 'single' | 'continuous') => {
+        setPdfViewMode(mode);
+        if (mode === 'continuous' && pdfDoc && allPdfPages.length === 0) {
+            await renderAllPdfPages(pdfDoc);
+        }
+    };
+
     // เปลี่ยนหน้า PDF
     const handleNextPage = async () => {
         if (pdfDoc && currentPage < totalPages) {
@@ -163,19 +243,27 @@ export default function SmartSplitterPage() {
         }
     };
 
-    const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
-        if (!imgRef.current) return;
-        const rect = imgRef.current.getBoundingClientRect();
+    const getTargetImage = (pageIndex: number) => {
+        return pageIndex === -1 ? imgRef.current : pageImgRefs.current[pageIndex];
+    };
+
+    const handleMouseDown = (e: MouseEvent<HTMLDivElement>, pageIndex: number = -1) => {
+        const targetImg = getTargetImage(pageIndex);
+        if (!targetImg) return;
+        const rect = targetImg.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
         setIsDrawing(true);
+        setActiveCropPage(pageIndex);
         setStartPos({ x, y });
         setCurrentBox({ x, y, w: 0, h: 0 });
     };
 
-    const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
-        if (!isDrawing || !imgRef.current) return;
-        const rect = imgRef.current.getBoundingClientRect();
+    const handleMouseMove = (e: MouseEvent<HTMLDivElement>, pageIndex: number = -1) => {
+        if (!isDrawing || activeCropPage !== pageIndex) return;
+        const targetImg = getTargetImage(pageIndex);
+        if (!targetImg) return;
+        const rect = targetImg.getBoundingClientRect();
         const currentX = e.clientX - rect.left;
         const currentY = e.clientY - rect.top;
 
@@ -187,18 +275,22 @@ export default function SmartSplitterPage() {
         });
     };
 
-    const handleMouseUp = () => {
+    const handleMouseUp = (pageIndex: number = -1) => {
+        if (!isDrawing || activeCropPage !== pageIndex) return;
         setIsDrawing(false);
-        if (!currentBox || currentBox.w < 20 || currentBox.h < 20 || !imgRef.current) {
+        setActiveCropPage(null);
+
+        const targetImg = getTargetImage(pageIndex);
+        if (!currentBox || currentBox.w < 20 || currentBox.h < 20 || !targetImg) {
             setCurrentBox(null);
             return;
         }
 
-        const image = imgRef.current;
+        const rect = targetImg.getBoundingClientRect();
         const canvas = document.createElement('canvas');
 
-        const scaleX = image.naturalWidth / image.width;
-        const scaleY = image.naturalHeight / image.height;
+        const scaleX = targetImg.naturalWidth / rect.width;
+        const scaleY = targetImg.naturalHeight / rect.height;
 
         canvas.width = currentBox.w * scaleX;
         canvas.height = currentBox.h * scaleY;
@@ -206,7 +298,7 @@ export default function SmartSplitterPage() {
         const ctx = canvas.getContext('2d');
         if (ctx) {
             ctx.drawImage(
-                image,
+                targetImg,
                 currentBox.x * scaleX,
                 currentBox.y * scaleY,
                 currentBox.w * scaleX,
@@ -216,9 +308,7 @@ export default function SmartSplitterPage() {
 
             const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.9);
 
-            // 🌟 แก้ไขตรงนี้: ให้ระบบจำค่าของข้อล่าสุด
             setCroppedItems(prev => {
-                // เช็คว่ามีข้อก่อนหน้าหรือไม่ ถ้ามีให้จำค่ามาใช้ ถ้าไม่มีให้เริ่มที่ 4 ตัวเลือก / 1 คะแนน
                 const lastItem = prev.length > 0 ? prev[prev.length - 1] : null;
                 const nextOptionsCount = lastItem ? lastItem.optionsCount : 4;
                 const nextScore = lastItem ? lastItem.score : 1;
@@ -248,13 +338,16 @@ export default function SmartSplitterPage() {
         setPdfDoc(null);
         setCurrentPage(1);
         setTotalPages(0);
+        setAllPdfPages([]);
+        setPdfViewMode('single');
+        setZoom(100);
     };
 
     // 🌟 ฟังก์ชันหลักสำหรับปุ่ม "นำเข้าข้อสอบ"
     // 🌟 อัปเดตฟังก์ชันบันทึก ให้รองรับการโยนเข้าตะกร้าแล้วไปหน้า Builder
     const handleSaveToDatabase = async (goToBuilder: boolean = false) => {
         if (croppedItems.length === 0) return alert("กรุณาหั่นภาพข้อสอบอย่างน้อย 1 ข้อครับ");
-        
+
         setIsSaving(true);
         try {
             const { data: { user } } = await supabase.auth.getUser();
@@ -282,15 +375,15 @@ export default function SmartSplitterPage() {
 
                 formattedQuestions.push({
                     creator_id: user.id,
-                    image_url: imageUrl, 
-                    question_text: `อิงจากภาพข้อสอบต้นฉบับ`, 
+                    image_url: imageUrl,
+                    question_text: `อิงจากภาพข้อสอบต้นฉบับ`,
                     question_number: item.questionNumber,
-                    display_label: `${item.questionNumber}`, 
+                    display_label: `${item.questionNumber}`,
                     question_type: item.optionsCount === 0 ? 'short_answer' : 'mcq',
                     options: item.optionsCount > 0 ? generatedOptions : [],
                     correct_answer: item.optionsCount > 0 ? "1" : "-",
                     score: item.score,
-                    is_bank_item: true, 
+                    is_bank_item: true,
                     education_level: educationLevel,
                     subject_category: subjectCategory
                 });
@@ -310,7 +403,7 @@ export default function SmartSplitterPage() {
                 const existingCart = JSON.parse(localStorage.getItem('smart_exam_cart') || '[]');
                 const newCart = [...existingCart, ...insertedData];
                 localStorage.setItem('smart_exam_cart', JSON.stringify(newCart));
-                
+
                 alert(`โยนข้อสอบ ${croppedItems.length} ข้อ เข้าตะกร้าเรียบร้อย กำลังไปหน้าจัดชุดสอบครับ`);
                 router.push('/smartexam/builder');
             } else {
@@ -334,31 +427,31 @@ export default function SmartSplitterPage() {
                     <button onClick={() => router.back()} className="p-2 bg-slate-800 hover:bg-slate-700 rounded-full"><ArrowLeft size={20} /></button>
                     <h1 className="text-xl font-bold flex items-center gap-2"><Scissors className="text-amber-500" /> Smart Image & PDF Splitter</h1>
                 </div>
-                
+
                 {/* 🌟 จุดที่ 3: ปุ่มเปิดคู่มือ และ ปุ่มบันทึกแบบใหม่ (แยก 2 ทางเลือก) */}
                 <div className="flex items-center gap-3">
                     <button onClick={() => setIsGuideOpen(true)} className="p-2 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-cyan-400 transition-colors" title="คู่มือการใช้งาน">
                         <HelpCircle size={20} />
                     </button>
-                    
+
                     <div className="flex bg-slate-800 rounded-lg overflow-hidden border border-emerald-600/30 shadow-lg shadow-emerald-500/10">
-                        <button 
+                        <button
                             onClick={() => handleSaveToDatabase(false)}
                             disabled={isSaving || croppedItems.length === 0}
                             className="px-4 py-2 bg-slate-800 hover:bg-slate-700 font-bold text-sm text-emerald-400 transition-all disabled:opacity-50 flex items-center gap-2"
                             title="บันทึกเข้าคลังเก็บไว้ก่อน"
                         >
-                            {isSaving ? <div className="w-4 h-4 border-2 border-emerald-400/30 border-t-emerald-400 rounded-full animate-spin"></div> : <Save size={16}/>} 
+                            {isSaving ? <div className="w-4 h-4 border-2 border-emerald-400/30 border-t-emerald-400 rounded-full animate-spin"></div> : <Save size={16} />}
                             บันทึกลงคลัง
                         </button>
                         <div className="w-[1px] bg-emerald-600/30"></div>
-                        <button 
+                        <button
                             onClick={() => handleSaveToDatabase(true)}
                             disabled={isSaving || croppedItems.length === 0}
                             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition-all disabled:opacity-50 flex items-center gap-2"
                             title="บันทึกแล้วนำไปจัดเป็นชุดข้อสอบทันที"
                         >
-                            {isSaving ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div> : <LayoutList size={16}/>} 
+                            {isSaving ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div> : <LayoutList size={16} />}
                             ไปจัดชุดสอบ
                         </button>
                     </div>
@@ -394,46 +487,151 @@ export default function SmartSplitterPage() {
                     )}
 
                     {sourceImage && !isPdfLoading ? (
-                        <div className="relative border-2 border-dashed border-slate-600 rounded-xl overflow-hidden bg-slate-950 select-none">
-                            {pdfDoc && (
-                                <div className="absolute top-0 left-0 w-full bg-slate-900/90 backdrop-blur-sm border-b border-white/10 p-2 flex justify-between items-center z-20">
-                                    <div className="flex items-center gap-2 text-xs font-bold text-gray-300">
-                                        <FileText size={14} className="text-red-400" /> PDF Viewer
-                                    </div>
-                                    <div className="flex items-center gap-4">
-                                        <button onClick={handlePrevPage} disabled={currentPage === 1} className="p-1 hover:bg-white/10 rounded disabled:opacity-30"><ChevronLeft size={18} /></button>
-                                        <span className="text-xs font-bold">หน้า {currentPage} / {totalPages}</span>
-                                        <button onClick={handleNextPage} disabled={currentPage === totalPages} className="p-1 hover:bg-white/10 rounded disabled:opacity-30"><ChevronRight size={18} /></button>
-                                    </div>
+                        <div className="border-2 border-dashed border-slate-600 rounded-xl overflow-hidden bg-slate-950 select-none flex flex-col">
+
+                            {/* แถบเครื่องมือด้านบน */}
+                            <div className="bg-slate-900 border-b border-white/10 p-2.5 flex flex-wrap justify-between items-center gap-2 z-20 shrink-0">
+
+                                {/* ซ้าย: ปุ่มสลับโหมด + ตัวเปลี่ยนหน้า PDF */}
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {pdfDoc ? (
+                                        <>
+                                            {/* ปุ่มสลับ 2 โหมด */}
+                                            <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-white/10">
+                                                <button
+                                                    onClick={() => handleSwitchViewMode('single')}
+                                                    className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 transition-colors ${pdfViewMode === 'single' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}
+                                                >
+                                                    <Square size={12} /> ทีละหน้า
+                                                </button>
+                                                <button
+                                                    onClick={() => handleSwitchViewMode('continuous')}
+                                                    className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 transition-colors ${pdfViewMode === 'continuous' ? 'bg-amber-500 text-black' : 'text-slate-400 hover:text-white'}`}
+                                                >
+                                                    <ScrollText size={12} /> ต่อเนื่องทั้งไฟล์
+                                                </button>
+                                            </div>
+
+                                            {/* ตัวเปลี่ยนหน้า (แสดงเฉพาะโหมดทีละหน้า) */}
+                                            {pdfViewMode === 'single' ? (
+                                                <div className="flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-lg border border-white/10">
+                                                    <button onClick={handlePrevPage} disabled={currentPage === 1} className="p-0.5 hover:bg-white/10 rounded disabled:opacity-30">
+                                                        <ChevronLeft size={16} />
+                                                    </button>
+                                                    <span className="text-xs font-bold min-w-[64px] text-center">หน้า {currentPage}/{totalPages}</span>
+                                                    <button onClick={handleNextPage} disabled={currentPage === totalPages} className="p-0.5 hover:bg-white/10 rounded disabled:opacity-30">
+                                                        <ChevronRight size={16} />
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <span className="text-xs font-bold text-amber-400 bg-slate-950 px-2.5 py-1 rounded-lg border border-white/10">
+                                                    {isRenderingAll ? `กำลังโหลด ${allPdfPages.length}/${totalPages} หน้า...` : `ทั้งหมด ${totalPages} หน้า`}
+                                                </span>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <span className="text-xs font-bold text-slate-400 px-2">โหมดรูปภาพ</span>
+                                    )}
                                 </div>
-                            )}
+                                {/* กลาง: ป้ายลำดับเลขหน้า + ปุ่มย่อ-ขยายมุมมอง */}
+                                <div className="flex items-center gap-2">
+                                    {pdfDoc && (
+                                        <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-lg border border-white/10 text-xs font-bold">
+                                            <FileText size={13} className="text-amber-400" />
+                                            <span className="text-slate-300">หน้า</span>
+                                            <span className="text-amber-400 font-mono">{currentPage}</span>
+                                            <span className="text-slate-500">/</span>
+                                            <span className="text-slate-400 font-mono">{totalPages}</span>
+                                        </div>
+                                    )}
+                                </div>
 
-                            <div
-                                className={`relative inline-block cursor-crosshair w-full ${pdfDoc ? 'mt-10' : ''}`}
-                                onMouseDown={handleMouseDown}
-                                onMouseMove={handleMouseMove}
-                                onMouseUp={handleMouseUp}
-                                onMouseLeave={handleMouseUp}
-                            >
-                                <img
-                                    ref={imgRef}
-                                    src={sourceImage}
-                                    alt="Source"
-                                    className="w-full h-auto block pointer-events-none"
-                                />
+                                {/* กลาง: ปุ่มย่อ-ขยายมุมมอง */}
+                                <div className="flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-lg border border-white/10">
+                                    <button onClick={() => setZoom(z => Math.max(50, z - 15))} className="p-1 hover:bg-white/10 rounded text-slate-300 hover:text-white" title="ย่อมุมมอง">
+                                        <ZoomOut size={16} />
+                                    </button>
+                                    <span className="text-xs font-mono font-bold text-cyan-400 w-11 text-center">{zoom}%</span>
+                                    <button onClick={() => setZoom(z => Math.min(200, z + 15))} className="p-1 hover:bg-white/10 rounded text-slate-300 hover:text-white" title="ขยายมุมมอง">
+                                        <ZoomIn size={16} />
+                                    </button>
+                                    <button onClick={() => setZoom(100)} className="p-1 hover:bg-white/10 rounded text-slate-400 hover:text-amber-400 ml-0.5" title="รีเซ็ต 100%">
+                                        <RotateCcw size={14} />
+                                    </button>
+                                </div>
 
-                                {currentBox && (
-                                    <div
-                                        className="absolute border-2 border-red-500 bg-red-500/20 pointer-events-none"
-                                        style={{ left: currentBox.x, top: currentBox.y, width: currentBox.w, height: currentBox.h }}
-                                    />
-                                )}
-                            </div>
-
-                            <div className="absolute top-4 right-4 flex gap-2 z-20">
-                                <button onClick={clearSource} className={`px-3 py-1.5 bg-slate-800 hover:bg-red-500/20 hover:text-red-400 text-xs font-bold rounded-lg border border-white/10 shadow-lg backdrop-blur-md ${pdfDoc ? 'mt-10' : ''}`}>
+                                {/* ขวา: ปุ่มเปลี่ยนไฟล์ */}
+                                <button onClick={clearSource} className="px-3 py-1.5 bg-slate-800 hover:bg-red-500/20 hover:text-red-400 text-xs font-bold rounded-lg border border-white/10 transition-colors">
                                     เปลี่ยนไฟล์ใหม่
                                 </button>
+                            </div>
+
+                            {/* พื้นที่แสดงภาพแบบ Scroll ได้ */}
+                            <div
+                                ref={scrollContainerRef}
+                                onScroll={handleContinuousScroll}
+                                className="h-[72vh] overflow-auto custom-scrollbar p-4 bg-slate-950/80"
+                            >
+                                {pdfDoc && pdfViewMode === 'continuous' ? (
+                                    /* โหมดเลื่อนดูต่อเนื่องทุกหน้า */
+                                    <div className="space-y-6 mx-auto" style={{ width: `${zoom}%`, minWidth: zoom > 100 ? `${zoom}%` : undefined }}>
+                                        {allPdfPages.map((pageUrl, idx) => (
+                                            <div key={idx} className="space-y-1.5">
+                                                <div className="text-[11px] font-bold text-slate-400 text-center bg-slate-900/80 py-1 rounded-md border border-white/5">
+                                                    หน้า {idx + 1} / {totalPages}
+                                                </div>
+                                                <div
+                                                    className="relative cursor-crosshair w-full"
+                                                    onMouseDown={(e) => handleMouseDown(e, idx)}
+                                                    onMouseMove={(e) => handleMouseMove(e, idx)}
+                                                    onMouseUp={() => handleMouseUp(idx)}
+                                                    onMouseLeave={() => handleMouseUp(idx)}
+                                                >
+                                                    <img
+                                                        ref={(el) => { pageImgRefs.current[idx] = el; }}
+                                                        src={pageUrl}
+                                                        alt={`PDF Page ${idx + 1}`}
+                                                        className="w-full h-auto block pointer-events-none rounded shadow-lg"
+                                                    />
+                                                    {currentBox && activeCropPage === idx && (
+                                                        <div
+                                                            className="absolute border-2 border-red-500 bg-red-500/20 pointer-events-none"
+                                                            style={{ left: currentBox.x, top: currentBox.y, width: currentBox.w, height: currentBox.h }}
+                                                        />
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
+                                        {isRenderingAll && (
+                                            <div className="text-center py-4 text-xs text-amber-400 font-bold animate-pulse">
+                                                กำลังแปลงหน้าถัดไป... ({allPdfPages.length}/{totalPages})
+                                            </div>
+                                        )}
+                                    </div>
+                                ) : (
+                                    /* โหมดทีละหน้า / รูปภาพปกติ */
+                                    <div
+                                        className="relative inline-block cursor-crosshair mx-auto"
+                                        style={{ width: `${zoom}%`, minWidth: zoom > 100 ? `${zoom}%` : undefined }}
+                                        onMouseDown={(e) => handleMouseDown(e, -1)}
+                                        onMouseMove={(e) => handleMouseMove(e, -1)}
+                                        onMouseUp={() => handleMouseUp(-1)}
+                                        onMouseLeave={() => handleMouseUp(-1)}
+                                    >
+                                        <img
+                                            ref={imgRef}
+                                            src={sourceImage}
+                                            alt="Source"
+                                            className="w-full h-auto block pointer-events-none rounded shadow-lg"
+                                        />
+                                        {currentBox && activeCropPage === -1 && (
+                                            <div
+                                                className="absolute border-2 border-red-500 bg-red-500/20 pointer-events-none"
+                                                style={{ left: currentBox.x, top: currentBox.y, width: currentBox.w, height: currentBox.h }}
+                                            />
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     ) : !sourceImage && !isPdfLoading ? (
@@ -446,7 +644,7 @@ export default function SmartSplitterPage() {
 
                 <div className="bg-slate-900 border border-white/10 rounded-2xl p-6 shadow-xl flex flex-col max-h-[calc(100vh-120px)]">
                     <h2 className="font-bold flex items-center gap-2 mb-4 border-b border-white/5 pb-4"><CheckCircle2 className="text-emerald-400" /> 2. รายการข้อสอบ ({croppedItems.length})</h2>
-                    
+
                     {/* 🌟 จุดที่ 3: ส่วนตั้งค่าแท็กแบบ Input พิมพ์ได้ + เลือกได้ */}
                     {/* 🌟 จุดที่ 3: ส่วนตั้งค่าแท็ก (ปรับปรุงใหม่เป็นแบบ Hybrid: เลือกได้ + พิมพ์เองได้ ชัวร์ 100%) */}
                     <div className="bg-slate-950 border border-white/5 rounded-xl p-3 mb-4 grid grid-cols-2 gap-3 shrink-0">
@@ -558,37 +756,37 @@ export default function SmartSplitterPage() {
             <div className={`fixed inset-0 z-50 transition-opacity duration-300 ${isGuideOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}>
                 {/* Backdrop */}
                 <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIsGuideOpen(false)}></div>
-                
+
                 {/* Drawer Panel */}
                 <div className={`absolute top-0 right-0 h-full w-full max-w-md bg-slate-950 border-l border-slate-800 shadow-2xl transition-transform duration-300 transform ${isGuideOpen ? 'translate-x-0' : 'translate-x-full'} flex flex-col`}>
                     <div className="p-5 border-b border-slate-800 flex justify-between items-center bg-slate-900/50">
                         <h2 className="font-bold text-lg text-white flex items-center gap-2">
-                            <HelpCircle className="text-cyan-400" size={20}/> คู่มือ Smart Splitter
+                            <HelpCircle className="text-cyan-400" size={20} /> คู่มือ Smart Splitter
                         </h2>
                         <button onClick={() => setIsGuideOpen(false)} className="p-2 bg-slate-800 hover:bg-slate-700 rounded-full text-slate-400 hover:text-white transition-colors">
-                            <X size={16}/>
+                            <X size={16} />
                         </button>
                     </div>
-                    
+
                     <div className="p-6 overflow-y-auto flex-1 space-y-6 text-sm text-slate-300">
                         <div className="space-y-2">
-                            <h3 className="text-cyan-400 font-bold flex items-center gap-2"><Upload size={16}/> 1. นำเข้าข้อสอบ</h3>
+                            <h3 className="text-cyan-400 font-bold flex items-center gap-2"><Upload size={16} /> 1. นำเข้าข้อสอบ</h3>
                             <p>รองรับการอัปโหลดไฟล์ภาพ (JPG, PNG) หรือไฟล์ PDF ระบบจะแสดงผลบนพื้นที่ทำงานให้ทันที หากเป็น PDF สามารถกดเปลี่ยนหน้าได้</p>
                             <p><strong>💡 ทริค:</strong> ใช้ปุ่ม "จับภาพหน้าจอ" เพื่อแคปโจทย์จากโปรแกรมอื่น (เช่น Word) เข้ามาหั่นได้โดยตรง</p>
                         </div>
 
                         <div className="space-y-2">
-                            <h3 className="text-amber-400 font-bold flex items-center gap-2"><Scissors size={16}/> 2. ลากหั่นข้อสอบ</h3>
+                            <h3 className="text-amber-400 font-bold flex items-center gap-2"><Scissors size={16} /> 2. ลากหั่นข้อสอบ</h3>
                             <p>ใช้เมาส์ <strong>"คลิกค้างแล้วลากกรอบ"</strong> คลุมข้อสอบทีละข้อบนรูปภาพ ระบบจะตัดภาพนั้นไปเรียงไว้ที่แผงด้านขวาโดยอัตโนมัติ</p>
                         </div>
 
                         <div className="space-y-2">
-                            <h3 className="text-indigo-400 font-bold flex items-center gap-2"><LayoutList size={16}/> 3. ตั้งค่ารายข้อ</h3>
+                            <h3 className="text-indigo-400 font-bold flex items-center gap-2"><LayoutList size={16} /> 3. ตั้งค่ารายข้อ</h3>
                             <p>ในแผงด้านขวา คุณสามารถระบุจำนวนตัวเลือก (3-5 ตัวเลือก หรือ เติมคำตอบ) และกำหนดคะแนนได้ ระบบจะจำค่าล่าสุดไปใช้กับข้อถัดไปเพื่อความรวดเร็ว</p>
                         </div>
 
                         <div className="space-y-2">
-                            <h3 className="text-emerald-400 font-bold flex items-center gap-2"><Save size={16}/> 4. การบันทึกและนำไปใช้</h3>
+                            <h3 className="text-emerald-400 font-bold flex items-center gap-2"><Save size={16} /> 4. การบันทึกและนำไปใช้</h3>
                             <ul className="list-disc pl-4 space-y-1 text-slate-400">
                                 <li><strong>บันทึกลงคลัง:</strong> เก็บข้อสอบเข้า Item Bank อย่างเดียว</li>
                                 <li><strong>ไปจัดชุดสอบ:</strong> บันทึกเข้าคลังและโยนเข้าตะกร้า เพื่อนำไปตั้งชื่อชุดข้อสอบ ใส่คำชี้แจง และเรียงข้อในหน้า Builder ทันที</li>
@@ -597,7 +795,7 @@ export default function SmartSplitterPage() {
                     </div>
                 </div>
             </div>
-            
+
         </div>
     );
 }
