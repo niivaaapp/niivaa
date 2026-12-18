@@ -1358,8 +1358,8 @@ function DirectorControllerContent() {
 
 export default function DirectorController() {
   return (
+    // 🌟 หุ้มด้วย RouteGuard และอนุญาตให้ admin และ controller เข้าใช้งานได้
     <Suspense fallback={<div className="min-h-screen bg-zinc-950 flex items-center justify-center text-cyan-400">กำลังโหลดระบบควบคุม...</div>}>
-      // 🌟 หุ้มด้วย RouteGuard และอนุญาตให้ admin และ controller เข้าใช้งานได้
       <RouteGuard allowedRoles={['admin', 'controller']}>
         <DirectorControllerContent />
       </RouteGuard>
