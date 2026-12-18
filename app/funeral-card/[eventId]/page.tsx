@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import {
     Flame, Calendar, MapPin, Clock, Heart, Users, Flower2,
-    Camera, Upload, CheckCircle2, Share2, Loader2, Send,
+    Camera, Upload, CheckCircle2, Share2, Loader2, Send,ExternalLink,
     Building2, Phone, MessageSquareHeart, Sparkles, ChevronLeft, ChevronRight, X, ZoomIn
 } from 'lucide-react';
 
@@ -252,6 +252,34 @@ export default function FuneralPublicCardPage() {
                                 {meta.pavilion ? ` ${meta.pavilion}` : ''}
                                 {eventData.location_province ? ` จ.${eventData.location_province}` : ''}
                             </span>
+                        </div>
+                    )}
+                    {(meta.merit_venue_url || meta.cremation_venue_url) && (
+                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                            {meta.merit_venue_url && (
+                                <a
+                                    href={meta.merit_venue_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-600/20 hover:bg-teal-600/35 border border-teal-400/40 rounded-xl text-xs font-bold text-teal-200 transition-colors"
+                                >
+                                    <MapPin size={14} />
+                                    <span>{meta.merit_venue_name ? `แผนที่${meta.merit_venue_name}` : 'นำทางสถานที่บำเพ็ญกุศล'}</span>
+                                    <ExternalLink size={12} className="opacity-75" />
+                                </a>
+                            )}
+                            {meta.cremation_venue_url && (
+                                <a
+                                    href={meta.cremation_venue_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 rounded-xl text-xs font-bold text-amber-200 transition-colors"
+                                >
+                                    <MapPin size={14} />
+                                    <span>{meta.cremation_venue_name ? `แผนที่${meta.cremation_venue_name}` : 'นำทางสถานที่พิธีฌาปนกิจ'}</span>
+                                    <ExternalLink size={12} className="opacity-75" />
+                                </a>
+                            )}
                         </div>
                     )}
                     {/* ภาพการ์ดจริงจากเจ้าภาพ (Thumbnail ~3 cm แตะเพื่อขยายและเลื่อนดูได้) */}
@@ -544,69 +572,69 @@ export default function FuneralPublicCardPage() {
                 </div>
             </div>
             {/* ================= POPUP ขยายภาพการ์ดเชิญ (เลื่อนดูได้) ================= */}
-      {cardLightboxIdx !== null && cardImages[cardLightboxIdx] && (
-        <div
-          className="fixed inset-0 z-[200] bg-black/92 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-in fade-in duration-200"
-          onClick={() => setCardLightboxIdx(null)}
-          onTouchStart={(e) => setTouchStartX(e.touches[0].clientX)}
-          onTouchEnd={(e) => {
-            if (touchStartX === null || cardImages.length < 2) return;
-            const diff = touchStartX - e.changedTouches[0].clientX;
-            if (Math.abs(diff) > 40) {
-              setCardLightboxIdx((prev) =>
-                prev === null ? 0 : (prev + (diff > 0 ? 1 : -1) + cardImages.length) % cardImages.length
-              );
-            }
-            setTouchStartX(null);
-          }}
-        >
-          {/* ปุ่มปิด */}
-          <button
-            onClick={() => setCardLightboxIdx(null)}
-            className="absolute top-4 right-4 z-20 p-2.5 bg-white/10 hover:bg-red-600 text-white rounded-full border border-white/20 transition-colors"
-          >
-            <X size={24} />
-          </button>
+            {cardLightboxIdx !== null && cardImages[cardLightboxIdx] && (
+                <div
+                    className="fixed inset-0 z-[200] bg-black/92 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-in fade-in duration-200"
+                    onClick={() => setCardLightboxIdx(null)}
+                    onTouchStart={(e) => setTouchStartX(e.touches[0].clientX)}
+                    onTouchEnd={(e) => {
+                        if (touchStartX === null || cardImages.length < 2) return;
+                        const diff = touchStartX - e.changedTouches[0].clientX;
+                        if (Math.abs(diff) > 40) {
+                            setCardLightboxIdx((prev) =>
+                                prev === null ? 0 : (prev + (diff > 0 ? 1 : -1) + cardImages.length) % cardImages.length
+                            );
+                        }
+                        setTouchStartX(null);
+                    }}
+                >
+                    {/* ปุ่มปิด */}
+                    <button
+                        onClick={() => setCardLightboxIdx(null)}
+                        className="absolute top-4 right-4 z-20 p-2.5 bg-white/10 hover:bg-red-600 text-white rounded-full border border-white/20 transition-colors"
+                    >
+                        <X size={24} />
+                    </button>
 
-          {/* ปุ่มเลื่อนซ้าย */}
-          {cardImages.length > 1 && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setCardLightboxIdx((prev) => ((prev ?? 0) - 1 + cardImages.length) % cardImages.length);
-              }}
-              className="absolute left-3 sm:left-6 z-20 p-3 bg-black/60 hover:bg-amber-500 hover:text-black text-white rounded-full border border-white/20 transition-all"
-            >
-              <ChevronLeft size={26} />
-            </button>
-          )}
+                    {/* ปุ่มเลื่อนซ้าย */}
+                    {cardImages.length > 1 && (
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setCardLightboxIdx((prev) => ((prev ?? 0) - 1 + cardImages.length) % cardImages.length);
+                            }}
+                            className="absolute left-3 sm:left-6 z-20 p-3 bg-black/60 hover:bg-amber-500 hover:text-black text-white rounded-full border border-white/20 transition-all"
+                        >
+                            <ChevronLeft size={26} />
+                        </button>
+                    )}
 
-          {/* ภาพขยายใหญ่ */}
-          <div className="max-w-3xl w-full flex flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
-            <img
-              src={cardImages[cardLightboxIdx].url}
-              alt={cardImages[cardLightboxIdx].label}
-              className="max-h-[78vh] max-w-full object-contain rounded-xl shadow-2xl border border-white/15"
-            />
-            <div className="px-4 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-amber-300">
-              {cardImages[cardLightboxIdx].label} ({cardLightboxIdx + 1} / {cardImages.length})
-            </div>
-          </div>
+                    {/* ภาพขยายใหญ่ */}
+                    <div className="max-w-3xl w-full flex flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
+                        <img
+                            src={cardImages[cardLightboxIdx].url}
+                            alt={cardImages[cardLightboxIdx].label}
+                            className="max-h-[78vh] max-w-full object-contain rounded-xl shadow-2xl border border-white/15"
+                        />
+                        <div className="px-4 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-amber-300">
+                            {cardImages[cardLightboxIdx].label} ({cardLightboxIdx + 1} / {cardImages.length})
+                        </div>
+                    </div>
 
-          {/* ปุ่มเลื่อนขวา */}
-          {cardImages.length > 1 && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setCardLightboxIdx((prev) => ((prev ?? 0) + 1) % cardImages.length);
-              }}
-              className="absolute right-3 sm:right-6 z-20 p-3 bg-black/60 hover:bg-amber-500 hover:text-black text-white rounded-full border border-white/20 transition-all"
-            >
-              <ChevronRight size={26} />
-            </button>
-          )}
-        </div>
-      )}
+                    {/* ปุ่มเลื่อนขวา */}
+                    {cardImages.length > 1 && (
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setCardLightboxIdx((prev) => ((prev ?? 0) + 1) % cardImages.length);
+                            }}
+                            className="absolute right-3 sm:right-6 z-20 p-3 bg-black/60 hover:bg-amber-500 hover:text-black text-white rounded-full border border-white/20 transition-all"
+                        >
+                            <ChevronRight size={26} />
+                        </button>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

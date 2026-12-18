@@ -6,6 +6,15 @@ import { Printer, Edit3, Save, Settings2, CalendarDays, Plus, Minus, Eye, EyeOff
 import Link from 'next/link'
 import { getActivityRequestById } from '../new/actions'
 
+type SignerKey =
+    | 'reqName'
+    | 'step1Name'
+    | 'step2Name'
+    | 'step3Name'
+    | 'step4Name'
+    | 'step5Name'
+    | 'step6Name'
+
 const THAI_SHORT_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 const THAI_FULL_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม']
 
@@ -72,6 +81,7 @@ const ThaiBahtText = (num: number): string => {
 
 export default function MemoDocumentPreview() {
     const params = useParams()
+    const requestId = Array.isArray(params?.id) ? params.id[0] : (params?.id || '')
 
     const [isLoading, setIsLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)
@@ -85,7 +95,6 @@ export default function MemoDocumentPreview() {
     const [actingPositionTitle, setActingPositionTitle] = useState('รองผู้อำนวยการโรงเรียน')
     const [showStep1Box, setShowStep1Box] = useState(true)
     const [showStep4Box, setShowStep4Box] = useState(true)
-
     const [showBrandInAttachment, setShowBrandInAttachment] = useState(true)
     const [pageConfig, setPageConfig] = useState({ marginTop: 22, marginBottom: 18, marginLeft: 28, marginRight: 20, lineHeight: 1.18 })
 
@@ -170,10 +179,10 @@ export default function MemoDocumentPreview() {
 
     useEffect(() => {
         const loadData = async () => {
-            if (!params.id) return
+            if (!requestId) return
             setIsLoading(true)
             setLoadError(null)
-            const res = await getActivityRequestById(params.id as string)
+            const res = await getActivityRequestById(requestId)
 
             if (res.success && res.data) {
                 const {
@@ -230,6 +239,9 @@ export default function MemoDocumentPreview() {
                 const cleanSchoolName = rawSchoolName.startsWith('โรงเรียน') ? rawSchoolName : `โรงเรียน${rawSchoolName}`
                 const affiliation = String(schoolSettings?.educational_service_area || '').trim()
                 const docStartDate = req.request_date || new Date().toISOString().split('T')[0]
+                const reqFullName = employee
+                    ? (employee.full_name?.trim() || `${employee.prefix || ''}${employee.first_name || ''} ${employee.last_name || ''}`.replace(/\s+/g, ' ').trim())
+                    : ''
 
                 setCandidates(employeeCandidates || [])
                 setDocData({
@@ -240,7 +252,7 @@ export default function MemoDocumentPreview() {
                     docDate: docStartDate,
                     subject: 'ขออนุญาตดำเนินงานตามโครงการ/กิจกรรม และขออนุมัติใช้เงินงบประมาณ',
                     to: `ผู้อำนวยการ${cleanSchoolName}`,
-                    reqName: employee ? `${employee.prefix || ''}${employee.first_name || ''} ${employee.last_name || ''}`.trim() : '',
+                    reqName: reqFullName,
                     reqPosition: employee?.role_name || employee?.position_title || employee?.academic_standing || 'ครู',
                     reqSubDept: deptInfo?.subdepartment_name || 'งาน...',
                     reqDept: deptInfo?.department_name || 'กลุ่มบริหาร...',
@@ -270,7 +282,14 @@ export default function MemoDocumentPreview() {
                     receiveDate: req.planning_timestamp ? toThaiDate(req.planning_timestamp) : (req.status !== 'DRAFT' ? toThaiDate(docStartDate) : '-'),
                     materialExpenses: materials,
                     generalExpenses: generals,
-                    signers
+                    signers: {
+                        step1Name: signers?.step1Name || '',
+                        step2Name: signers?.step2Name || '',
+                        step3Name: signers?.step3Name || '',
+                        step4Name: signers?.step4Name || '',
+                        step5Name: signers?.step5Name || '',
+                        step6Name: signers?.step6Name || ''
+                    }
                 })
 
                 const nextBizDay = addBusinessDays(docStartDate, 1)
@@ -290,7 +309,7 @@ export default function MemoDocumentPreview() {
             setIsLoading(false)
         }
         loadData()
-    }, [params.id])
+    }, [requestId])
 
     const handleChangeDateMode = (mode: 'SAME' | 'NEXT_DAY' | 'SEMI_AUTO' | 'MANUAL') => {
         setDateMode(mode)
@@ -310,6 +329,64 @@ export default function MemoDocumentPreview() {
         }
     }
 
+    const updateSignerName = (key: SignerKey, value: string) => {
+        if (key === 'reqName') {
+            const matched = candidates.find(c => c.fullName === value)
+            setDocData((prev: any) => ({
+                ...prev,
+                reqName: value,
+                reqPosition: matched?.position || prev.reqPosition
+            }))
+            return
+        }
+        setDocData((prev: any) => ({
+            ...prev,
+            signers: { ...prev.signers, [key]: value }
+        }))
+    }
+
+    // แสดงชื่อในวงเล็บแบบคลิกแก้ไข/เลือกจากรายชื่อได้ทันทีบนหน้า A4 (ซ่อนกรอบตอนพิมพ์ PDF)
+    const renderEditableSignerName = (key: SignerKey, inlineMode = false) => {
+        const rawVal = key === 'reqName' ? String(docData.reqName || '') : String(docData.signers?.[key] || '')
+        const isMissing = rawVal.trim() === ''
+        const displayFallback = isMissing ? '........................................' : rawVal
+
+        const inputToneClass = isMissing
+            ? 'bg-amber-50/90 border-b border-dashed border-amber-500 placeholder:text-gray-500'
+            : isEditing
+                ? 'bg-blue-50/80 border-b border-dashed border-blue-400'
+                : 'bg-transparent hover:bg-amber-50/80 focus:bg-amber-50 border-b border-transparent hover:border-dashed hover:border-amber-400 focus:border-dashed focus:border-amber-500'
+
+        const inputEl = (
+            <>
+                <span className="inline-grid align-baseline items-center print:hidden">
+                    <span aria-hidden="true" className="col-start-1 row-start-1 invisible whitespace-pre px-1 min-w-[3.8cm]">
+                        {rawVal || 'คลิกเลือก / พิมพ์ชื่อ'}
+                    </span>
+                    <input
+                        type="text"
+                        list="request-signer-list"
+                        value={rawVal}
+                        onChange={e => updateSignerName(key, e.target.value)}
+                        placeholder="คลิกเลือก / พิมพ์ชื่อ"
+                        title={isMissing ? 'ไม่พบชื่อในระบบ — คลิกเพื่อเลือกหรือพิมพ์ชื่อ' : 'คลิกเพื่อแก้ไขชื่อหรือเลือกจากรายชื่อบุคลากร'}
+                        className={`col-start-1 row-start-1 w-full min-w-[3.8cm] px-1 text-center text-black outline-none transition-colors ${isEditing || isMissing ? 'font-bold' : ''} ${inputToneClass}`}
+                    />
+                </span>
+                <span className="hidden print:inline">{displayFallback}</span>
+            </>
+        )
+
+        if (inlineMode) {
+            return (
+                <span className={isEditing ? 'text-blue-700 font-bold' : 'font-bold'}>
+                    {inputEl}
+                </span>
+            )
+        }
+        return inputEl
+    }
+
     const grandTotal = Number(docData.budgetRequested || 0)
     const hasMaterials = docData.materialExpenses.length > 0
     const hasGeneralExpenses = docData.generalExpenses.length > 0
@@ -325,12 +402,12 @@ export default function MemoDocumentPreview() {
     const isStep5SameAsActing = approverMode === 'ACTING' && step6NameClean !== '' && step6NameClean === String(docData.signers?.step5Name || '').trim()
 
     const approvers = {
-        step1: { name: docData.signers?.step1Name || '........................................', title: `ความเห็น${docData.reqSubDeptRole}` },
-        step2: { name: docData.signers?.step2Name || '........................................', title: `ความเห็น${docData.reqDeptRole}`, positionStr: `${docData.reqDeptRole}` },
-        step3: { name: docData.signers?.step3Name || '........................................', title: 'ความเห็นหัวหน้างานแผนงาน' },
-        step4: { name: docData.signers?.step4Name || '........................................', title: 'ความเห็นหัวหน้ากลุ่มบริหารงบประมาณ' },
-        step5: { name: docData.signers?.step5Name || '........................................', title: 'ความเห็นรองผู้อำนวยการกลุ่มบริหารงบประมาณ', positionStr: 'รองผู้อำนวยการกลุ่มบริหารงบประมาณ' },
-        step6: { name: docData.signers?.step6Name || '........................................', title: `คำสั่ง${docData.to || `ผู้อำนวยการ${docData.schoolName}`}` }
+        step1: { signerKey: 'step1Name' as SignerKey, title: `ความเห็น${docData.reqSubDeptRole}` },
+        step2: { signerKey: 'step2Name' as SignerKey, title: `ความเห็น${docData.reqDeptRole}`, positionStr: `${docData.reqDeptRole}` },
+        step3: { signerKey: 'step3Name' as SignerKey, title: 'ความเห็นหัวหน้างานแผนงาน' },
+        step4: { signerKey: 'step4Name' as SignerKey, title: 'ความเห็นหัวหน้ากลุ่มบริหารงบประมาณ' },
+        step5: { signerKey: 'step5Name' as SignerKey, title: 'ความเห็นรองผู้อำนวยการกลุ่มบริหารงบประมาณ', positionStr: 'รองผู้อำนวยการกลุ่มบริหารงบประมาณ' },
+        step6: { signerKey: 'step6Name' as SignerKey, title: `คำสั่ง${docData.to || `ผู้อำนวยการ${docData.schoolName}`}` }
     }
 
     const renderAutoData = (content: React.ReactNode) => (
@@ -434,7 +511,19 @@ export default function MemoDocumentPreview() {
         })
     }
 
-    const ApprovalBox = ({ title, comment, name, stepKey, subTitle }: { title: string; comment: string; name: string; stepKey: keyof typeof manualDates; subTitle?: string }) => (
+    const ApprovalBox = ({
+        title,
+        comment,
+        signerKey,
+        stepKey,
+        subTitle
+    }: {
+        title: string
+        comment: string
+        signerKey: SignerKey
+        stepKey: keyof typeof manualDates
+        subTitle?: string
+    }) => (
         <div className="flex flex-col text-center text-[15pt] leading-tight break-inside-avoid mt-3">
             <div className="font-bold mb-1 text-left">{title}</div>
             {approvalMode === 1 ? (
@@ -443,7 +532,11 @@ export default function MemoDocumentPreview() {
                 <>
                     <div className="mb-3 text-left ml-4">{comment}</div>
                     <div className="mb-1">(ลงชื่อ)........................................................</div>
-                    <div>( {name} )</div>
+                    <div className="flex items-center justify-center flex-wrap gap-0.5">
+                        <span>(</span>
+                        {renderEditableSignerName(signerKey)}
+                        <span>)</span>
+                    </div>
                     {subTitle && <div>{subTitle}</div>}
                     {renderEditableDate(stepKey)}
                 </>
@@ -476,25 +569,45 @@ export default function MemoDocumentPreview() {
                     <AlertTriangle className="w-10 h-10 text-red-400 mx-auto" />
                     <div className="font-bold text-lg text-red-200">ไม่สามารถโหลดเอกสารได้</div>
                     <div className="text-sm text-gray-300">{loadError}</div>
-                    <Link href="/smartschool/planning/requests/new" className="inline-flex items-center gap-1.5 px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm">
-                        <ArrowLeft className="w-4 h-4" /> กลับหน้าสร้างคำขอ
-                    </Link>
+                    <div className="flex flex-wrap justify-center gap-2 pt-1">
+                        <Link
+                            href="/smartschool/planning/tracking"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-600 rounded-lg text-sm font-bold"
+                        >
+                            กลับหน้าติดตามแผนงาน
+                        </Link>
+                        <Link
+                            href="/smartschool/planning/requests/new"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm"
+                        >
+                            <ArrowLeft className="w-4 h-4" /> กลับหน้าสร้างคำขอ
+                        </Link>
+                    </div>
                 </div>
             </div>
         )
     }
 
     const headerSchoolLine = `${docData.schoolName}${docData.affiliation ? `  ${docData.affiliation}` : ''}`
+    const materialSum = docData.materialExpenses.reduce((s: number, i: any) => s + Number(i.total || 0), 0)
 
     return (
         <div className="min-h-screen bg-[#0B1528] p-4 md:p-8 flex flex-col items-center font-sans pb-20 print:bg-white print:p-0">
+            {/* รายชื่อบุคลากรสำหรับ autocomplete ใช้ร่วมกันทุกช่องในหน้า A4 และแผงแก้ไข */}
+            <datalist id="request-signer-list">
+                {candidates.map(c => (
+                    <option key={c.id} value={c.fullName}>
+                        {c.position ? `${c.fullName} (${c.position})` : c.fullName}
+                    </option>
+                ))}
+            </datalist>
+
             {/* ================= TOOLBAR ================= */}
-          
             <div className="w-full max-w-[210mm] mb-4 flex flex-col gap-3 bg-[#002B49] p-4 rounded-xl print:hidden shadow-lg border border-[#008080]/50">
-                  <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
-                <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
-            </Link>
-            <div className="flex flex-wrap justify-between items-center gap-3">
+                <Link href="/smartschool" className="text-xs text-teal-300 hover:underline flex items-center gap-1 mb-1">
+                    <ArrowLeft className="w-3.5 h-3.5" /> กลับหน้าหลัก SmartSchool
+                </Link>
+                <div className="flex flex-wrap justify-between items-center gap-3">
                     <div className="text-white font-medium flex flex-wrap items-center gap-2.5 text-sm">
                         <span className="text-[#98FB98] font-bold">โหมดเอกสาร:</span>
                         <select value={requestMode} onChange={e => setRequestMode(Number(e.target.value) as 1 | 2 | 3)} className="bg-gray-800 border border-gray-600 focus:border-[#98FB98] text-white rounded px-3 py-1.5 text-xs outline-none">
@@ -509,22 +622,29 @@ export default function MemoDocumentPreview() {
                         )}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <Link href="/smartschool/planning/requests/new" className="px-3 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded-lg text-xs border border-gray-600 transition-colors flex items-center">
-                            <ArrowLeft className="w-4 h-4 mr-1" /> กลับหน้าฟอร์ม
+                        <Link
+                            href={`/smartschool/planning/requests/new?editId=${encodeURIComponent(requestId)}`}
+                            className="px-3.5 py-2 bg-teal-700 hover:bg-teal-600 text-white rounded-lg text-xs font-bold border border-[#98FB98]/60 transition-colors flex items-center gap-1.5 shadow"
+                        >
+                            <Edit3 className="w-3.5 h-3.5 text-[#98FB98]" /> แก้ไขการตั้งค่าคำขอนี้
+                        </Link>
+                        <Link
+                            href="/smartschool/planning/requests/new"
+                            className="px-3 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg text-xs border border-gray-600 transition-colors flex items-center gap-1"
+                        >
+                            <Plus className="w-3.5 h-3.5" /> สร้างคำขอใหม่
                         </Link>
                         <button
                             type="button"
                             onClick={() => setUseThaiNumFont(p => !p)}
-                            className={`px-3 py-2 rounded-lg text-xs font-bold border ${useThaiNumFont ? 'bg-amber-600 border-amber-300 text-white' : 'bg-[#0B1528] border-teal-500/50 text-teal-300'
-                                }`}
+                            className={`px-3 py-2 rounded-lg text-xs font-bold border ${useThaiNumFont ? 'bg-amber-600 border-amber-300 text-white' : 'bg-[#0B1528] border-teal-500/50 text-teal-300'}`}
                         >
                             {useThaiNumFont ? 'เลขไทย' : 'เลขอารบิก'}
                         </button>
                         <button
                             type="button"
                             onClick={() => setIsEditing(prev => !prev)}
-                            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow ${isEditing ? 'bg-[#008080] hover:bg-[#006666]' : 'bg-amber-600 hover:bg-amber-500'
-                                } text-white`}
+                            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow ${isEditing ? 'bg-[#008080] hover:bg-[#006666]' : 'bg-amber-600 hover:bg-amber-500'} text-white`}
                         >
                             {isEditing ? <><Save className="w-4 h-4" /> ปิดโหมดแก้ไข</> : <><Edit3 className="w-4 h-4" /> โหมดแก้ไขเอกสาร</>}
                         </button>
@@ -538,7 +658,7 @@ export default function MemoDocumentPreview() {
                     </div>
                 </div>
 
-                {/* แถบจัดการวันที่ลงนาม (คลิกแก้ไขตรงหน้ากระดาษได้ตลอดเวลา) */}
+                {/* แถบจัดการวันที่ลงนาม */}
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-700 text-xs text-white">
                     <span className="text-teal-300 font-bold flex items-center gap-1"><CalendarDays className="w-3.5 h-3.5" /> วันที่ลงนาม:</span>
                     <button type="button" onClick={() => handleChangeDateMode('NEXT_DAY')} className={`px-2.5 py-1 rounded border font-bold ${dateMode === 'NEXT_DAY' ? 'bg-teal-600 border-teal-300' : 'bg-[#0B1528] border-gray-600 text-gray-300'}`}>
@@ -553,7 +673,7 @@ export default function MemoDocumentPreview() {
                     <button type="button" onClick={() => handleChangeDateMode('MANUAL')} className={`px-2.5 py-1 rounded border font-bold ${dateMode === 'MANUAL' ? 'bg-teal-600 border-teal-300' : 'bg-[#0B1528] border-gray-600 text-gray-300'}`}>
                         ปรับอิสระ (+/-)
                     </button>
-                    <span className="text-amber-300 text-[11px] ml-auto">* คลิกที่วันที่บนหน้า A4 เพื่อพิมพ์แก้ไขอิสระได้ทุกจุด</span>
+                    <span className="text-amber-300 text-[11px] ml-auto">* คลิกที่ชื่อในวงเล็บหรือวันที่บนหน้า A4 เพื่อพิมพ์แก้ไขได้ทุกจุด</span>
                 </div>
 
                 {isEditing && (
@@ -569,36 +689,37 @@ export default function MemoDocumentPreview() {
                             <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={showStep4Box} onChange={e => setShowStep4Box(e.target.checked)} className="accent-teal-400" /> แสดงหัวหน้ากลุ่มงบประมาณ</label>
                         </div>
 
-                        {/* จัดการผู้ลงนาม & โหมดรักษาราชการแทน */}
-                        <datalist id="request-signer-list">
-                            {candidates.map(c => (
-                                <option key={c.id} value={c.fullName}>{c.position ? `${c.fullName} (${c.position})` : c.fullName}</option>
-                            ))}
-                        </datalist>
-
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 bg-[#0B1528] p-3 rounded border border-gray-700">
                             <div className="md:col-span-3 font-bold text-[#98FB98] flex items-center gap-1.5">
-                                <Users className="w-4 h-4" /> ปรับแก้รายชื่อผู้ลงนาม &amp; รูปแบบผู้อนุมัติ
+                                <Users className="w-4 h-4" /> ปรับแก้รายชื่อผู้เสนอ / ผู้ลงนาม &amp; รูปแบบผู้อนุมัติ
+                            </div>
+                            <div>
+                                <label className="text-teal-300 font-bold block mb-0.5">0. ผู้เสนอขออนุญาต</label>
+                                <input type="text" list="request-signer-list" value={docData.reqName} onChange={e => updateSignerName('reqName', e.target.value)} className="w-full bg-gray-800 border border-teal-500/60 rounded px-2 py-1 text-white" />
+                            </div>
+                            <div className="md:col-span-2">
+                                <label className="text-teal-300 font-bold block mb-0.5">ตำแหน่งผู้เสนอ</label>
+                                <input type="text" value={docData.reqPosition} onChange={e => setDocData((p: any) => ({ ...p, reqPosition: e.target.value }))} className="w-full bg-gray-800 border border-teal-500/60 rounded px-2 py-1 text-white" />
                             </div>
                             <div>
                                 <label className="text-gray-400 block mb-0.5">1. {docData.reqSubDeptRole}</label>
-                                <input type="text" list="request-signer-list" value={docData.signers.step1Name} onChange={e => setDocData((p: any) => ({ ...p, signers: { ...p.signers, step1Name: e.target.value } }))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
+                                <input type="text" list="request-signer-list" value={docData.signers.step1Name} onChange={e => updateSignerName('step1Name', e.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
                             </div>
                             <div>
                                 <label className="text-gray-400 block mb-0.5">2. {docData.reqDeptRole}</label>
-                                <input type="text" list="request-signer-list" value={docData.signers.step2Name} onChange={e => setDocData((p: any) => ({ ...p, signers: { ...p.signers, step2Name: e.target.value } }))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
+                                <input type="text" list="request-signer-list" value={docData.signers.step2Name} onChange={e => updateSignerName('step2Name', e.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
                             </div>
                             <div>
                                 <label className="text-gray-400 block mb-0.5">3. หัวหน้างานแผนงาน</label>
-                                <input type="text" list="request-signer-list" value={docData.signers.step3Name} onChange={e => setDocData((p: any) => ({ ...p, signers: { ...p.signers, step3Name: e.target.value } }))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
+                                <input type="text" list="request-signer-list" value={docData.signers.step3Name} onChange={e => updateSignerName('step3Name', e.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
                             </div>
                             <div>
                                 <label className="text-gray-400 block mb-0.5">4. หัวหน้ากลุ่มบริหารงบประมาณ</label>
-                                <input type="text" list="request-signer-list" value={docData.signers.step4Name} onChange={e => setDocData((p: any) => ({ ...p, signers: { ...p.signers, step4Name: e.target.value } }))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
+                                <input type="text" list="request-signer-list" value={docData.signers.step4Name} onChange={e => updateSignerName('step4Name', e.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
                             </div>
                             <div>
                                 <label className="text-gray-400 block mb-0.5">5. รอง ผอ. กลุ่มบริหารงบประมาณ</label>
-                                <input type="text" list="request-signer-list" value={docData.signers.step5Name} onChange={e => setDocData((p: any) => ({ ...p, signers: { ...p.signers, step5Name: e.target.value } }))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
+                                <input type="text" list="request-signer-list" value={docData.signers.step5Name} onChange={e => updateSignerName('step5Name', e.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white" />
                             </div>
                             <div>
                                 <label className="text-amber-300 font-bold block mb-0.5">6. โหมดผู้อนุมัติ</label>
@@ -609,7 +730,7 @@ export default function MemoDocumentPreview() {
                             </div>
                             <div>
                                 <label className="text-amber-300 font-bold block mb-0.5">ชื่อผู้ลงนามอนุมัติ</label>
-                                <input type="text" list="request-signer-list" value={docData.signers.step6Name} onChange={e => setDocData((p: any) => ({ ...p, signers: { ...p.signers, step6Name: e.target.value } }))} className="w-full bg-gray-800 border border-amber-500/60 rounded px-2 py-1 text-white font-bold" />
+                                <input type="text" list="request-signer-list" value={docData.signers.step6Name} onChange={e => updateSignerName('step6Name', e.target.value)} className="w-full bg-gray-800 border border-amber-500/60 rounded px-2 py-1 text-white font-bold" />
                             </div>
                             {approverMode === 'ACTING' && (
                                 <div>
@@ -706,7 +827,7 @@ export default function MemoDocumentPreview() {
                 {/* เนื้อหาบันทึกข้อความ */}
                 <div className="mb-3 text-justify space-y-2">
                     <div style={{ textIndent: '2.5cm' }}>
-                        ด้วยข้าพเจ้า {renderAutoData(docData.reqName || '................................')} ปฏิบัติหน้าที่{renderAutoData(docData.reqPosition || 'ครู')}{' '}
+                        ด้วยข้าพเจ้า {renderEditableSignerName('reqName', true)} ปฏิบัติหน้าที่{renderAutoData(docData.reqPosition || 'ครู')}{' '}
                         มีความประสงค์จะดำเนินงานโครงการ {renderAutoData(docData.projectName)} รหัสกิจกรรม {renderAutoData(docData.activityCode)} กิจกรรม {renderAutoData(docData.activityName)}{' '}
                         เพื่อ {renderAutoData(docData.objective)} กลุ่มเป้าหมายผู้ร่วมกิจกรรม ได้แก่ ผู้บริหาร {renderAutoData(docData.target_executives)} คน{' '}
                         ครู/บุคลากร {renderAutoData(docData.target_teachers)} คน{' '}
@@ -747,7 +868,7 @@ export default function MemoDocumentPreview() {
                                 <span>
                                     {hasGeneralExpenses ? `${docData.generalExpenses.length + 1}. ` : '1. '}
                                     รายการพัสดุ (วัสดุ/ครุภัณฑ์/จ้างเหมา) จำนวน {docData.materialExpenses.length} รายการ เป็นเงิน{' '}
-                                    {docData.materialExpenses.reduce((s: any, i: any) => s + Number(i.total || 0), 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                                    {materialSum.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
                                 </span>
                             </div>
                         )}
@@ -763,16 +884,20 @@ export default function MemoDocumentPreview() {
                 <div className="flex justify-end mb-4 break-inside-avoid">
                     <div className="w-[48%] text-center text-[15pt] leading-tight">
                         <p className="mb-3">(ลงชื่อ)........................................................</p>
-                        <p>( {renderAutoData(docData.reqName || '........................................')} )</p>
-                        <p>{renderAutoData(docData.reqPosition || 'ครู')}</p>
+                        <div className="flex items-center justify-center flex-wrap gap-0.5">
+                            <span>(</span>
+                            {renderEditableSignerName('reqName')}
+                            <span>)</span>
+                        </div>
+                        <p>{isEditing ? renderEditable('reqPosition', 'ตำแหน่ง') : (docData.reqPosition || 'ครู')}</p>
                     </div>
                 </div>
 
                 {/* สายการอนุมัติ 1-2 */}
                 {(showStep1Box || !isStep2SameAsActing) && (
                     <div className={`grid gap-x-8 gap-y-4 pl-2 w-full ${showStep1Box && !isStep2SameAsActing ? 'grid-cols-2' : 'grid-cols-1 max-w-[300px]'}`}>
-                        {showStep1Box && <ApprovalBox title={approvers.step1.title} comment="เห็นควรอนุญาต/อนุมัติ" name={approvers.step1.name} stepKey="step1" />}
-                        {!isStep2SameAsActing && <ApprovalBox title={approvers.step2.title} comment="เห็นควรอนุญาต/อนุมัติ" name={approvers.step2.name} stepKey="step2" subTitle={approvers.step2.positionStr} />}
+                        {showStep1Box && <ApprovalBox title={approvers.step1.title} comment="เห็นควรอนุญาต/อนุมัติ" signerKey={approvers.step1.signerKey} stepKey="step1" />}
+                        {!isStep2SameAsActing && <ApprovalBox title={approvers.step2.title} comment="เห็นควรอนุญาต/อนุมัติ" signerKey={approvers.step2.signerKey} stepKey="step2" subTitle={approvers.step2.positionStr} />}
                     </div>
                 )}
             </div>
@@ -784,13 +909,13 @@ export default function MemoDocumentPreview() {
                 <div className="text-[15pt]">
                     <div className="text-right text-sm text-gray-500 mb-6 italic print:hidden">-- อนุมัติโครงการ (ต่อ) --</div>
                     <div className="grid grid-cols-2 gap-x-8 gap-y-6 pl-2">
-                        <ApprovalBox title={approvers.step3.title} comment="ตรวจสอบแล้ว ถูกต้องตามแผน" name={approvers.step3.name} stepKey="step3" />
-                        {showStep4Box && <ApprovalBox title={approvers.step4.title} comment="เห็นควรอนุญาต/อนุมัติ" name={approvers.step4.name} stepKey="step4" />}
+                        <ApprovalBox title={approvers.step3.title} comment="ตรวจสอบแล้ว ถูกต้องตามแผน" signerKey={approvers.step3.signerKey} stepKey="step3" />
+                        {showStep4Box && <ApprovalBox title={approvers.step4.title} comment="เห็นควรอนุญาต/อนุมัติ" signerKey={approvers.step4.signerKey} stepKey="step4" />}
                         {!isStep5SameAsActing && (
                             <ApprovalBox
                                 title={approvers.step5.title}
                                 comment={`เห็นควรอนุญาต/อนุมัติ จำนวน ${grandTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`}
-                                name={approvers.step5.name}
+                                signerKey={approvers.step5.signerKey}
                                 stepKey="step5"
                                 subTitle={approvers.step5.positionStr}
                             />
@@ -807,7 +932,11 @@ export default function MemoDocumentPreview() {
                                         <span>[ &nbsp; ] ไม่อนุมัติ</span>
                                     </div>
                                     <div className="mb-1">(ลงชื่อ)........................................................</div>
-                                    <div>( {approvers.step6.name} )</div>
+                                    <div className="flex items-center justify-center flex-wrap gap-0.5">
+                                        <span>(</span>
+                                        {renderEditableSignerName('step6Name')}
+                                        <span>)</span>
+                                    </div>
                                     {approverMode === 'ACTING' ? (
                                         <>
                                             <div>{actingPositionTitle || 'รองผู้อำนวยการโรงเรียน'} รักษาราชการแทน</div>
@@ -873,24 +1002,32 @@ export default function MemoDocumentPreview() {
                                         รวมค่าพัสดุทั้งสิ้น
                                     </td>
                                     <td colSpan={2} className="border border-black p-2 text-center font-bold underline decoration-double">
-                                        {docData.materialExpenses.reduce((s: any, i: any) => s + Number(i.total), 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                        {materialSum.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
                                     </td>
                                 </tr>
                             </tbody>
                         </table>
 
                         <div className="mt-2 text-center font-bold text-gray-700 italic">
-                            ({ThaiBahtText(docData.materialExpenses.reduce((s: any, i: any) => s + Number(i.total), 0))})
+                            ({ThaiBahtText(materialSum)})
                         </div>
 
                         <div className="mt-8 flex justify-between px-10 text-[14pt] text-center break-inside-avoid">
                             <div>
                                 <p className="mb-8">(ลงชื่อ)........................................................ผู้เสนอโครงการ</p>
-                                <p>( {renderAutoData(docData.reqName || '........................................')} )</p>
+                                <div className="flex items-center justify-center flex-wrap gap-0.5">
+                                    <span>(</span>
+                                    {renderEditableSignerName('reqName')}
+                                    <span>)</span>
+                                </div>
                             </div>
                             <div>
                                 <p className="mb-8">(ลงชื่อ)........................................................ผู้อนุมัติ</p>
-                                <p>( {approvers.step6.name} )</p>
+                                <div className="flex items-center justify-center flex-wrap gap-0.5">
+                                    <span>(</span>
+                                    {renderEditableSignerName('step6Name')}
+                                    <span>)</span>
+                                </div>
                             </div>
                         </div>
                     </div>

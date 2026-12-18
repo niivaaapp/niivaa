@@ -32,8 +32,65 @@ export interface SmartSchoolUserContext {
     } | null
 }
 
+const SUSPENDED_STATUSES = new Set(['INACTIVE', 'SUSPENDED', 'DISABLED'])
+
 function escapeIlikePattern(val: string): string {
     return val.replace(/[\\%_]/g, '\\$&')
+}
+
+function formatEmpName(e: any, fallback = ''): string {
+    if (!e) return fallback
+    if (e.full_name?.trim()) return String(e.full_name).trim()
+    const joined = `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.replace(/\s+/g, ' ').trim()
+    return joined || fallback
+}
+
+function parseCustomPermissions(raw: unknown): PermissionKey[] {
+    let list: unknown[] = []
+    if (Array.isArray(raw)) {
+        list = raw
+    } else if (typeof raw === 'string' && raw.trim()) {
+        try {
+            const parsed = JSON.parse(raw)
+            if (Array.isArray(parsed)) list = parsed
+        } catch {
+            return []
+        }
+    }
+    const allowed = new Set<string>(ALL_PERMISSION_KEYS)
+    return list.filter((item): item is PermissionKey => typeof item === 'string' && allowed.has(item))
+}
+
+/** ตรวจตำแหน่งผู้อำนวยการจริง (กัน false positive เช่น เลขานุการผู้อำนวยการ / รอง ผอ.) */
+function isDirectorTitle(roleName?: unknown, positionTitle?: unknown): boolean {
+    const norm = (s: unknown) => String(s || '').replace(/\s+/g, '').trim().toLowerCase()
+    const r = norm(roleName)
+    const p = norm(positionTitle)
+    const combined = `${r} ${p}`
+
+    const excluded = [
+        'รองผู้อำนวยการ',
+        'รองผอ',
+        'ผู้ช่วยผู้อำนวยการ',
+        'ผู้ช่วยผอ',
+        'เลขานุการ',
+        'เลขา',
+        'หน้าห้อง',
+        'ประจำห้อง',
+        'ผู้ประสานงาน'
+    ]
+    if (excluded.some(kw => combined.includes(kw))) return false
+
+    return (
+        combined.includes('ผู้อำนวยการโรงเรียน') ||
+        combined.includes('ผู้อำนวยการสถานศึกษา') ||
+        combined.includes('ผอ.โรงเรียน') ||
+        combined.includes('ผอ.สถานศึกษา') ||
+        r === 'ผู้อำนวยการ' ||
+        p === 'ผู้อำนวยการ' ||
+        r === 'ผอ.' ||
+        p === 'ผอ.'
+    )
 }
 
 /** แปลงค่า system_role เดิม (Admin/HR/Finance/User) และค่าใหม่ ให้เป็นชุด RolePresetCode */
@@ -75,6 +132,8 @@ function mapSystemRoleToPresets(systemRole?: string | null): {
         case 'plan':
         case 'planning':
             return { presets: ['PLAN_OFFICER'], primaryRole: 'PLAN_OFFICER', label: ROLE_PRESETS.PLAN_OFFICER.label }
+        case 'teacher':
+        case 'academic':
         case 'user':
         default:
             return { presets: ['TEACHER'], primaryRole: 'TEACHER', label: ROLE_PRESETS.TEACHER.label }
@@ -102,6 +161,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
 
         employee = empByUid || null
 
+        // หากเปิด Confirm Email บน Supabase ครบแล้ว สามารถเพิ่มเงื่อนไข && (isDev || authUser.email_confirmed_at) เพื่อเพิ่มความปลอดภัย
         if (!employee && authUser.email) {
             const { data: empByEmail } = await supabase
                 .schema('core')
@@ -180,33 +240,41 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
         settingsRow = data || null
     }
 
-    const schoolInfo = schoolRow
-        ? {
-              id: schoolRow.id,
-              name: settingsRow?.school_name || schoolRow.name || 'สถานศึกษา',
-              educational_service_area: settingsRow?.educational_service_area || '',
-              logo_url: settingsRow?.logo_url || workspaceLogo || '',
-              current_academic_year: settingsRow?.current_academic_year || '',
-              current_term: settingsRow?.current_term || '',
-              affiliation_type: settingsRow?.affiliation_type || '',
-              director_name: settingsRow?.director_name || ''
-          }
-        : null
-
     const isOwnerOfCurrentSchool = Boolean(
         authUser &&
             ((schoolRow?.owner_id && schoolRow.owner_id === authUser.id) ||
                 (!schoolRow && hasSmartSchoolWorkspace))
     )
 
+    const schoolInfo = schoolRow
+        ? {
+              id: schoolRow.id,
+              name: settingsRow?.school_name || schoolRow.name || 'สถานศึกษา',
+              educational_service_area: settingsRow?.educational_service_area || '',
+              logo_url:
+                  settingsRow?.school_logo_url ||
+                  settingsRow?.logo_url ||
+                  schoolRow?.logo_url ||
+                  (isOwnerOfCurrentSchool ? workspaceLogo : ''),
+              current_academic_year: settingsRow?.current_academic_year || '',
+              current_term: settingsRow?.current_term || '',
+              affiliation_type: settingsRow?.affiliation_type || '',
+              director_name:
+                  settingsRow?.director_name ||
+                  schoolRow?.finance_signatories?.director_name ||
+                  ''
+          }
+        : null
+
     // 4. กรณีบัญชีถูกระงับ
-    if (employee && employee.account_status === 'INACTIVE' && !isOwnerOfCurrentSchool) {
+    const empStatusUpper = String(employee?.account_status || '').trim().toUpperCase()
+    if (employee && SUSPENDED_STATUSES.has(empStatusUpper) && !isOwnerOfCurrentSchool) {
         return {
             isAuthenticated: true,
             isSuspended: true,
             isAdminOrOwner: false,
             accessSource: 'EMPLOYEE',
-            displayName: `${employee.prefix || ''}${employee.first_name || ''} ${employee.last_name || ''}`.trim(),
+            displayName: formatEmpName(employee, authUser?.email || 'บุคลากร'),
             positionLabel: employee.position_title || employee.role_name || '',
             roleLabel: 'บัญชีถูกระงับการใช้งาน',
             roleCode: 'TEACHER',
@@ -218,20 +286,21 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
 
     // 5. กรณีเจ้าของโรงเรียน/Workspace SmartSchool หรือพนักงานที่เป็น Admin
     const isEmpAdmin =
-        String(employee?.system_role || '').toLowerCase() === 'admin' ||
-        String(employee?.system_role || '').toUpperCase() === 'SCHOOL_ADMIN'
+        String(employee?.system_role || '').trim().toLowerCase() === 'admin' ||
+        String(employee?.system_role || '').trim().toUpperCase() === 'SCHOOL_ADMIN'
 
     if (isOwnerOfCurrentSchool || isEmpAdmin) {
-        const fullName = employee
-            ? `${employee.prefix || ''}${employee.first_name || ''} ${employee.last_name || ''}`.trim()
-            : authUser?.user_metadata?.full_name || authUser?.email?.split('@')[0] || 'ผู้ดูแลระบบโรงเรียน'
+        const fallbackAdminName =
+            authUser?.user_metadata?.full_name ||
+            authUser?.email?.split('@')[0] ||
+            'ผู้ดูแลระบบโรงเรียน'
 
         return {
             isAuthenticated: Boolean(authUser),
             isSuspended: false,
             isAdminOrOwner: true,
             accessSource: isOwnerOfCurrentSchool ? 'OWNER' : 'EMPLOYEE',
-            displayName: fullName,
+            displayName: formatEmpName(employee, fallbackAdminName),
             positionLabel: employee?.position_title || employee?.role_name || 'ผู้ดูแลระบบสถานศึกษา',
             roleLabel: 'ผู้ดูแลระบบโรงเรียน (Admin)',
             roleCode: 'SCHOOL_ADMIN',
@@ -244,24 +313,9 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
     // 6. กรณีพนักงานทั่วไปที่มีแถวใน core.employees
     if (employee) {
         const mapped = mapSystemRoleToPresets(employee.system_role)
-        let customPerms: PermissionKey[] = []
-        if (Array.isArray(employee.custom_permissions)) {
-            customPerms = employee.custom_permissions
-        } else if (typeof employee.custom_permissions === 'string' && employee.custom_permissions.trim()) {
-            try {
-                const parsed = JSON.parse(employee.custom_permissions)
-                if (Array.isArray(parsed)) customPerms = parsed
-            } catch {
-                customPerms = []
-            }
-        }
+        const customPerms = parseCustomPermissions(employee.custom_permissions)
+        const isDirectorByTitle = isDirectorTitle(employee.role_name, employee.position_title)
 
-        // ตรวจเพิ่มเติมจาก role_name เผื่อแอดมินตั้งตำแหน่งผู้อำนวยการไว้ใน HR
-        const roleText = `${employee.role_name || ''} ${employee.position_title || ''}`
-        const isDirectorByTitle =
-            roleText.includes('ผู้อำนวยการ') &&
-            !roleText.includes('รองผู้อำนวยการ') &&
-            !roleText.includes('ผู้ช่วยผู้อำนวยการ')
         const effectivePresets: RolePresetCode[] = isDirectorByTitle
             ? Array.from(new Set([...mapped.presets, 'DIRECTOR']))
             : mapped.presets
@@ -276,7 +330,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
             isSuspended: false,
             isAdminOrOwner: false,
             accessSource: 'EMPLOYEE',
-            displayName: `${employee.prefix || ''}${employee.first_name || ''} ${employee.last_name || ''}`.trim(),
+            displayName: formatEmpName(employee, authUser?.email || 'บุคลากร'),
             positionLabel: employee.role_name || employee.position_title || 'ครูและบุคลากร',
             roleLabel: isDirectorByTitle ? ROLE_PRESETS.DIRECTOR.label : mapped.label,
             roleCode: isDirectorByTitle ? 'DIRECTOR' : mapped.primaryRole,
@@ -287,7 +341,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
     }
 
     // 7. กรณีอยู่ระหว่างพัฒนา (ยังไม่ได้ล็อกอินหรือยังไม่มีแถวผูกใน core.employees)
-    // บน Development เปิดโหมดผู้ดูแลระบบให้ทดสอบได้เต็มที่ พร้อมแสดงป้ายแจ้งเตือนชัดเจน
+    // บน Development เปิดโหมดผู้ดูแลระบบให้ทดสอบได้เต็มที่ พร้อมระบุ accessSource = 'DEV_FALLBACK'
     if (isDev) {
         return {
             isAuthenticated: Boolean(authUser),
@@ -304,7 +358,7 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
         }
     }
 
-    // Production แต่ล็อกอินแล้วไม่มีแถวใน employees และไม่ได้เป็นเจ้าของโรงเรียน -> ไม่เปิดเผยข้อมูลโรงเรียนอื่น
+    // Production แต่ล็อกอินแล้วไม่มีแถวใน employees และไม่ได้เป็นเจ้าของโรงเรียน -> ไม่เปิดเผยข้อมูลโรงเรียนและยังไม่ให้สิทธิ์เมนู
     if (authUser) {
         return {
             isAuthenticated: true,
@@ -313,10 +367,10 @@ export async function getSmartSchoolUserContext(): Promise<SmartSchoolUserContex
             accessSource: 'GUEST',
             displayName: authUser.email || 'ผู้ใช้งาน',
             positionLabel: 'รอผู้ดูแลระบบผูกข้อมูลบุคลากร',
-            roleLabel: ROLE_PRESETS.TEACHER.label,
+            roleLabel: 'รอผูกบัญชีกับสถานศึกษา',
             roleCode: 'TEACHER',
             email: authUser.email || '',
-            permissions: [...ROLE_PRESETS.TEACHER.permissions],
+            permissions: [],
             school: null
         }
     }

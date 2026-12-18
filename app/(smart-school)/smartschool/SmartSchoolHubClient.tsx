@@ -5,13 +5,16 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
     ArrowLeft, FileText, ShoppingBag, Plane, DollarSign, Users, Printer,
-    Settings, Briefcase, BookOpen, Radio, ChevronRight, X, Sparkles,
-    ShieldCheck, Lock, Eye, ArrowUpRight, Layers
+    Settings, Briefcase, BookOpen, Radio, ChevronRight, ChevronDown, ChevronUp,
+    X, Sparkles, ShieldCheck, Lock, Eye, ArrowUpRight, Layers,
+    Compass, ClipboardList, Zap, CalendarCheck, FileCheck2, Search
 } from 'lucide-react'
 import {
     ROLE_PRESETS,
+    WORKFLOW_GUIDE_STEPS,
     getAccessibleGroupsWithPages,
     getQuickActions,
+    hasPermission,
     type NavGroupMeta,
     type NavPageItem,
     type PermissionKey,
@@ -82,6 +85,63 @@ const ACCENT_STYLES: Record<
     }
 }
 
+const GROUP_FALLBACK_ICON: Record<NavGroupMeta['id'], React.ComponentType<{ className?: string; size?: number }>> = {
+    planning: FileText,
+    procurement: ShoppingBag,
+    academic: BookOpen,
+    travel_loans: Plane,
+    finance: DollarSign,
+    hr: Users,
+    tools: Printer,
+    admin: Settings,
+    general: Briefcase,
+    broadcasting: Radio
+}
+
+function getQuickActionIcon(page: NavPageItem): React.ComponentType<{ className?: string; size?: number }> {
+    switch (page.id) {
+        case 'procurement-normal':
+            return ClipboardList
+        case 'procurement-wor119':
+            return ShoppingBag
+        case 'procurement-wor804':
+            return Zap
+        case 'academic-students':
+            return Users
+        case 'academic-pp5-attendance':
+            return CalendarCheck
+        case 'academic-pp5-cover':
+            return FileCheck2
+        case 'academic-pp5-part1':
+        case 'academic-pp5-part2':
+            return BookOpen
+        default:
+            return GROUP_FALLBACK_ICON[page.groupId] || Sparkles
+    }
+}
+
+function getQuickActionTone(page: NavPageItem): string {
+    if (page.id === 'procurement-wor804' || page.id === 'academic-pp5-cover') {
+        return 'border-amber-500/45 hover:border-amber-300 text-amber-300'
+    }
+    if (page.id === 'procurement-normal' || page.id === 'academic-students') {
+        return 'border-sky-500/45 hover:border-sky-300 text-sky-300'
+    }
+    if (page.id === 'procurement-wor119' || page.id === 'planning-request-new') {
+        return 'border-emerald-500/45 hover:border-[#98FB98] text-[#98FB98]'
+    }
+    if (page.id === 'academic-pp5-part1' || page.id === 'academic-pp5-part2') {
+        return 'border-cyan-500/45 hover:border-cyan-300 text-cyan-300'
+    }
+    if (page.groupId === 'finance') {
+        return 'border-amber-500/40 hover:border-amber-300 text-amber-200'
+    }
+    if (page.groupId === 'travel_loans' || page.groupId === 'hr') {
+        return 'border-sky-500/40 hover:border-sky-300 text-sky-200'
+    }
+    return 'border-teal-500/45 hover:border-[#98FB98] text-teal-200'
+}
+
 interface SmartSchoolHubClientProps {
     userContext: SmartSchoolUserContext
 }
@@ -92,6 +152,8 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
     // โหมดจำลองมุมมองตามบทบาท (เปิดให้เฉพาะผู้ดูแลระบบโรงเรียนทดสอบตรวจสิทธิ์)
     const [simulatedRole, setSimulatedRole] = useState<'REAL' | RolePresetCode>('REAL')
     const [showComingSoon, setShowComingSoon] = useState(false)
+    const [showAllQuickActions, setShowAllQuickActions] = useState(false)
+    const [showGuide, setShowGuide] = useState(true)
     const [activeGroupId, setActiveGroupId] = useState<string | null>(null)
     const [drawerFilter, setDrawerFilter] = useState('')
 
@@ -107,9 +169,15 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
         [effectivePermissions, showComingSoon]
     )
 
-    const quickActions = useMemo(
-        () => getQuickActions(effectivePermissions, 6),
+    // ดึงทางลัดด่วนตาม quickActionOrder (เริ่มต้นแสดง 12 รายการแรก เพื่อให้ครบทั้งปกติ / ว 119 / ว 804 และชุด ปพ.5)
+    const allQuickActions = useMemo(
+        () => getQuickActions(effectivePermissions, 30),
         [effectivePermissions]
+    )
+
+    const visibleQuickActions = useMemo(
+        () => (showAllQuickActions ? allQuickActions : allQuickActions.slice(0, 12)),
+        [allQuickActions, showAllQuickActions]
     )
 
     const activeGroup = useMemo(
@@ -117,14 +185,20 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
         [accessibleGroups, activeGroupId]
     )
 
-    // ปิด Drawer ด้วยปุ่ม Escape
+    // ปิด Drawer ด้วยปุ่ม Escape และล็อกการเลื่อนพื้นหลังระหว่างเปิด Drawer
     useEffect(() => {
+        if (!activeGroup) return
+        const prevOverflow = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') setActiveGroupId(null)
         }
         window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-    }, [])
+        return () => {
+            document.body.style.overflow = prevOverflow
+            window.removeEventListener('keydown', onKey)
+        }
+    }, [activeGroup])
 
     const handleCardClick = (group: (typeof accessibleGroups)[number]) => {
         if (group.comingSoon) return
@@ -144,7 +218,9 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
             .map(sg => ({
                 name: sg.name,
                 items: sg.items.filter(p =>
-                    `${p.title} ${p.description} ${p.keywords.join(' ')}`.toLowerCase().includes(q)
+                    `${p.title} ${p.shortTitle || ''} ${p.subGroup} ${p.description} ${p.href} ${p.keywords.join(' ')}`
+                        .toLowerCase()
+                        .includes(q)
                 )
             }))
             .filter(sg => sg.items.length > 0)
@@ -158,7 +234,7 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
     // กรณีบัญชีถูกระงับการใช้งาน
     if (userContext.isSuspended) {
         return (
-            <div className="min-h-screen bg-[#0B1528] text-white flex items-center justify-center p-6">
+            <div className="min-h-full bg-[#0B1528] text-white flex items-center justify-center p-6">
                 <div className="max-w-md w-full bg-[#002B49] border border-red-500/60 rounded-2xl p-6 text-center space-y-4 shadow-xl">
                     <Lock className="w-10 h-10 text-red-400 mx-auto" />
                     <h1 className="text-xl font-bold text-white">บัญชีของคุณถูกระงับการใช้งาน</h1>
@@ -177,8 +253,8 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
     }
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[#07101f] via-[#0B1528] to-[#07101f] text-white p-4 md:p-8 font-sans">
-            <div className="max-w-7xl mx-auto space-y-6">
+        <div className="min-h-full bg-gradient-to-b from-[#07101f] via-[#0B1528] to-[#07101f] text-white p-4 md:p-8 font-sans">
+            <div className="max-w-7xl mx-auto space-y-7">
                 {/* ================= HEADER ZONE ================= */}
                 <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-teal-500/20 pb-5">
                     <div className="flex items-center gap-4">
@@ -231,7 +307,7 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
                                 <select
                                     value={simulatedRole}
                                     onChange={e => {
-                                        setSimulatedRole(e.target.value as any)
+                                        setSimulatedRole(e.target.value as 'REAL' | RolePresetCode)
                                         setActiveGroupId(null)
                                     }}
                                     className="bg-transparent text-amber-200 font-bold focus:outline-none cursor-pointer"
@@ -251,141 +327,296 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
                 </div>
 
                 {/* ================= DIRECT SEARCH + QUICK ACTIONS ================= */}
-                <div className="space-y-3">
+                <div className="space-y-4">
                     <QuickNavSearch permissions={effectivePermissions} variant="inline" />
 
-                    {quickActions.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="text-teal-300 font-bold flex items-center gap-1 mr-1">
-                                <Sparkles className="w-3.5 h-3.5 text-[#98FB98]" /> ทางลัดด่วน:
-                            </span>
-                            {quickActions.map(action => (
-                                <Link
-                                    key={action.id}
-                                    href={action.href}
-                                    className="px-3 py-1.5 rounded-lg bg-[#002B49] hover:bg-[#008080] border border-teal-500/40 hover:border-[#98FB98] text-white font-bold transition flex items-center gap-1"
-                                >
-                                    <span>{action.shortTitle || action.title}</span>
-                                    <ArrowUpRight className="w-3.5 h-3.5 text-[#98FB98]" />
-                                </Link>
-                            ))}
-                        </div>
+                    {allQuickActions.length > 0 && (
+                        <section className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h2 className="text-xs sm:text-sm font-bold text-[#98FB98] flex items-center gap-1.5">
+                                    <Sparkles className="w-4 h-4" />
+                                    <span>ปุ่มลัดด่วน (งานที่ใช้บ่อย)</span>
+                                    <span className="text-[11px] font-normal text-teal-300/80 hidden sm:inline">
+                                        — ปกติ / ว 119 / ว 804, รายชื่อนักเรียน และชุด ปพ.5
+                                    </span>
+                                </h2>
+
+                                {allQuickActions.length > 12 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowAllQuickActions(prev => !prev)}
+                                        className="text-[11px] font-bold text-teal-300 hover:text-[#98FB98] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#002B49]/80 border border-teal-500/30 transition"
+                                    >
+                                        {showAllQuickActions ? (
+                                            <>
+                                                <ChevronUp className="w-3.5 h-3.5" /> ย่อเหลือ 12 รายการ
+                                            </>
+                                        ) : (
+                                            <>
+                                                <ChevronDown className="w-3.5 h-3.5" /> แสดงทางลัดทั้งหมด ({allQuickActions.length})
+                                            </>
+                                        )}
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                                {visibleQuickActions.map(action => {
+                                    const ActionIcon = getQuickActionIcon(action)
+                                    const tone = getQuickActionTone(action)
+                                    return (
+                                        <Link
+                                            key={action.id}
+                                            href={action.href}
+                                            className={`group bg-[#002B49]/75 hover:bg-[#002B49] border rounded-xl p-3 transition-all hover:-translate-y-0.5 flex flex-col gap-1 min-w-0 ${tone}`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <ActionIcon className="w-4 h-4 shrink-0" />
+                                                <ArrowUpRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition shrink-0" />
+                                            </div>
+                                            <div className="font-bold text-xs sm:text-sm text-white leading-snug truncate">
+                                                {action.shortTitle || action.title}
+                                            </div>
+                                            <div className="text-[11px] text-gray-300/90 truncate">
+                                                {action.subGroup}
+                                            </div>
+                                        </Link>
+                                    )
+                                })}
+                            </div>
+                        </section>
                     )}
                 </div>
 
                 {/* ================= MODULE CARDS GRID ================= */}
-                <div className="flex items-center justify-between pt-1">
-                    <h2 className="text-sm font-bold text-teal-200 flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-[#98FB98]" />
-                        กลุ่มงานตามสิทธิ์การเข้าถึง ({accessibleGroups.filter(g => !g.comingSoon).length} ระบบหลัก)
-                    </h2>
-                    <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer hover:text-gray-200">
-                        <input
-                            type="checkbox"
-                            checked={showComingSoon}
-                            onChange={e => setShowComingSoon(e.target.checked)}
-                            className="accent-teal-400"
-                        />
-                        <span>แสดงระบบที่อยู่ในแผนพัฒนา</span>
-                    </label>
-                </div>
-
-                {accessibleGroups.length === 0 ? (
-                    <div className="bg-[#002B49]/70 border border-amber-500/50 rounded-2xl p-10 text-center space-y-2">
-                        <Lock className="w-8 h-8 text-amber-300 mx-auto" />
-                        <div className="font-bold text-white">ยังไม่มีระบบที่ได้รับสิทธิ์เข้าถึง</div>
-                        <p className="text-xs text-gray-300">
-                            {userContext.isAuthenticated
-                                ? 'กรุณาแจ้งผู้ดูแลระบบโรงเรียนเพื่อกำหนดสิทธิ์การใช้งานในหน้าจัดการผู้ใช้งาน'
-                                : 'กรุณาเข้าสู่ระบบด้วยบัญชีโรงเรียนก่อนใช้งาน'}
-                        </p>
-                        {!userContext.isAuthenticated && (
-                            <Link
-                                href="/login"
-                                className="inline-block mt-2 px-5 py-2 bg-[#008080] hover:bg-teal-600 rounded-lg text-xs font-bold text-white"
-                            >
-                                เข้าสู่ระบบ
-                            </Link>
-                        )}
+                <section className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-bold text-teal-200 flex items-center gap-2">
+                            <Layers className="w-4 h-4 text-[#98FB98]" />
+                            กลุ่มงานตามสิทธิ์การเข้าถึง ({accessibleGroups.filter(g => !g.comingSoon).length} ระบบหลัก)
+                        </h2>
+                        <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer hover:text-gray-200">
+                            <input
+                                type="checkbox"
+                                checked={showComingSoon}
+                                onChange={e => setShowComingSoon(e.target.checked)}
+                                className="accent-teal-400"
+                            />
+                            <span>แสดงระบบที่อยู่ในแผนพัฒนา</span>
+                        </label>
                     </div>
-                ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                        {accessibleGroups.map(group => {
-                            const IconComp = ICON_MAP[group.iconName] || FileText
-                            const style = ACCENT_STYLES[group.accentColor] || ACCENT_STYLES.teal
-                            const isSinglePage = !group.comingSoon && group.pages.length === 1
 
-                            return (
-                                <button
-                                    key={group.id}
-                                    type="button"
-                                    disabled={Boolean(group.comingSoon)}
-                                    onClick={() => handleCardClick(group)}
-                                    className={`text-left flex flex-col h-full rounded-2xl border p-6 transition-all duration-200 relative overflow-hidden group ${style.bg} ${style.border} ${style.glow} ${
-                                        group.comingSoon
-                                            ? 'opacity-55 cursor-not-allowed'
-                                            : 'hover:-translate-y-0.5 hover:bg-[#002B49]'
-                                    }`}
+                    {accessibleGroups.length === 0 ? (
+                        <div className="bg-[#002B49]/70 border border-amber-500/50 rounded-2xl p-10 text-center space-y-2">
+                            <Lock className="w-8 h-8 text-amber-300 mx-auto" />
+                            <div className="font-bold text-white">ยังไม่มีระบบที่ได้รับสิทธิ์เข้าถึง</div>
+                            <p className="text-xs text-gray-300">
+                                {userContext.isAuthenticated
+                                    ? 'กรุณาแจ้งผู้ดูแลระบบโรงเรียนเพื่อกำหนดสิทธิ์การใช้งานในหน้าจัดการผู้ใช้งาน'
+                                    : 'กรุณาเข้าสู่ระบบด้วยบัญชีโรงเรียนก่อนใช้งาน'}
+                            </p>
+                            {!userContext.isAuthenticated && (
+                                <Link
+                                    href="/login"
+                                    className="inline-block mt-2 px-5 py-2 bg-[#008080] hover:bg-teal-600 rounded-lg text-xs font-bold text-white"
                                 >
-                                    <div className="flex items-start justify-between mb-4 w-full">
-                                        <div className="p-3 bg-[#0B1528]/90 rounded-xl border border-teal-500/30">
-                                            <IconComp className={style.icon} size={26} />
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            {group.comingSoon ? (
-                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 border border-gray-600 text-gray-300 font-bold">
-                                                    เร็ว ๆ นี้
-                                                </span>
-                                            ) : (
-                                                <span className={`text-[11px] px-2.5 py-0.5 rounded-full border font-bold ${style.badge}`}>
-                                                    {isSinglePage ? 'เข้าใช้งานทันที' : `${group.pages.length} งานย่อย`}
-                                                </span>
-                                            )}
-                                            {!group.comingSoon && (
-                                                <ChevronRight
-                                                    size={18}
-                                                    className="text-teal-400/70 group-hover:text-[#98FB98] group-hover:translate-x-1 transition-all"
-                                                />
-                                            )}
-                                        </div>
-                                    </div>
+                                    เข้าสู่ระบบ
+                                </Link>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                            {accessibleGroups.map(group => {
+                                const IconComp = ICON_MAP[group.iconName] || FileText
+                                const style = ACCENT_STYLES[group.accentColor] || ACCENT_STYLES.teal
+                                const isSinglePage = !group.comingSoon && group.pages.length === 1
 
-                                    <div className="mb-2">
-                                        <h3 className="text-lg font-bold text-white leading-snug group-hover:text-[#98FB98] transition-colors">
-                                            {group.title}
-                                        </h3>
-                                        <p className="text-[11px] font-mono text-teal-300/80 uppercase tracking-wide mt-0.5">
-                                            {group.enTitle}
-                                        </p>
-                                    </div>
+                                // จัดลำดับทางลัดย่อยบนหน้าการ์ดให้ดึงรายการที่ใช้บ่อย (isQuickAction) ขึ้นมาโชว์ก่อน
+                                const featuredPages = [...group.pages]
+                                    .sort((a, b) => {
+                                        const qa = a.isQuickAction ? 0 : 1
+                                        const qb = b.isQuickAction ? 0 : 1
+                                        if (qa !== qb) return qa - qb
+                                        return (a.quickActionOrder ?? 999) - (b.quickActionOrder ?? 999)
+                                    })
+                                    .slice(0, 4)
 
-                                    <p className="text-xs text-gray-300 leading-relaxed flex-1">
-                                        {group.description}
-                                    </p>
+                                const remainingCount = Math.max(0, group.pages.length - featuredPages.length)
 
-                                    {/* แสดงตัวอย่างหมวดงานย่อยภายในการ์ด */}
-                                    {!group.comingSoon && group.subGroups.length > 0 && (
-                                        <div className="mt-4 pt-3.5 border-t border-teal-500/20 flex flex-wrap gap-1.5 w-full">
-                                            {group.subGroups.slice(0, 4).map(sg => (
-                                                <span
-                                                    key={sg.name}
-                                                    className="text-[11px] px-2 py-0.5 rounded-md bg-[#0B1528]/90 border border-teal-500/25 text-teal-100"
+                                return (
+                                    <article
+                                        key={group.id}
+                                        className={`flex flex-col h-full rounded-2xl border p-6 transition-all duration-200 relative overflow-hidden group ${style.bg} ${style.border} ${style.glow} ${
+                                            group.comingSoon
+                                                ? 'opacity-55'
+                                                : 'hover:-translate-y-0.5 hover:bg-[#002B49]'
+                                        }`}
+                                    >
+                                        <button
+                                            type="button"
+                                            disabled={Boolean(group.comingSoon)}
+                                            onClick={() => handleCardClick(group)}
+                                            className={`text-left flex flex-col flex-1 w-full ${
+                                                group.comingSoon ? 'cursor-not-allowed' : 'cursor-pointer'
+                                            }`}
+                                        >
+                                            <div className="flex items-start justify-between mb-4 w-full">
+                                                <div className="p-3 bg-[#0B1528]/90 rounded-xl border border-teal-500/30">
+                                                    <IconComp className={style.icon} size={26} />
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    {group.comingSoon ? (
+                                                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 border border-gray-600 text-gray-300 font-bold">
+                                                            เร็ว ๆ นี้
+                                                        </span>
+                                                    ) : (
+                                                        <span className={`text-[11px] px-2.5 py-0.5 rounded-full border font-bold ${style.badge}`}>
+                                                            {isSinglePage ? 'เข้าใช้งานทันที' : `${group.pages.length} งานย่อย`}
+                                                        </span>
+                                                    )}
+                                                    {!group.comingSoon && (
+                                                        <ChevronRight
+                                                            size={18}
+                                                            className="text-teal-400/70 group-hover:text-[#98FB98] group-hover:translate-x-1 transition-all"
+                                                        />
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="mb-2">
+                                                <h3 className="text-lg font-bold text-white leading-snug group-hover:text-[#98FB98] transition-colors">
+                                                    {group.title}
+                                                </h3>
+                                                <p className="text-[11px] font-mono text-teal-300/80 uppercase tracking-wide mt-0.5">
+                                                    {group.enTitle}
+                                                </p>
+                                            </div>
+
+                                            <p className="text-xs text-gray-300 leading-relaxed flex-1">
+                                                {group.description}
+                                            </p>
+                                        </button>
+
+                                        {/* ลิงก์งานย่อยสำคัญบนหน้าการ์ด (กดเข้าตรงได้ทันทีโดยไม่ซ้อนใน button) */}
+                                        {!group.comingSoon && group.pages.length > 1 && (
+                                            <div className="mt-4 pt-3.5 border-t border-teal-500/20 flex flex-wrap gap-1.5 w-full">
+                                                {featuredPages.map(page => (
+                                                    <Link
+                                                        key={page.id}
+                                                        href={page.href}
+                                                        className="text-[11px] px-2 py-0.5 rounded-md bg-[#0B1528]/90 hover:bg-[#008080] border border-teal-500/30 hover:border-[#98FB98] text-teal-100 hover:text-white transition inline-flex items-center gap-1"
+                                                    >
+                                                        <span>{page.shortTitle || page.title}</span>
+                                                    </Link>
+                                                ))}
+                                                {remainingCount > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleCardClick(group)}
+                                                        className="text-[11px] px-2 py-0.5 rounded-md bg-teal-950/70 hover:bg-teal-800 border border-teal-500/35 text-[#98FB98] font-bold transition"
+                                                    >
+                                                        + อีก {remainingCount} งานย่อย
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </article>
+                                )
+                            })}
+                        </div>
+                    )}
+                </section>
+
+                {/* ================= WORKFLOW GUIDE (คู่มือนำทาง) ================= */}
+                {WORKFLOW_GUIDE_STEPS.length > 0 && (
+                    <section className="bg-[#002B49]/65 border border-teal-500/35 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 className="text-sm sm:text-base font-bold text-[#98FB98] flex items-center gap-2">
+                                    <Compass className="w-4 h-4 shrink-0" />
+                                    คู่มือนำทางขั้นตอนการใช้งาน (SmartSchool Roadmap)
+                                </h2>
+                                <p className="text-xs text-teal-200/80 mt-0.5">
+                                    ลำดับการใช้งานตั้งแต่ตั้งค่าโรงเรียน ขออนุญาตโครงการ จัดซื้อจัดจ้างทั้ง 3 รูปแบบ จนถึงงาน ปพ.5
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowGuide(prev => !prev)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0B1528] hover:bg-teal-950 border border-teal-500/40 text-xs font-bold text-teal-200 transition"
+                            >
+                                {showGuide ? (
+                                    <>
+                                        <ChevronUp className="w-3.5 h-3.5" /> ซ่อนคู่มือ
+                                    </>
+                                ) : (
+                                    <>
+                                        <ChevronDown className="w-3.5 h-3.5" /> เปิดคู่มือ
+                                    </>
+                                )}
+                            </button>
+                        </div>
+
+                        {showGuide && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                                {WORKFLOW_GUIDE_STEPS.map(item => {
+                                    const canAccess =
+                                        !item.permission ||
+                                        hasPermission(effectivePermissions, item.permission)
+
+                                    return (
+                                        <div
+                                            key={item.step}
+                                            className="bg-[#0B1528] border border-teal-500/30 rounded-xl p-4 flex flex-col justify-between gap-3"
+                                        >
+                                            <div className="space-y-1.5">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#008080] text-white font-black text-xs">
+                                                        {item.step}
+                                                    </span>
+                                                    {!canAccess && (
+                                                        <span className="inline-flex items-center gap-1 text-[10px] text-amber-300/90">
+                                                            <Lock className="w-3 h-3" /> เฉพาะผู้มีสิทธิ์
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="font-bold text-white text-sm leading-snug">
+                                                    {item.title}
+                                                </div>
+                                                <p className="text-gray-300 leading-relaxed">
+                                                    {item.description}
+                                                </p>
+                                            </div>
+
+                                            {canAccess ? (
+                                                <Link
+                                                    href={item.href}
+                                                    className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#002B49] hover:bg-[#008080] border border-teal-500/40 hover:border-[#98FB98] text-teal-200 hover:text-white font-bold transition"
                                                 >
-                                                    {sg.name}
-                                                </span>
-                                            ))}
+                                                    <span>{item.ctaLabel}</span>
+                                                    <ArrowUpRight className="w-3.5 h-3.5" />
+                                                </Link>
+                                            ) : (
+                                                <div className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 font-bold cursor-not-allowed">
+                                                    <Lock className="w-3.5 h-3.5" />
+                                                    <span>ยังไม่มีสิทธิ์เข้าถึงขั้นตอนนี้</span>
+                                                </div>
+                                            )}
                                         </div>
-                                    )}
-                                </button>
-                            )
-                        })}
-                    </div>
+                                    )
+                                })}
+                            </div>
+                        )}
+                    </section>
                 )}
             </div>
 
             {/* ================= SLIDE-OVER DRAWER: แสดงงานย่อยของกลุ่มที่เลือก ================= */}
             {activeGroup && (
                 <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="smartschool-drawer-title"
                     className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end"
                     onClick={() => setActiveGroupId(null)}
                 >
@@ -399,7 +630,7 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
                                 <div className="text-[11px] font-mono text-cyan-300 uppercase tracking-wider">
                                     {activeGroup.enTitle}
                                 </div>
-                                <h2 className="text-lg font-bold text-[#98FB98] mt-0.5">
+                                <h2 id="smartschool-drawer-title" className="text-lg font-bold text-[#98FB98] mt-0.5">
                                     {activeGroup.title}
                                 </h2>
                                 <p className="text-xs text-gray-300 mt-0.5">
@@ -408,6 +639,7 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
                             </div>
                             <button
                                 type="button"
+                                aria-label="ปิดรายการงานย่อย"
                                 onClick={() => setActiveGroupId(null)}
                                 className="p-2 rounded-lg bg-[#0B1528] hover:bg-teal-900 border border-gray-600 text-gray-300 hover:text-white"
                             >
@@ -415,16 +647,29 @@ export default function SmartSchoolHubClient({ userContext }: SmartSchoolHubClie
                             </button>
                         </div>
 
-                        {/* ช่องกรองเฉพาะงานย่อยในกลุ่ม (มีประโยชน์มากสำหรับกลุ่มการเงิน 18 หน้า) */}
+                        {/* ช่องกรองเฉพาะงานย่อยในกลุ่ม */}
                         {activeGroup.pages.length > 4 && (
                             <div className="px-5 py-3 bg-[#091224] border-b border-gray-800">
-                                <input
-                                    type="text"
-                                    value={drawerFilter}
-                                    onChange={e => setDrawerFilter(e.target.value)}
-                                    placeholder={`กรองงานย่อยใน${activeGroup.title}...`}
-                                    className="w-full bg-[#002B49] border border-teal-500/40 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-[#98FB98]"
-                                />
+                                <div className="relative">
+                                    <Search className="w-3.5 h-3.5 text-teal-300 absolute left-3 top-1/2 -translate-y-1/2" />
+                                    <input
+                                        type="text"
+                                        value={drawerFilter}
+                                        onChange={e => setDrawerFilter(e.target.value)}
+                                        placeholder={`กรองงานย่อยใน${activeGroup.title}...`}
+                                        className="w-full bg-[#002B49] border border-teal-500/40 rounded-lg pl-8 pr-8 py-2 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-[#98FB98]"
+                                    />
+                                    {drawerFilter && (
+                                        <button
+                                            type="button"
+                                            aria-label="ล้างคำค้น"
+                                            onClick={() => setDrawerFilter('')}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                         )}
 

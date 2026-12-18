@@ -10,7 +10,7 @@ import {
     ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3, Search,
     Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock,
     Unlock, MonitorPlay, FileText, Share2, Loader2, X, UserPlus,
-    Flower2, Camera, Upload, Image as ImageIcon
+    Flower2, Camera, Image as ImageIcon, Upload, ExternalLink, MapPin
 } from 'lucide-react';
 
 interface FuneralSession {
@@ -180,6 +180,110 @@ function FuneralRolesContent() {
     const [cardFrontFile, setCardFrontFile] = useState<File | null>(null);
     const [cardInsideFile, setCardInsideFile] = useState<File | null>(null);
     const [isSavingCardImages, setIsSavingCardImages] = useState(false);
+
+    // Modal ลิงก์ที่ตั้งสถานที่จัดงาน (บำเพ็ญกุศล & ฌาปนกิจ)
+    const [showVenueModal, setShowVenueModal] = useState(false);
+    const [meritVenueName, setMeritVenueName] = useState('');
+    const [meritVenueUrl, setMeritVenueUrl] = useState('');
+    const [cremationVenueName, setCremationVenueName] = useState('');
+    const [cremationVenueUrl, setCremationVenueUrl] = useState('');
+    const [isSavingVenues, setIsSavingVenues] = useState(false);
+
+    // ดึงเฉพาะ URL กรณีผู้ใช้คัดลอกข้อความติดมากับลิงก์แชร์จาก Google Maps บนมือถือ
+    const normalizeVenueUrl = (raw: string): string | null => {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+
+        const match = trimmed.match(/https?:\/\/[^\s]+/i);
+        const candidate = match ? match[0] : `https://${trimmed}`;
+
+        try {
+            const parsed = new URL(candidate);
+            if (
+                (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+                !parsed.hostname.includes('.')
+            ) {
+                return null;
+            }
+            return parsed.toString();
+        } catch {
+            return null;
+        }
+    };
+
+    const handleOpenVenueModal = () => {
+        const meta = eventData?.meta_data || {};
+        setMeritVenueName(meta.merit_venue_name || '');
+        setMeritVenueUrl(meta.merit_venue_url || '');
+        setCremationVenueName(meta.cremation_venue_name || '');
+        setCremationVenueUrl(meta.cremation_venue_url || '');
+        setShowVenueModal(true);
+    };
+
+    const handlePreviewVenueUrl = (raw: string) => {
+        const url = normalizeVenueUrl(raw);
+        if (!url) {
+            alert('กรุณากรอกลิงก์ URL ที่ถูกต้อง (เช่น https://maps.app.goo.gl/...)');
+            return;
+        }
+        window.open(url, '_blank', 'noopener,noreferrer');
+    };
+
+    const handleSaveVenueUrls = async () => {
+        if (!eventId) return;
+
+        const normalizedMeritUrl = meritVenueUrl.trim() ? normalizeVenueUrl(meritVenueUrl) : null;
+        const normalizedCremationUrl = cremationVenueUrl.trim() ? normalizeVenueUrl(cremationVenueUrl) : null;
+
+        if (meritVenueUrl.trim() && !normalizedMeritUrl) {
+            alert('ลิงก์สถานที่บำเพ็ญกุศลไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
+            return;
+        }
+        if (cremationVenueUrl.trim() && !normalizedCremationUrl) {
+            alert('ลิงก์สถานที่พิธีฌาปนกิจไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
+            return;
+        }
+
+        setIsSavingVenues(true);
+        try {
+            // ดึง meta_data ล่าสุดก่อนรวม เพื่อป้องกันเขียนทับค่าอื่นที่แก้อยู่คนละแท็บ
+            const { data: latestEvt, error: fetchErr } = await supabase
+                .from('events')
+                .select('meta_data')
+                .eq('id', eventId)
+                .single();
+            if (fetchErr) throw fetchErr;
+
+            const updatedMeta = {
+                ...(latestEvt?.meta_data || eventData?.meta_data || {}),
+                merit_venue_name: meritVenueName.trim() || null,
+                merit_venue_url: normalizedMeritUrl,
+                cremation_venue_name: cremationVenueName.trim() || null,
+                cremation_venue_url: normalizedCremationUrl,
+            };
+
+            const { error: updateErr } = await supabase
+                .from('events')
+                .update({ meta_data: updatedMeta })
+                .eq('id', eventId);
+            if (updateErr) throw updateErr;
+
+            setEventData((prev: any) => ({ ...prev, meta_data: updatedMeta }));
+            setMeritVenueUrl(normalizedMeritUrl || '');
+            setCremationVenueUrl(normalizedCremationUrl || '');
+            setShowVenueModal(false);
+            alert('✅ บันทึกลิงก์ที่ตั้งสถานที่จัดงานเรียบร้อยแล้ว');
+        } catch (err: any) {
+            alert(`บันทึกไม่สำเร็จ: ${err.message}`);
+        } finally {
+            setIsSavingVenues(false);
+        }
+    };
+
+    const savedVenueCount =
+        (eventData?.meta_data?.merit_venue_url ? 1 : 0) +
+        (eventData?.meta_data?.cremation_venue_url ? 1 : 0);
+
 
     const handleSaveCardImages = async () => {
         if (!eventId) return;
@@ -835,6 +939,18 @@ function FuneralRolesContent() {
                             <ImageIcon size={14} /> ภาพการ์ดเชิญจริง
                         </button>
                         <button
+                            type="button"
+                            onClick={handleOpenVenueModal}
+                            className="flex items-center gap-1.5 px-3 py-2 bg-teal-500/15 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 rounded-lg text-xs font-bold transition-all"
+                        >
+                            <MapPin size={14} /> พิกัดสถานที่
+                            {savedVenueCount > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-teal-500/25 text-[10px] font-mono">
+                                    {savedVenueCount}/2
+                                </span>
+                            )}
+                        </button>
+                        <button
                             onClick={() => setShowImportModal(true)}
                             className="flex items-center gap-1.5 px-3.5 py-2 bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/40 rounded-xl text-xs font-bold transition-all"
                         >
@@ -1261,11 +1377,10 @@ function FuneralRolesContent() {
                                                         setExistingFilterMode(tab.id);
                                                         setExistingDisplayLimit(60);
                                                     }}
-                                                    className={`px-2.5 py-1 rounded-md transition-all ${
-                                                        existingFilterMode === tab.id
+                                                    className={`px-2.5 py-1 rounded-md transition-all ${existingFilterMode === tab.id
                                                             ? 'bg-cyan-600 text-white'
                                                             : 'text-slate-400 hover:text-white'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {tab.label}
                                                 </button>
@@ -1322,13 +1437,12 @@ function FuneralRolesContent() {
                                                 return (
                                                     <label
                                                         key={a.id}
-                                                        className={`flex items-start gap-3 p-2.5 transition-colors ${
-                                                            isAlreadyAssigned
+                                                        className={`flex items-start gap-3 p-2.5 transition-colors ${isAlreadyAssigned
                                                                 ? 'opacity-45 cursor-not-allowed bg-black/30'
                                                                 : isChecked
                                                                     ? 'bg-cyan-950/45 hover:bg-cyan-950/60 cursor-pointer'
                                                                     : 'hover:bg-white/5 cursor-pointer'
-                                                        }`}
+                                                            }`}
                                                     >
                                                         <input
                                                             type="checkbox"
@@ -1617,6 +1731,174 @@ function FuneralRolesContent() {
                             >
                                 {isSavingCardImages ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
                                 บันทึกภาพการ์ด
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* ================= MODAL: ลิงก์ที่ตั้งสถานที่จัดงาน ================= */}
+            {showVenueModal && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => setShowVenueModal(false)}
+                >
+                    <div
+                        className="bg-[#0f172a] border border-teal-500/40 rounded-xl p-6 w-full max-w-lg space-y-4 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                            <h3 className="font-black text-base text-teal-300 flex items-center gap-2">
+                                <MapPin size={18} /> ลิงก์ที่ตั้งสถานที่จัดงาน (Google Maps)
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowVenueModal(false)}
+                                className="text-slate-400 hover:text-white"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="space-y-4 text-xs">
+                            {/* 1. สถานที่บำเพ็ญกุศล */}
+                            <div className="p-3.5 bg-black/45 border border-teal-500/25 rounded-lg space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="font-black text-teal-300">
+                                        1. สถานที่บำเพ็ญกุศล (รดน้ำ / สวดพระอภิธรรม)
+                                    </span>
+                                    {meritVenueUrl.trim() && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setMeritVenueUrl('')}
+                                            className="text-[11px] text-slate-400 hover:text-red-300 font-bold"
+                                        >
+                                            ล้างลิงก์
+                                        </button>
+                                    )}
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 font-bold block mb-1">
+                                        ชื่อสถานที่ (ไม่บังคับ)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={meritVenueName}
+                                        onChange={(e) => setMeritVenueName(e.target.value)}
+                                        placeholder="เช่น ศาลา 1 วัด... หรือ บ้านเจ้าภาพ"
+                                        className="w-full bg-black border border-white/15 rounded-lg px-3 py-2 text-white outline-none focus:border-teal-400"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 font-bold block mb-1">
+                                        URL แผนที่สถานที่บำเพ็ญกุศล
+                                    </label>
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="url"
+                                            value={meritVenueUrl}
+                                            onChange={(e) => setMeritVenueUrl(e.target.value)}
+                                            placeholder="https://maps.app.goo.gl/..."
+                                            className="flex-1 bg-black border border-white/15 rounded-lg px-3 py-2 text-white outline-none focus:border-teal-400"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={!meritVenueUrl.trim()}
+                                            onClick={() => handlePreviewVenueUrl(meritVenueUrl)}
+                                            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-teal-300 border border-white/15 rounded-lg font-bold shrink-0 flex items-center gap-1"
+                                            title="ทดสอบเปิดแผนที่"
+                                        >
+                                            <ExternalLink size={13} /> เปิดดู
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 2. สถานที่พิธีฌาปนกิจ */}
+                            <div className="p-3.5 bg-black/45 border border-amber-500/25 rounded-lg space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-black text-amber-300">
+                                        2. สถานที่พิธีฌาปนกิจ (เมรุ / สุสาน)
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        {meritVenueUrl.trim() && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setCremationVenueUrl(meritVenueUrl);
+                                                    if (!cremationVenueName.trim() && meritVenueName.trim()) {
+                                                        setCremationVenueName(meritVenueName);
+                                                    }
+                                                }}
+                                                className="text-[11px] text-cyan-300 hover:text-cyan-200 font-bold flex items-center gap-1"
+                                            >
+                                                <Copy size={11} /> ใช้ลิงก์เดียวกับข้อ 1
+                                            </button>
+                                        )}
+                                        {cremationVenueUrl.trim() && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setCremationVenueUrl('')}
+                                                className="text-[11px] text-slate-400 hover:text-red-300 font-bold"
+                                            >
+                                                ล้างลิงก์
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 font-bold block mb-1">
+                                        ชื่อสถานที่ (ไม่บังคับ)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={cremationVenueName}
+                                        onChange={(e) => setCremationVenueName(e.target.value)}
+                                        placeholder="เช่น เมรุวัด..."
+                                        className="w-full bg-black border border-white/15 rounded-lg px-3 py-2 text-white outline-none focus:border-amber-400"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-slate-400 font-bold block mb-1">
+                                        URL แผนที่สถานที่พิธีฌาปนกิจ
+                                    </label>
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="url"
+                                            value={cremationVenueUrl}
+                                            onChange={(e) => setCremationVenueUrl(e.target.value)}
+                                            placeholder="https://maps.app.goo.gl/..."
+                                            className="flex-1 bg-black border border-white/15 rounded-lg px-3 py-2 text-white outline-none focus:border-amber-400"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={!cremationVenueUrl.trim()}
+                                            onClick={() => handlePreviewVenueUrl(cremationVenueUrl)}
+                                            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-amber-300 border border-white/15 rounded-lg font-bold shrink-0 flex items-center gap-1"
+                                            title="ทดสอบเปิดแผนที่"
+                                        >
+                                            <ExternalLink size={13} /> เปิดดู
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="flex gap-2 pt-3 border-t border-white/10">
+                            <button
+                                type="button"
+                                onClick={() => setShowVenueModal(false)}
+                                className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-bold"
+                            >
+                                ยกเลิก
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleSaveVenueUrls}
+                                disabled={isSavingVenues}
+                                className="flex-1 py-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-40 text-white rounded-lg text-xs font-black flex items-center justify-center gap-1.5"
+                            >
+                                {isSavingVenues ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                                บันทึกที่ตั้งสถานที่
                             </button>
                         </div>
                     </div>

@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 import Image from 'next/image'
-import { useState, useEffect } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
+import { useState, useEffect, useMemo, Suspense } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { createBrowserClient } from '@supabase/ssr'
 import {
     LayoutDashboard, Users, Briefcase, Settings, LogOut, Menu, X,
-    ChevronDown, ShoppingBag, Landmark, GraduationCap, Building2
+    ChevronDown, ShoppingBag, Landmark, GraduationCap, Building2,
+    Plane, Printer
 } from 'lucide-react'
 import SubscriptionBanner from '@/components/smartschool/SubscriptionBanner'
 
@@ -28,15 +29,24 @@ interface SidebarGroupItem {
 const SIDEBAR_GROUPS: SidebarGroupItem[] = [
     {
         id: 'settings',
-        name: 'ตั้งค่าสถานศึกษา',
+        name: 'ตั้งค่าสถานศึกษา & สิทธิ์',
         href: '/smartschool/settings',
-        icon: Settings
+        icon: Settings,
+        children: [
+            { name: 'ข้อมูลสถานศึกษา & โลโก้', href: '/smartschool/settings' },
+            { name: 'โครงสร้างกลุ่มบริหาร / งานย่อย', href: '/smartschool/settings/departments/import' },
+            { name: 'จัดการบัญชีครู & กำหนดสิทธิ์', href: '/smartschool/users' }
+        ]
     },
     {
         id: 'hr',
         name: 'บุคลากร (HR)',
         href: '/smartschool/hr',
-        icon: Users
+        icon: Users,
+        children: [
+            { name: 'แดชบอร์ดข้อมูลบุคลากร', href: '/smartschool/hr' },
+            { name: 'นำเข้าบุคลากร (Import)', href: '/smartschool/hr/import' }
+        ]
     },
     {
         id: 'planning',
@@ -49,18 +59,51 @@ const SIDEBAR_GROUPS: SidebarGroupItem[] = [
             { name: 'ประมาณการรายรับประจำปี', href: '/smartschool/planning/revenue' },
             { name: 'ติดตามแผนปฏิบัติการ', href: '/smartschool/planning/tracking' },
             { name: 'เสนอโครงการใหม่', href: '/smartschool/planning/projects/new' },
+            { name: 'นำเข้าโครงการ/กิจกรรม', href: '/smartschool/planning/projects/import' },
             { name: 'ขออนุญาตดำเนินโครงการ', href: '/smartschool/planning/requests/new' }
         ]
     },
     {
         id: 'procurement',
-        name: 'ส่วนงานพัสดุ',
+        name: 'ส่วนงานพัสดุ & จัดซื้อจัดจ้าง',
         href: '/smartschool/procurement',
         icon: ShoppingBag,
         children: [
-            { name: 'จัดซื้อจัดจ้างตาม ว 119', href: '/smartschool/procurement' },
-            { name: 'จัดซื้อไม่เกิน 50,000 บ. (ว 804)', href: '/smartschool/procurement/wor804' },
-            { name: 'ศูนย์รวมพิมพ์เอกสาร', href: '/smartschool/print-center' }
+            { name: 'ศูนย์รวมคิวจัดซื้อจัดจ้าง (ทั้งหมด)', href: '/smartschool/procurement' },
+            { name: 'จัดซื้อจัดจ้างปกติ (6 เอกสาร)', href: '/smartschool/procurement?group=NORMAL' },
+            { name: 'จัดซื้อจัดจ้าง ว 119', href: '/smartschool/procurement?group=WOR119' },
+            { name: 'จัดซื้อเร่งด่วนไม่เกิน 50,000 บ. (ว 804)', href: '/smartschool/procurement/wor804' },
+            { name: 'ตั้ง กก.ราคากลาง (งานก่อสร้าง)', href: '/smartschool/procurement/construction/new' },
+            { name: 'นำเข้ารายการพัสดุ (Catalog)', href: '/smartschool/procurement/materials/import' },
+            { name: 'ทะเบียนทรัพย์สิน & บัญชีวัสดุ', href: '/smartschool/inventory' }
+        ]
+    },
+    {
+        id: 'academic',
+        name: 'งานบริหารวิชาการ & ปพ.5',
+        href: '/smartschool/academic',
+        icon: GraduationCap,
+        children: [
+            { name: 'ภาพรวมงานบริหารวิชาการ', href: '/smartschool/academic' },
+            { name: 'ทะเบียนนักเรียน & พิมพ์ใบรายชื่อ A4', href: '/smartschool/academic/students' },
+            { name: 'ปพ.5 ส่วนที่ 1 (ตารางคะแนน)', href: '/smartexam/gradebook' },
+            { name: 'ปพ.5 ส่วนที่ 2 (ประเมินผล)', href: '/smartexam/gradebook2' },
+            { name: 'บันทึกเวลาเรียน 20 สัปดาห์', href: '/smartexam/gradebook-attendance' },
+            { name: 'หน้าปก ปพ.5 & พิมพ์รวม PDF', href: '/smartexam/gradebook-cover' },
+            { name: 'ทะเบียนสื่อการเรียนการสอน', href: '/smartschool/academic/media' },
+            { name: 'งานวัดและประเมินผล (SmartExam)', href: '/smartexam?from=smartschool' }
+        ]
+    },
+    {
+        id: 'travel_loans',
+        name: 'ไปราชการ & ทะเบียนเงินยืม',
+        href: '/smartschool/travel',
+        icon: Plane,
+        children: [
+            { name: 'ขออนุมัติเดินทางไปราชการ', href: '/smartschool/travel/new' },
+            { name: 'ทะเบียนไปราชการ & แบบ 8708', href: '/smartschool/travel' },
+            { name: 'ทะเบียนคุมเงินยืม', href: '/smartschool/loans' },
+            { name: 'สร้างสัญญายืมเงินใหม่', href: '/smartschool/loans/new' }
         ]
     },
     {
@@ -69,23 +112,23 @@ const SIDEBAR_GROUPS: SidebarGroupItem[] = [
         href: '/smartschool/finance/daily-report',
         icon: Landmark,
         children: [
+            { name: 'บันทึกรายการรับ–จ่าย', href: '/smartschool/finance/transactions' },
             { name: 'รายงานเงินคงเหลือประจำวัน', href: '/smartschool/finance/daily-report' },
+            { name: 'สมุดเงินสด', href: '/smartschool/finance/cashbook' },
+            { name: 'ขออนุมัติถอนเงินธนาคาร', href: '/smartschool/finance/bank-withdrawal' },
+            { name: 'ทะเบียนคุมเงินแยกประเภท', href: '/smartschool/finance/ledgers' },
+            { name: 'ทะเบียนภาษีหัก ณ ที่จ่าย', href: '/smartschool/finance/withholding-tax' },
+            { name: 'บันทึกขอจ่ายสาธารณูปโภค', href: '/smartschool/finance/payment-memos' },
             { name: 'ตั้งค่าผังประเภทเงิน', href: '/smartschool/finance/fund-types' },
-            { name: 'บัญชีเงินฝากธนาคาร', href: '/smartschool/finance/accounts' },
-            { name: 'ทะเบียนคุมเงินนอกฯ', href: '/smartschool/finance/ledgers' }
+            { name: 'ตั้งค่าบัญชีเงินฝากธนาคาร', href: '/smartschool/finance/accounts' },
+            { name: 'กรอกยอดยกมาตั้งต้น', href: '/smartschool/finance/daily-report/opening' }
         ]
     },
     {
-        id: 'academic',
-        name: 'งานบริหารวิชาการ',
-        href: '/smartschool/academic',
-        icon: GraduationCap,
-        children: [
-            { name: 'ภาพรวมงานบริหารวิชาการ', href: '/smartschool/academic' },
-            { name: 'ทะเบียนนักเรียน & ใบรายชื่อ A4', href: '/smartschool/academic/students' },
-            { name: 'ทะเบียนสื่อการเรียนการสอน', href: '/smartschool/academic/media' },
-            { name: 'งานวัดและประเมินผล (SmartExam)', href: '/smartexam?from=smartschool' }
-        ]
+        id: 'print_center',
+        name: 'ศูนย์กลางการสั่งพิมพ์ (PDF)',
+        href: '/smartschool/print-center',
+        icon: Printer
     },
     {
         id: 'general',
@@ -96,31 +139,38 @@ const SIDEBAR_GROUPS: SidebarGroupItem[] = [
     }
 ]
 
-export default function SmartSchoolLayout({ children }: { children: React.ReactNode }) {
+function SidebarNavContent({ closeMobile }: { closeMobile?: () => void }) {
     const pathname = usePathname()
-    const router = useRouter()
-    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+    const searchParams = useSearchParams()
+    const currentGroupParam = (searchParams?.get('group') || '').toUpperCase()
+
     const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({
         planning: true,
+        procurement: true,
         academic: true
     })
 
-    const supabase = createBrowserClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-    )
-
-    // เปิด Accordion อัตโนมัติเมื่อเข้าหน้าในกลุ่มงานนั้น
+    // เปิด Accordion อัตโนมัติตามเส้นทางที่กำลังเปิดใช้งาน
     useEffect(() => {
         if (!pathname) return
-        if (pathname.startsWith('/smartschool/planning')) {
-            setOpenAccordions(prev => ({ ...prev, planning: true }))
-        } else if (pathname.startsWith('/smartschool/procurement') || pathname.startsWith('/smartschool/print-center')) {
+        if (pathname.startsWith('/smartschool/settings') || pathname.startsWith('/smartschool/users')) {
+            setOpenAccordions(prev => ({ ...prev, settings: true }))
+        } else if (pathname.startsWith('/smartschool/hr')) {
+            setOpenAccordions(prev => ({ ...prev, hr: true }))
+        } else if (
+            pathname.startsWith('/smartschool/procurement') ||
+            pathname.startsWith('/smartschool/inventory') ||
+            /^\/smartschool\/planning\/requests\/[^/]+\/procurement(\/|$)/.test(pathname)
+        ) {
             setOpenAccordions(prev => ({ ...prev, procurement: true }))
-        } else if (pathname.startsWith('/smartschool/finance')) {
-            setOpenAccordions(prev => ({ ...prev, finance: true }))
+        } else if (pathname.startsWith('/smartschool/planning')) {
+            setOpenAccordions(prev => ({ ...prev, planning: true }))
         } else if (pathname.startsWith('/smartschool/academic')) {
             setOpenAccordions(prev => ({ ...prev, academic: true }))
+        } else if (pathname.startsWith('/smartschool/travel') || pathname.startsWith('/smartschool/loans')) {
+            setOpenAccordions(prev => ({ ...prev, travel_loans: true }))
+        } else if (pathname.startsWith('/smartschool/finance')) {
+            setOpenAccordions(prev => ({ ...prev, finance: true }))
         }
     }, [pathname])
 
@@ -128,24 +178,51 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
         setOpenAccordions(prev => ({ ...prev, [id]: !prev[id] }))
     }
 
-    const handleLogout = async () => {
-        await supabase.auth.signOut()
-        router.push('/')
-        router.refresh()
-    }
-
     const isRouteMatch = (href: string) => {
-        if (
-            href === '/smartschool' ||
-            href === '/smartschool/planning' ||
-            href === '/smartschool/academic'
-        ) {
-            return pathname === href
+        if (!pathname) return false
+
+        const [targetPath, targetQuery] = href.split('?')
+
+        // กรณีลิงก์มี ?group=... (หน้าจัดซื้อจัดจ้าง)
+        if (targetPath === '/smartschool/procurement') {
+            if (targetQuery) {
+                const targetGroup = new URLSearchParams(targetQuery).get('group')?.toUpperCase() || ''
+                if (pathname === '/smartschool/procurement' && currentGroupParam === targetGroup) return true
+                if (targetGroup === 'NORMAL' && /\/procurement\/normal(\/|$)/.test(pathname)) return true
+                if (targetGroup === 'WOR119' && /\/procurement\/wor119(\/|$)/.test(pathname)) return true
+                return false
+            }
+            return pathname === '/smartschool/procurement' && (!currentGroupParam || currentGroupParam === 'ALL')
         }
-        return pathname === href || pathname?.startsWith(`${href}/`)
+
+        // กรณี /smartschool/procurement/wor804 รวมหน้าแก้ไขคำขอ wor804 ด้วย
+        if (targetPath === '/smartschool/procurement/wor804') {
+            return (
+                pathname === targetPath ||
+                pathname.startsWith(`${targetPath}/`) ||
+                /\/procurement\/wor804(\/|$)/.test(pathname)
+            )
+        }
+
+        // กรณีเส้นทางแม่ที่ต้องตรงเป๊ะ ไม่ให้ไฮไลต์ซ้อนกับหน้าย่อย
+        if (
+            targetPath === '/smartschool' ||
+            targetPath === '/smartschool/settings' ||
+            targetPath === '/smartschool/hr' ||
+            targetPath === '/smartschool/planning' ||
+            targetPath === '/smartschool/academic' ||
+            targetPath === '/smartschool/travel' ||
+            targetPath === '/smartschool/loans' ||
+            targetPath === '/smartschool/finance/daily-report' ||
+            targetPath === '/smartexam'
+        ) {
+            return pathname === targetPath
+        }
+
+        return pathname === targetPath || pathname.startsWith(`${targetPath}/`)
     }
 
-    const renderNavContent = (closeMobile?: () => void) => (
+    return (
         <div className="space-y-1.5">
             {/* แดชบอร์ดรวมระบบ */}
             <Link
@@ -258,12 +335,35 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
             })}
         </div>
     )
+}
+
+export default function SmartSchoolLayout({ children }: { children: React.ReactNode }) {
+    const router = useRouter()
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+
+    const supabase = useMemo(
+        () =>
+            createBrowserClient(
+                process.env.NEXT_PUBLIC_SUPABASE_URL!,
+                process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+            ),
+        []
+    )
+
+    const handleLogout = async () => {
+        await supabase.auth.signOut()
+        router.push('/')
+        router.refresh()
+    }
+
+    const navFallback = (
+        <div className="px-3.5 py-4 text-xs text-teal-300/80">กำลังโหลดเมนูนำทาง...</div>
+    )
 
     return (
         <div className="flex h-screen bg-[#0B1325] text-white font-sans overflow-hidden">
             {/* Sidebar (Desktop) */}
             <aside className="hidden md:flex flex-col w-72 bg-[#111A2E] border-r border-gray-800 shrink-0">
-                {/* โลโก้แนวนอนขนาดพอเหมาะ + คำบรรยายระบบ */}
                 <div className="px-5 py-4 border-b border-gray-800 flex flex-col items-center">
                     <Link href="/smartschool" className="relative w-52 h-12 block">
                         <Image
@@ -280,7 +380,9 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
                 </div>
 
                 <nav className="flex-1 p-3.5 overflow-y-auto">
-                    {renderNavContent()}
+                    <Suspense fallback={navFallback}>
+                        <SidebarNavContent />
+                    </Suspense>
                 </nav>
 
                 <div className="p-3.5 border-t border-gray-800">
@@ -316,7 +418,9 @@ export default function SmartSchoolLayout({ children }: { children: React.ReactN
                         <p className="text-[11px] text-teal-300 font-medium mb-3 px-2">
                             ระบบบริหารสถานศึกษาอัจฉริยะ
                         </p>
-                        {renderNavContent(() => setIsMobileMenuOpen(false))}
+                        <Suspense fallback={navFallback}>
+                            <SidebarNavContent closeMobile={() => setIsMobileMenuOpen(false)} />
+                        </Suspense>
                     </div>
 
                     <button

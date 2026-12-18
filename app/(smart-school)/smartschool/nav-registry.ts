@@ -8,12 +8,13 @@ export type PermissionKey =
     | 'admin.users'         // สร้างบัญชีครู และกำหนดสิทธิ์ผู้ใช้งาน
     | 'planning.create'     // ครูทั่วไป: ขออนุญาตดำเนินโครงการ / ติดตามโครงการ
     | 'planning.manage'     // งานแผนงาน: นำเข้าโครงการ-กิจกรรม และบริหารแผนทั้งโรงเรียน
-    | 'procurement.manage'  // งานพัสดุ: ขอซื้อขอจ้าง, 6 เอกสาร, ว 119, ราคากลาง, นำเข้ารายการพัสดุ
+    | 'procurement.manage'  // งานพัสดุ: ปกติ 6 เอกสาร, ว 119, ว 804, ราคากลาง, นำเข้ารายการพัสดุ
     | 'inventory.manage'    // ควบคุมพัสดุ: บัญชีวัสดุ และทะเบียนคุมทรัพย์สิน/ครุภัณฑ์
     | 'travel.use'          // ครูทั่วไป: ขอไปราชการ, แบบ 8708 / บก.111, ยืมเงินเดินทาง
     | 'loans.manage'        // งานคุมเงินยืม: ทะเบียนคุมเงินยืม และสร้าง/พิมพ์ด้านหลังสัญญายืม
     | 'finance.operate'     // งานการเงิน: รับ-จ่าย, รายงานประจำวัน, สมุดเงินสด, ทะเบียนคุม, ภาษี, นำส่ง
     | 'finance.settings'    // ตั้งค่าการเงิน: บัญชีเงินฝาก, ประเภทเงิน, ยอดยกมาตั้งต้น
+    | 'academic.use'        // งานวิชาการ: ทะเบียนนักเรียน/ใบรายชื่อ A4, สื่อ, SmartExam, ปพ.5 ครบชุด
     | 'hr.manage'           // งานบุคคล: แดชบอร์ดบุคลากร และนำเข้าบุคลากร
     | 'print_center.use'    // ศูนย์กลางการสั่งพิมพ์ (PDF / Print Out)
 
@@ -22,11 +23,11 @@ export type NavGroupId =
     | 'procurement'
     | 'travel_loans'
     | 'finance'
+    | 'academic'
     | 'hr'
     | 'tools'
     | 'admin'
     | 'general'
-    | 'academic'
     | 'broadcasting'
 
 export type RolePresetCode =
@@ -74,6 +75,8 @@ export interface NavPageItem {
     permission: PermissionKey
     /** แสดงในแถบทางลัดด้านบนหน้าหลัก */
     isQuickAction?: boolean
+    /** ลำดับการแสดงปุ่มลัดด่วน (น้อยขึ้นก่อน) */
+    quickActionOrder?: number
     /** true = เป็นงานปลายทางที่มี [id] ซึ่งต้องเข้าไปเลือกโครงการ/ใบคำขอจากหน้าทะเบียนนี้ก่อน */
     requiresItemSelection?: boolean
     /** ระบุชื่อเอกสารย่อยที่อยู่ภายใน (แสดงเป็นคำแนะนำใต้ผลค้นหา) */
@@ -94,29 +97,39 @@ export interface PermissionMeta {
     description: string
 }
 
+export interface WorkflowGuideStep {
+    step: string
+    title: string
+    description: string
+    ctaLabel: string
+    href: string
+    permission?: PermissionKey
+}
+
 // ============================================================================
 // 1. คำอธิบายสิทธิ์ทั้งหมด (ใช้สร้างตารางติ๊กสิทธิ์ในหน้า /smartschool/users)
 // ============================================================================
 
 export const ALL_PERMISSIONS: PermissionMeta[] = [
     { key: 'planning.create', groupLabel: 'แผนงาน', label: 'ขออนุญาตโครงการ / ติดตามงาน', description: 'สร้างบันทึกขออนุญาตโครงการ ประมาณการค่าใช้จ่าย และติดตามสถานะ' },
-    { key: 'planning.manage', groupLabel: 'แผนงาน', label: 'บริหารแผนและนำเข้าโครงการ', description: 'นำเข้าแผนปฏิบัติการ โครงการ-กิจกรรม และกำกับดูแลทั้งโรงเรียน' },
-    { key: 'procurement.manage', groupLabel: 'พัสดุ', label: 'จัดซื้อจัดจ้าง / ว 119 / ราคากลาง', description: 'ทำรายงานขอซื้อขอจ้าง, 6 เอกสาร, ตรวจรับ, ว 119, ก่อสร้าง และนำเข้าคลังพัสดุ' },
+    { key: 'planning.manage', groupLabel: 'แผนงาน', label: 'บริหารแผนและนำเข้าโครงการ', description: 'นำเข้าแผนปฏิบัติการ โครงการ-กิจกรรม เสนอโครงการใหม่ และกำกับดูแลทั้งโรงเรียน' },
+    { key: 'procurement.manage', groupLabel: 'พัสดุ', label: 'จัดซื้อจัดจ้าง (ปกติ / ว 119 / ว 804 / ราคากลาง)', description: 'ทำรายงานขอซื้อขอจ้างปกติ 6 เอกสาร, ชุด ว 119, ว 804, ตรวจรับ, ก่อสร้าง และนำเข้าคลังพัสดุ' },
     { key: 'inventory.manage', groupLabel: 'พัสดุ', label: 'บัญชีวัสดุและทะเบียนทรัพย์สิน', description: 'จัดการบัญชีวัสดุ รับ-จ่าย-คงเหลือ ทะเบียนครุภัณฑ์ และป้ายรหัส' },
     { key: 'travel.use', groupLabel: 'ไปราชการและเงินยืม', label: 'ขอไปราชการและเบิกแบบ 8708', description: 'สร้างบันทึกขอไปราชการ สัญญายืมเงิน และทำรายงานขอเบิก 8708 / บก.111' },
     { key: 'loans.manage', groupLabel: 'ไปราชการและเงินยืม', label: 'ทะเบียนคุมเงินยืม', description: 'ดูทะเบียนคุมเงินยืม สร้างสัญญายืม และพิมพ์ด้านหลังสัญญายืม' },
     { key: 'finance.operate', groupLabel: 'การเงินและบัญชี', label: 'ปฏิบัติงานการเงินและรายงานบัญชี', description: 'บันทึกรับ-จ่าย, รายงานประจำวัน, สมุดเงินสด, ทะเบียนคุม, ภาษี, นำส่ง และขอจ่าย' },
     { key: 'finance.settings', groupLabel: 'การเงินและบัญชี', label: 'ตั้งค่าบัญชี ประเภทเงิน และยอดยกมา', description: 'ตั้งค่าบัญชีเงินฝาก จับคู่รหัส ตั้งค่าประเภทเงิน และกรอกยอดยกมาตั้งต้น' },
+    { key: 'academic.use', groupLabel: 'วิชาการ & ปพ.5', label: 'งานวิชาการ ใบรายชื่อ และสมุด ปพ.5', description: 'จัดการและพิมพ์ใบรายชื่อนักเรียน A4, สื่อการสอน, SmartExam, ปพ.5 ส่วนที่ 1/2, บันทึกเวลาเรียน 20 สัปดาห์ และหน้าปก' },
     { key: 'hr.manage', groupLabel: 'งานบุคคล', label: 'จัดการข้อมูลบุคลากร (HR)', description: 'เพิ่ม แก้ไข ลบ และนำเข้าข้อมูลครูและบุคลากร' },
     { key: 'print_center.use', groupLabel: 'เครื่องมือกลาง', label: 'ศูนย์กลางการสั่งพิมพ์ (Print Center)', description: 'เลือกชุดเอกสารและสั่งพิมพ์ PDF / กระดาษในคลิกเดียว' },
-    { key: 'admin.settings', groupLabel: 'ผู้ดูแลระบบโรงเรียน', label: 'ตั้งค่าโรงเรียนและโครงสร้างบริหาร', description: 'ตั้งค่าข้อมูลสถานศึกษา และนำเข้า/แก้ไขโครงสร้างกลุ่มบริหารและงานย่อย' },
+    { key: 'admin.settings', groupLabel: 'ผู้ดูแลระบบโรงเรียน', label: 'ตั้งค่าโรงเรียนและโครงสร้างบริหาร', description: 'ตั้งค่าข้อมูลสถานศึกษา โลโก้ และนำเข้า/แก้ไขโครงสร้างกลุ่มบริหารและงานย่อย' },
     { key: 'admin.users', groupLabel: 'ผู้ดูแลระบบโรงเรียน', label: 'จัดการบัญชีผู้ใช้และกำหนดสิทธิ์', description: 'สร้างบัญชีครู กำหนดบทบาท และปรับสิทธิ์เข้าถึงรายบุคคล' }
 ]
 
 export const ALL_PERMISSION_KEYS: PermissionKey[] = ALL_PERMISSIONS.map(p => p.key)
 
 // ============================================================================
-// 2. ชุดบทบาทสำเร็จรูป (Role Presets) — รองรับให้แอดมินเลือก 1 คลิกแล้วปรับเพิ่มรายคนได้
+// 2. ชุดบทบาทสำเร็จรูป (Role Presets)
 // ============================================================================
 
 export const ROLE_PRESETS: Record<RolePresetCode, RolePresetMeta> = {
@@ -129,7 +142,7 @@ export const ROLE_PRESETS: Record<RolePresetCode, RolePresetMeta> = {
     DIRECTOR: {
         code: 'DIRECTOR',
         label: 'ผู้อำนวยการ / ผู้บริหาร',
-        description: 'ติดตามโครงการ การเงิน พัสดุ บุคลากร รายงาน และศูนย์กลางการสั่งพิมพ์ทุกส่วน',
+        description: 'ติดตามโครงการ การเงิน พัสดุ วิชาการ/ปพ.5 บุคลากร รายงาน และศูนย์กลางการสั่งพิมพ์',
         permissions: [
             'planning.create',
             'planning.manage',
@@ -138,6 +151,7 @@ export const ROLE_PRESETS: Record<RolePresetCode, RolePresetMeta> = {
             'travel.use',
             'loans.manage',
             'finance.operate',
+            'academic.use',
             'hr.manage',
             'print_center.use'
         ]
@@ -145,19 +159,19 @@ export const ROLE_PRESETS: Record<RolePresetCode, RolePresetMeta> = {
     TEACHER: {
         code: 'TEACHER',
         label: 'ครู / ผู้รับผิดชอบกิจกรรม',
-        description: 'ขออนุญาตโครงการ ติดตามงานของตน ขอไปราชการ/แบบ 8708 และศูนย์การพิมพ์',
-        permissions: ['planning.create', 'travel.use', 'print_center.use']
+        description: 'ขออนุญาตโครงการ ติดตามงาน ปพ.5 บันทึกเวลาเรียน ใบรายชื่อนักเรียน ขอไปราชการ/แบบ 8708 และศูนย์การพิมพ์',
+        permissions: ['planning.create', 'travel.use', 'academic.use', 'print_center.use']
     },
     PLAN_OFFICER: {
         code: 'PLAN_OFFICER',
         label: 'เจ้าหน้าที่งานแผนงาน',
-        description: 'นำเข้าและบริหารแผนปฏิบัติการ โครงการ-กิจกรรม และติดตามงบประมาณ',
-        permissions: ['planning.create', 'planning.manage', 'travel.use', 'print_center.use']
+        description: 'นำเข้าและบริหารแผนปฏิบัติการ โครงการ-กิจกรรม ติดตามงบประมาณ และดูรายชื่อนักเรียน',
+        permissions: ['planning.create', 'planning.manage', 'travel.use', 'academic.use', 'print_center.use']
     },
     PROCUREMENT_OFFICER: {
         code: 'PROCUREMENT_OFFICER',
         label: 'เจ้าหน้าที่พัสดุ / หัวหน้าเจ้าหน้าที่',
-        description: 'จัดซื้อจัดจ้าง 6 เอกสาร ว 119 ราคากลาง บัญชีวัสดุ และทะเบียนครุภัณฑ์',
+        description: 'จัดซื้อจัดจ้างปกติ 6 เอกสาร ว 119 ว 804 ราคากลาง บัญชีวัสดุ และทะเบียนครุภัณฑ์',
         permissions: ['planning.create', 'procurement.manage', 'inventory.manage', 'travel.use', 'print_center.use']
     },
     FINANCE_OFFICER: {
@@ -183,21 +197,31 @@ export const NAV_GROUPS: NavGroupMeta[] = [
         id: 'planning',
         title: 'ระบบบริหารงานแผนงานและโครงการ',
         enTitle: 'School E-Planning System',
-        description: 'นำเข้าโครงการ-กิจกรรม, ขออนุญาตดำเนินโครงการ, ประมาณการค่าใช้จ่าย และติดตามแผนงาน',
+        description: 'ภาพรวมงานแผนงาน, จำนวนนักเรียน, ประมาณการรายรับ, เสนอโครงการ, ขออนุญาตดำเนินโครงการ และติดตามแผน',
         iconName: 'FileText',
         accentColor: 'emerald',
-        defaultHref: '/smartschool/planning/tracking',
+        defaultHref: '/smartschool/planning',
         order: 1
     },
     {
         id: 'procurement',
-        title: 'ระบบบริหารงานพัสดุและทรัพย์สิน',
+        title: 'ระบบบริหารงานพัสดุและจัดซื้อจัดจ้าง',
         enTitle: 'E-Procurement & Asset Control',
-        description: 'จัดซื้อจัดจ้าง 6 เอกสาร, ชุด ว 119, ราคากลางงานก่อสร้าง, บัญชีวัสดุ และทะเบียนครุภัณฑ์',
+        description: 'จัดซื้อจัดจ้างปกติ (6 เอกสาร), ชุด ว 119, จัดซื้อเร่งด่วน ว 804, ราคากลางงานก่อสร้าง, บัญชีวัสดุ และทะเบียนครุภัณฑ์',
         iconName: 'ShoppingBag',
         accentColor: 'teal',
-        defaultHref: '/smartschool/inventory',
+        defaultHref: '/smartschool/procurement',
         order: 2
+    },
+    {
+        id: 'academic',
+        title: 'ระบบบริหารวิชาการและสมุด ปพ.5',
+        enTitle: 'School E-Academic & PP.5 System',
+        description: 'ทะเบียนและพิมพ์ใบรายชื่อนักเรียน A4, ปพ.5 ส่วนที่ 1–2, บันทึกเวลาเรียน 20 สัปดาห์, หน้าปก ปพ.5, ทะเบียนสื่อ และ SmartExam',
+        iconName: 'BookOpen',
+        accentColor: 'cyan',
+        defaultHref: '/smartschool/academic',
+        order: 3
     },
     {
         id: 'travel_loans',
@@ -205,9 +229,9 @@ export const NAV_GROUPS: NavGroupMeta[] = [
         enTitle: 'Official Travel & Loan Control',
         description: 'ขออนุมัติเดินทางไปราชการ, แบบ 8708 / บก.111, สัญญายืมเงิน และทะเบียนคุมเงินยืม',
         iconName: 'Plane',
-        accentColor: 'cyan',
+        accentColor: 'sky',
         defaultHref: '/smartschool/travel',
-        order: 3
+        order: 4
     },
     {
         id: 'finance',
@@ -217,7 +241,7 @@ export const NAV_GROUPS: NavGroupMeta[] = [
         iconName: 'DollarSign',
         accentColor: 'amber',
         defaultHref: '/smartschool/finance/daily-report',
-        order: 4
+        order: 5
     },
     {
         id: 'hr',
@@ -227,7 +251,7 @@ export const NAV_GROUPS: NavGroupMeta[] = [
         iconName: 'Users',
         accentColor: 'sky',
         defaultHref: '/smartschool/hr',
-        order: 5
+        order: 6
     },
     {
         id: 'tools',
@@ -237,19 +261,18 @@ export const NAV_GROUPS: NavGroupMeta[] = [
         iconName: 'Printer',
         accentColor: 'blue',
         defaultHref: '/smartschool/print-center',
-        order: 6
+        order: 7
     },
     {
         id: 'admin',
         title: 'ตั้งค่าสถานศึกษาและผู้ใช้งาน',
         enTitle: 'School Settings & Access Control',
-        description: 'ตั้งค่าข้อมูลโรงเรียน โครงสร้างกลุ่มบริหาร-งานย่อย สร้างบัญชีครู และกำหนดสิทธิ์การเข้าถึง',
+        description: 'ตั้งค่าข้อมูลโรงเรียน โลโก้ โครงสร้างกลุ่มบริหาร-งานย่อย สร้างบัญชีครู และกำหนดสิทธิ์การเข้าถึง',
         iconName: 'Settings',
         accentColor: 'teal',
         defaultHref: '/smartschool/settings',
-        order: 7
+        order: 8
     },
-    // กลุ่มระบบเพิ่มเติมในแผนพัฒนา (แสดงป้าย "กำลังพัฒนา" หรือเลือกซ่อนได้)
     {
         id: 'general',
         title: 'ระบบบริหารงานทั่วไป',
@@ -257,16 +280,6 @@ export const NAV_GROUPS: NavGroupMeta[] = [
         description: 'งานสารบรรณ (E-Correspondence), ดูแลช่วยเหลือนักเรียน, อาคารสถานที่และยานพาหนะ',
         iconName: 'Briefcase',
         accentColor: 'cyan',
-        comingSoon: true,
-        order: 8
-    },
-    {
-        id: 'academic',
-        title: 'ระบบบริหารวิชาการ',
-        enTitle: 'School E-Academic System',
-        description: 'หลักสูตรสถานศึกษา, ตารางเรียนตารางสอน, บันทึกคะแนน และการวัดประเมินผล',
-        iconName: 'BookOpen',
-        accentColor: 'sky',
         comingSoon: true,
         order: 9
     },
@@ -283,13 +296,24 @@ export const NAV_GROUPS: NavGroupMeta[] = [
 ]
 
 // ============================================================================
-// 4. ทะเบียนหน้าเว็บจริงทั้งหมดในระบบ (ครบทั้ง 40+ เส้นทางพร้อมคำค้นภาษาไทย)
+// 4. ทะเบียนหน้าเว็บจริงทั้งหมดในระบบ (ครบทุกเส้นทาง + คำค้นภาษาไทย)
 // ============================================================================
 
 export const NAV_PAGES: NavPageItem[] = [
     // ------------------------------------------------------------------------
     // กลุ่ม 1: งานแผนงานและโครงการ (planning)
     // ------------------------------------------------------------------------
+    {
+        id: 'planning-overview',
+        groupId: 'planning',
+        subGroup: 'วางแผนและงบประมาณประจำปี',
+        title: 'ภาพรวมงานแผนงานและงบประมาณ',
+        shortTitle: 'ภาพรวมงานแผนงาน',
+        description: 'แดชบอร์ดสรุปงบประมาณ โครงการ แหล่งเงิน และความก้าวหน้าแผนปฏิบัติการประจำปี',
+        href: '/smartschool/planning',
+        keywords: ['ภาพรวมแผนงาน', 'แดชบอร์ดแผนงาน', 'แผนงาน', 'งบประมาณ', 'planning'],
+        permission: 'planning.create'
+    },
     {
         id: 'planning-students',
         groupId: 'planning',
@@ -299,8 +323,7 @@ export const NAV_PAGES: NavPageItem[] = [
         description: 'กำหนดยอดนักเรียนทุกระดับชั้น (อนุบาล–ม.ปลาย / อาชีวะ / สกร.) เพื่อคำนวณงบประมาณรายรับ',
         href: '/smartschool/planning/students',
         keywords: ['นักเรียน', 'จำนวนนักเรียน', 'รายหัว', 'ระดับชั้น', 'อนุบาล', 'ประถม', 'มัธยม', 'สกร', 'อาชีวะ'],
-        permission: 'planning.create',
-        isQuickAction: false
+        permission: 'planning.create'
     },
     {
         id: 'planning-revenue',
@@ -310,9 +333,10 @@ export const NAV_PAGES: NavPageItem[] = [
         shortTitle: 'ประมาณการรายรับ',
         description: 'คำนวณเงินอุดหนุนทั่วไปและเงินรายได้สถานศึกษาตามจำนวนนักเรียน เพื่อวางกรอบจัดสรรโครงการ',
         href: '/smartschool/planning/revenue',
-        keywords: ['ประมาณการรายรับ', 'รายรับ', 'อุดหนุนรายหัว', 'เงินรายได้สถานศึกษา', 'วงเงินงบประมาณ', 'ศธ 2554'],
+        keywords: ['ประมาณการรายรับ', 'รายรับ', 'อุดหนุนรายหัว', 'เงินรายได้สถานศึกษา', 'วงเงินงบประมาณ'],
         permission: 'planning.create',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 16
     },
     {
         id: 'planning-request-new',
@@ -320,11 +344,12 @@ export const NAV_PAGES: NavPageItem[] = [
         subGroup: 'เสนอขออนุญาตดำเนินโครงการ',
         title: 'ขออนุญาตดำเนินโครงการและประมาณการค่าใช้จ่าย',
         shortTitle: 'ขออนุญาตโครงการใหม่',
-        description: 'เลือกรูปแบบบันทึกข้อความขออนุญาตดำเนินโครงการ และจัดทำรายการพัสดุจากคลังรายการ',
+        description: 'สร้างบันทึกข้อความขออนุญาตดำเนินโครงการ ระบุรายการพัสดุ/ค่าใช้จ่ายอื่น และแท็กวิธีจัดซื้อ (ปกติ / ว 119 / ว 804)',
         href: '/smartschool/planning/requests/new',
         keywords: ['ขออนุญาต', 'ดำเนินโครงการ', 'ขออนุมัติงบ', 'บันทึกข้อความ', 'ประมาณการค่าใช้จ่าย', 'สร้างคำขอ', 'แผนงาน'],
         permission: 'planning.create',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 1
     },
     {
         id: 'planning-tracking',
@@ -337,8 +362,20 @@ export const NAV_PAGES: NavPageItem[] = [
         keywords: ['ติดตามแผน', 'ติดตามโครงการ', 'สถานะโครงการ', 'ทะเบียนคำขอ', 'พิมพ์บันทึกขออนุญาต', 'REQ'],
         permission: 'planning.create',
         isQuickAction: true,
+        quickActionOrder: 10,
         requiresItemSelection: true,
         selectionHint: 'คลิกเลือกโครงการเพื่อเปิดบันทึกขออนุญาต หรือเข้าสู่ขั้นตอนจัดซื้อจัดจ้าง'
+    },
+    {
+        id: 'planning-projects-new',
+        groupId: 'planning',
+        subGroup: 'ตั้งค่าแผนปฏิบัติการประจำปี',
+        title: 'เสนอโครงการใหม่เข้าแผนปฏิบัติการ',
+        shortTitle: 'เสนอโครงการใหม่',
+        description: 'เพิ่มโครงการและกิจกรรมใหม่เข้าสู่แผนปฏิบัติการประจำปีงบประมาณของสถานศึกษา',
+        href: '/smartschool/planning/projects/new',
+        keywords: ['เสนอโครงการ', 'โครงการใหม่', 'สร้างโครงการ', 'เพิ่มโครงการ', 'แผนปฏิบัติการ'],
+        permission: 'planning.manage'
     },
     {
         id: 'planning-projects-import',
@@ -353,26 +390,68 @@ export const NAV_PAGES: NavPageItem[] = [
     },
 
     // ------------------------------------------------------------------------
-    // กลุ่ม 2: งานพัสดุและควบคุมทรัพย์สิน (procurement)
+    // กลุ่ม 2: งานพัสดุและจัดซื้อจัดจ้าง (procurement)
     // ------------------------------------------------------------------------
     {
         id: 'procurement-workflow-hub',
         groupId: 'procurement',
         subGroup: 'จัดซื้อจัดจ้างตามโครงการ',
-        title: 'จัดซื้อจัดจ้าง (รายงานขอซื้อ / 6 เอกสาร / ตรวจรับ / ว 119)',
-        shortTitle: 'จัดซื้อจัดจ้าง & ว 119',
-        description: 'เลือกโครงการเพื่อตั้งค่ารายงานขอซื้อขอจ้าง, คำสั่งกรรมการ, ใบเสนอราคา, PO, ตรวจรับ, ใบเบิก และ ว 119',
-        // ตัวอย่างจุดที่แก้ไขใน nav-registry.ts
+        title: 'ศูนย์รวมคิวจัดซื้อจัดจ้าง (ทุกวิธี)',
+        shortTitle: 'ศูนย์รวมคิวจัดซื้อจัดจ้าง',
+        description: 'ดูรายการคำขอทั้งหมดแยกตามแท็ก (จัดซื้อจัดจ้างปกติ / ว 119 / ว 804) กรองสถานะ และเปิดเอกสารต่อ',
         href: '/smartschool/procurement',
+        keywords: ['ศูนย์พัสดุ', 'คิวจัดซื้อ', 'พัสดุ', 'จัดซื้อจัดจ้าง', 'รวมคิว', 'procurement'],
+        permission: 'procurement.manage',
+        requiresItemSelection: true,
+        selectionHint: 'เลือกคำขอจากคิวเพื่อเปิดหน้าจัดทำเอกสารตามวิธีจัดซื้อจัดจ้างที่ระบุไว้'
+    },
+    {
+        id: 'procurement-normal',
+        groupId: 'procurement',
+        subGroup: 'จัดซื้อจัดจ้างตามโครงการ',
+        title: 'จัดซื้อจัดจ้างปกติ (ชุด 6 เอกสารวิธีเฉพาะเจาะจง)',
+        shortTitle: 'จัดซื้อจัดจ้างปกติ',
+        description: 'คัดกรองเฉพาะคำขอแท็ก NORMAL เพื่อตั้งค่าและพิมพ์ชุดเอกสาร 6 ฉบับ (รายงานขอซื้อ, ใบเสนอราคา, ผลพิจารณา, ประกาศผู้ชนะ, PO, ตรวจรับ)',
+        href: '/smartschool/procurement?group=NORMAL',
         keywords: [
-            'พัสดุ', 'จัดซื้อจัดจ้าง', 'รายงานขอซื้อ', 'รายงานขอจ้าง', 'คำสั่งกรรมการ',
-            'ใบเสนอราคา', '6 เอกสาร', 'dossier', 'PO', 'ใบสั่งซื้อ', 'ใบสั่งจ้าง',
-            'ตรวจรับ', 'ใบตรวจรับ', 'ใบเบิกพัสดุ', 'ว 119', 'ว119', 'wor119', 'ใบสำคัญรับเงิน'
+            'จัดซื้อจัดจ้างปกติ', 'ซื้อจ้างปกติ', 'ปกติ', 'NORMAL', '6 เอกสาร', 'เฉพาะเจาะจง',
+            'รายงานขอซื้อ', 'รายงานขอจ้าง', 'ใบเสนอราคา', 'ประกาศผู้ชนะ', 'ใบสั่งซื้อ', 'ใบสั่งจ้าง', 'PO', 'ใบตรวจรับ'
         ],
         permission: 'procurement.manage',
         isQuickAction: true,
+        quickActionOrder: 2,
         requiresItemSelection: true,
-        selectionHint: 'เลือกโครงการที่ได้รับอนุมัติแล้ว เพื่อเข้าหน้าตั้งค่าพัสดุ / Execution / Dossier / ว 119'
+        selectionHint: 'เลือกคำขอแท็ก NORMAL จากคิว เพื่อเปิดหน้า /planning/requests/[id]/procurement/normal'
+    },
+    {
+        id: 'procurement-wor119',
+        groupId: 'procurement',
+        subGroup: 'จัดซื้อจัดจ้างตามโครงการ',
+        title: 'จัดซื้อจัดจ้างตาม ว 119 (รายงานขอความเห็นชอบ & ใบเสร็จ)',
+        shortTitle: 'จัดซื้อจัดจ้าง ว 119',
+        description: 'คัดกรองคำขอแท็ก WOR119 เพื่อตั้งค่ารายงานขอความเห็นชอบและใบสำคัญรับเงิน/ใบเสร็จรับเงิน ว 119',
+        href: '/smartschool/procurement?group=WOR119',
+        keywords: ['ว 119', 'ว119', 'WOR119', 'รายงานขอความเห็นชอบ', 'ใบเสร็จ', 'ใบสำคัญรับเงิน', 'จัดซื้อ ว119'],
+        permission: 'procurement.manage',
+        isQuickAction: true,
+        quickActionOrder: 3,
+        requiresItemSelection: true,
+        selectionHint: 'เลือกคำขอแท็ก WOR119 จากคิว เพื่อเปิดหน้า /planning/requests/[id]/procurement/wor119'
+    },
+    {
+        id: 'procurement-wor804',
+        groupId: 'procurement',
+        subGroup: 'จัดซื้อจัดจ้างตามโครงการ',
+        title: 'จัดซื้อเร่งด่วนตาม ว 804 (ไม่เกิน 50,000 บาท)',
+        shortTitle: 'จัดซื้อ ว 804',
+        description: 'คัดกรองคำขอแท็ก WOR804 (ซื้ออย่างเดียว ≤ 50,000 บ.) ตั้งค่ารายงานขอซื้อ สัญญายืมเงิน ว 257 และสรุปผลภายใน 5 วันทำการ',
+        href: '/smartschool/procurement/wor804',
+        keywords: ['ว 804', 'ว804', 'WOR804', '50000', '50,000', 'ว 257', 'ยืมเงินซื้อของ', 'จัดซื้อเร่งด่วน'],
+        permission: 'procurement.manage',
+        isQuickAction: true,
+        quickActionOrder: 4,
+        requiresItemSelection: true,
+        selectionHint: 'เลือกคำขอแท็ก WOR804 เพื่อเปิดหน้า /planning/requests/[id]/procurement/wor804'
     },
     {
         id: 'procurement-construction-new',
@@ -406,11 +485,114 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/inventory',
         keywords: ['ทะเบียนทรัพย์สิน', 'ครุภัณฑ์', 'วัสดุคงทน', 'บัญชีวัสดุ', 'สต็อก', 'รับจ่ายวัสดุ', 'ป้ายรหัส', 'inventory'],
         permission: 'inventory.manage',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 14
     },
 
     // ------------------------------------------------------------------------
-    // กลุ่ม 3: เดินทางไปราชการและทะเบียนคุมเงินยืม (travel_loans)
+    // กลุ่ม 3: งานบริหารวิชาการและสมุด ปพ.5 (academic)
+    // ------------------------------------------------------------------------
+    {
+        id: 'academic-overview',
+        groupId: 'academic',
+        subGroup: 'ทะเบียนนักเรียนและสื่อการสอน',
+        title: 'ภาพรวมงานบริหารวิชาการ',
+        shortTitle: 'ภาพรวมงานวิชาการ',
+        description: 'ศูนย์กลางงานบริหารวิชาการ ทะเบียนนักเรียน สื่อการสอน การวัดผล และสมุด ปพ.5',
+        href: '/smartschool/academic',
+        keywords: ['วิชาการ', 'ภาพรวมวิชาการ', 'academic'],
+        permission: 'academic.use'
+    },
+    {
+        id: 'academic-students',
+        groupId: 'academic',
+        subGroup: 'ทะเบียนนักเรียนและสื่อการสอน',
+        title: 'ทะเบียนนักเรียน & พิมพ์ใบรายชื่อนักเรียน A4',
+        shortTitle: 'พิมพ์ใบรายชื่อนักเรียน',
+        description: 'จัดการรายชื่อนักเรียนรายห้อง และเข้าแท็บ PRINT เพื่อตั้งค่า/พิมพ์ใบรายชื่อนักเรียน PDF (แนวตั้ง/แนวนอน เลขไทย/อารบิก)',
+        href: '/smartschool/academic/students',
+        keywords: ['ใบรายชื่อ', 'พิมพ์ใบรายชื่อ', 'รายชื่อนักเรียน', 'ทะเบียนนักเรียน', 'A4', 'ครูที่ปรึกษา', 'PRINT', 'students'],
+        permission: 'academic.use',
+        isQuickAction: true,
+        quickActionOrder: 5
+    },
+    {
+        id: 'academic-media',
+        groupId: 'academic',
+        subGroup: 'ทะเบียนนักเรียนและสื่อการสอน',
+        title: 'ทะเบียนสื่อการเรียนการสอน',
+        shortTitle: 'ทะเบียนสื่อการสอน',
+        description: 'บันทึกและจัดการคลังสื่อการเรียนการสอนของสถานศึกษา',
+        href: '/smartschool/academic/media',
+        keywords: ['สื่อการสอน', 'ทะเบียนสื่อ', 'media'],
+        permission: 'academic.use'
+    },
+    {
+        id: 'academic-pp5-part1',
+        groupId: 'academic',
+        subGroup: 'สมุดบันทึกผลการเรียน ปพ.5 และวัดผล',
+        title: 'สมุด ปพ.5 ส่วนที่ 1 (บันทึกคะแนน & เกรด)',
+        shortTitle: 'ปพ.5 ส่วนที่ 1 (คะแนน)',
+        description: 'สร้างและบันทึกคะแนนก่อนกลางภาค กลางภาค หลังกลางภาค ปลายภาค พร้อมคำนวณเกรดและนำเข้านักเรียนจาก SmartSchool',
+        href: '/smartexam/gradebook',
+        keywords: ['ปพ.5', 'ปพ5', 'สมุด ปพ.5', 'คะแนน', 'เกรด', 'ส่วนที่ 1', 'gradebook', 'วัดผล'],
+        permission: 'academic.use',
+        isQuickAction: true,
+        quickActionOrder: 6
+    },
+    {
+        id: 'academic-pp5-part2',
+        groupId: 'academic',
+        subGroup: 'สมุดบันทึกผลการเรียน ปพ.5 และวัดผล',
+        title: 'สมุด ปพ.5 ส่วนที่ 2 (สมรรถนะ / อ่านคิดเขียน / คุณลักษณะฯ)',
+        shortTitle: 'ปพ.5 ส่วนที่ 2 (ประเมินผล)',
+        description: 'ประเมินสมรรถนะสำคัญ 5 ด้าน อ่านคิดวิเคราะห์เขียน 5 ด้าน และคุณลักษณะอันพึงประสงค์ 8 ข้อ พร้อมคำนวณฐานนิยมอัตโนมัติ',
+        href: '/smartexam/gradebook2',
+        keywords: ['ปพ.5 ส่วนที่ 2', 'สมรรถนะ', 'อ่านคิดเขียน', 'คุณลักษณะอันพึงประสงค์', 'gradebook2', 'ประเมินผล'],
+        permission: 'academic.use',
+        isQuickAction: true,
+        quickActionOrder: 9
+    },
+    {
+        id: 'academic-pp5-attendance',
+        groupId: 'academic',
+        subGroup: 'สมุดบันทึกผลการเรียน ปพ.5 และวัดผล',
+        title: 'แบบบันทึกเวลาเรียน 20 สัปดาห์ (เช็กชื่อมือถือ & เตือน <80%)',
+        shortTitle: 'บันทึกเวลาเรียน 20 สัปดาห์',
+        description: 'เช็กชื่อมาเรียน (/), ขาด (ข), ลา (ล), ป่วย (ป), กิจกรรม (ก) ผ่านมือถือด้วยคำสั่งเลขที่ แจ้งเตือนเสี่ยง มส. (<80%) และพิมพ์ A4 แนวตั้ง 2 หน้า',
+        href: '/smartexam/gradebook-attendance',
+        keywords: ['บันทึกเวลาเรียน', 'เวลาเรียน', 'เช็กชื่อ', '20 สัปดาห์', '80%', 'มส', 'ขาด', 'ลา', 'ป่วย', 'attendance'],
+        permission: 'academic.use',
+        isQuickAction: true,
+        quickActionOrder: 7
+    },
+    {
+        id: 'academic-pp5-cover',
+        groupId: 'academic',
+        subGroup: 'สมุดบันทึกผลการเรียน ปพ.5 และวัดผล',
+        title: 'หน้าปก ปพ.5 & พิมพ์หลอมรวมเล่ม PDF',
+        shortTitle: 'หน้าปก ปพ.5 & รวม PDF',
+        description: 'สร้างหน้าปก ปพ.5 ดึงโลโก้/ชื่อโรงเรียน/ครูที่ปรึกษา/ผู้ลงนามอัตโนมัติ สลับเลขไทย-อารบิก และพิมพ์รวมเล่ม PDF',
+        href: '/smartexam/gradebook-cover',
+        keywords: ['หน้าปก ปพ.5', 'ปก ปพ.5', 'ปก ปพ5', 'พิมพ์รวมเล่ม', 'cover', 'อนุมัติผลการเรียน'],
+        permission: 'academic.use',
+        isQuickAction: true,
+        quickActionOrder: 8
+    },
+    {
+        id: 'academic-smartexam',
+        groupId: 'academic',
+        subGroup: 'สมุดบันทึกผลการเรียน ปพ.5 และวัดผล',
+        title: 'งานวัดและประเมินผล & คลังข้อสอบ (SmartExam)',
+        shortTitle: 'SmartExam วัดผล',
+        description: 'เข้าสู่ระบบสร้างข้อสอบ AI จัดสอบ และเชื่อมโยงคะแนนเข้าสู่สมุด ปพ.5',
+        href: '/smartexam?from=smartschool',
+        keywords: ['ข้อสอบ', 'smartexam', 'วัดผล', 'คลังข้อสอบ', 'สอบออนไลน์'],
+        permission: 'academic.use'
+    },
+
+    // ------------------------------------------------------------------------
+    // กลุ่ม 4: เดินทางไปราชการและทะเบียนคุมเงินยืม (travel_loans)
     // ------------------------------------------------------------------------
     {
         id: 'travel-new',
@@ -422,7 +604,8 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/travel/new',
         keywords: ['ไปราชการ', 'ขอไปราชการ', 'เดินทางไปราชการ', 'เบี้ยเลี้ยง', 'ค่าพาหนะ', 'ค่าที่พัก', 'travel'],
         permission: 'travel.use',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 11
     },
     {
         id: 'travel-list',
@@ -463,9 +646,8 @@ export const NAV_PAGES: NavPageItem[] = [
     },
 
     // ------------------------------------------------------------------------
-    // กลุ่ม 4: ระบบบริหารการเงินและบัญชี (finance) — แบ่ง 4 หมวดย่อยชัดเจน
+    // กลุ่ม 5: ระบบบริหารการเงินและบัญชี (finance)
     // ------------------------------------------------------------------------
-    // 4.1 รับ–จ่ายประจำวัน
     {
         id: 'finance-transactions',
         groupId: 'finance',
@@ -476,7 +658,8 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/finance/transactions',
         keywords: ['บันทึกรายการ', 'รับจ่าย', 'รับเงิน', 'จ่ายเงิน', 'transactions', 'data entry'],
         permission: 'finance.operate',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 13
     },
     {
         id: 'finance-daily-report',
@@ -488,7 +671,8 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/finance/daily-report',
         keywords: ['รายงานเงินคงเหลือ', 'เงินคงเหลือประจำวัน', 'daily report', 'ยอดเงินประจำวัน'],
         permission: 'finance.operate',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 12
     },
     {
         id: 'finance-cashbook',
@@ -512,8 +696,6 @@ export const NAV_PAGES: NavPageItem[] = [
         keywords: ['ถอนเงิน', 'ถอนเงินธนาคาร', 'ขออนุมัติถอนเงิน', 'เช็ค', 'bank withdrawal'],
         permission: 'finance.operate'
     },
-
-    // 4.2 ทะเบียนคุมและรายงานบัญชี
     {
         id: 'finance-ledgers',
         groupId: 'finance',
@@ -582,8 +764,6 @@ export const NAV_PAGES: NavPageItem[] = [
         keywords: ['รายงานรายรับรายจ่าย', 'เงินรายได้สถานศึกษา', 'revenue report'],
         permission: 'finance.operate'
     },
-
-    // 4.3 ภาษี นำส่ง และบันทึกขอจ่ายเฉพาะด้าน
     {
         id: 'finance-withholding-tax',
         groupId: 'finance',
@@ -639,8 +819,6 @@ export const NAV_PAGES: NavPageItem[] = [
         keywords: ['ส่งคืนเงิน', 'ปัจจัยพื้นฐาน', 'ยากจน', 'เงินเหลือจ่าย', 'subsidy return'],
         permission: 'finance.operate'
     },
-
-    // 4.4 ตั้งค่าระบบการเงิน
     {
         id: 'finance-accounts',
         groupId: 'finance',
@@ -676,7 +854,7 @@ export const NAV_PAGES: NavPageItem[] = [
     },
 
     // ------------------------------------------------------------------------
-    // กลุ่ม 5: ระบบบริหารงานบุคคล (hr)
+    // กลุ่ม 6: ระบบบริหารงานบุคคล (hr)
     // ------------------------------------------------------------------------
     {
         id: 'hr-dashboard',
@@ -688,7 +866,8 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/hr',
         keywords: ['บุคลากร', 'ครู', 'รายชื่อครู', 'งานบุคคล', 'แก้ไขบุคลากร', 'hr'],
         permission: 'hr.manage',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 17
     },
     {
         id: 'hr-import',
@@ -703,7 +882,7 @@ export const NAV_PAGES: NavPageItem[] = [
     },
 
     // ------------------------------------------------------------------------
-    // กลุ่ม 6: ศูนย์กลางการสั่งพิมพ์ (tools)
+    // กลุ่ม 7: ศูนย์กลางการสั่งพิมพ์ (tools)
     // ------------------------------------------------------------------------
     {
         id: 'print-center',
@@ -715,11 +894,12 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/print-center',
         keywords: ['ศูนย์การพิมพ์', 'พิมพ์', 'PDF', 'รวมไฟล์', 'print center', 'ปริ้น', 'พิมพ์เอกสาร'],
         permission: 'print_center.use',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 15
     },
 
     // ------------------------------------------------------------------------
-    // กลุ่ม 7: ตั้งค่าสถานศึกษาและผู้ใช้งาน (admin)
+    // กลุ่ม 8: ตั้งค่าสถานศึกษาและผู้ใช้งาน (admin)
     // ------------------------------------------------------------------------
     {
         id: 'admin-school-settings',
@@ -727,9 +907,9 @@ export const NAV_PAGES: NavPageItem[] = [
         subGroup: 'ตั้งค่าข้อมูลสถานศึกษา',
         title: 'ตั้งค่าโรงเรียนครั้งแรกและข้อมูลพื้นฐาน',
         shortTitle: 'ตั้งค่าโรงเรียน',
-        description: 'กำหนดชื่อโรงเรียน สังกัด เขตพื้นที่การศึกษา ที่อยู่ ชื่อผู้บริหาร และปีการศึกษา',
+        description: 'กำหนดชื่อโรงเรียน โลโก้ สังกัด เขตพื้นที่การศึกษา ที่อยู่ ชื่อผู้บริหาร และปีการศึกษา',
         href: '/smartschool/settings',
-        keywords: ['ตั้งค่าโรงเรียน', 'ข้อมูลโรงเรียน', 'สังกัด', 'ผู้อำนวยการ', 'settings'],
+        keywords: ['ตั้งค่าโรงเรียน', 'ข้อมูลโรงเรียน', 'โลโก้', 'สังกัด', 'ผู้อำนวยการ', 'settings'],
         permission: 'admin.settings'
     },
     {
@@ -753,12 +933,52 @@ export const NAV_PAGES: NavPageItem[] = [
         href: '/smartschool/users',
         keywords: ['ผู้ใช้', 'บัญชีครู', 'กำหนดสิทธิ์', 'แอดมิน', 'permissions', 'roles', 'users'],
         permission: 'admin.users',
-        isQuickAction: true
+        isQuickAction: true,
+        quickActionOrder: 18
     }
 ]
 
 // ============================================================================
-// 5. กฎตรวจสิทธิ์ระดับ URL (เรียงจากเส้นทางเฉพาะเจาะจงมากไปน้อย — รองรับ [id])
+// 5. คู่มือนำทางขั้นตอนการใช้งานกลาง (Roadmap)
+// ============================================================================
+
+export const WORKFLOW_GUIDE_STEPS: WorkflowGuideStep[] = [
+    {
+        step: '1',
+        title: 'ตั้งค่าฐานข้อมูลโรงเรียนและบุคลากร',
+        description: 'ตั้งค่าชื่อโรงเรียน โลโก้ อำเภอ/จังหวัด ผู้อำนวยการ โครงสร้างงานย่อย และนำเข้าบุคลากร เพื่อให้เอกสารทุกหน้าดึงข้อมูลอัตโนมัติ',
+        ctaLabel: 'ไปหน้าตั้งค่าสถานศึกษา',
+        href: '/smartschool/settings',
+        permission: 'admin.settings'
+    },
+    {
+        step: '2',
+        title: 'ขออนุญาตดำเนินโครงการ / กิจกรรม',
+        description: 'ระบุรายการพัสดุ (ข้อ 4) หรือค่าใช้จ่ายอื่น (ข้อ 5) และเลือกแท็กวิธีจัดหาให้ถูกต้อง (NORMAL / WOR119 / WOR804 / NONE)',
+        ctaLabel: 'สร้างบันทึกขออนุญาต',
+        href: '/smartschool/planning/requests/new',
+        permission: 'planning.create'
+    },
+    {
+        step: '3',
+        title: 'ดำเนินการจัดซื้อจัดจ้าง 3 เส้นทาง',
+        description: 'เลือกคำขอจากศูนย์รวมคิว: ปกติ (ชุด 6 เอกสารวิธีเฉพาะเจาะจง), ว 119 (รายงานขอความเห็นชอบ & ใบเสร็จ) หรือ ว 804 (ซื้อ ≤ 50,000 บ. & ยืมเงิน ว 257)',
+        ctaLabel: 'เปิดศูนย์คิวจัดซื้อจัดจ้าง',
+        href: '/smartschool/procurement',
+        permission: 'procurement.manage'
+    },
+    {
+        step: '4',
+        title: 'พิมพ์ใบรายชื่อ & จัดทำ ปพ.5 ครบชุด',
+        description: 'พิมพ์ใบรายชื่อนักเรียน A4 → กรอกคะแนนส่วนที่ 1 → ประเมินส่วนที่ 2 → เช็กชื่อ 20 สัปดาห์บนมือถือ (เตือน <80%) → สร้างหน้าปก ปพ.5 และพิมพ์รวมเล่ม PDF',
+        ctaLabel: 'ไปหน้าใบรายชื่อนักเรียน',
+        href: '/smartschool/academic/students',
+        permission: 'academic.use'
+    }
+]
+
+// ============================================================================
+// 6. กฎตรวจสิทธิ์ระดับ URL (เรียงจากเส้นทางเฉพาะเจาะจงมากไปน้อย — รองรับ [id])
 // ============================================================================
 
 interface RoutePermissionRule {
@@ -777,6 +997,9 @@ export const ROUTE_PERMISSION_RULES: RoutePermissionRule[] = [
 
     // Inventory
     { pattern: /^\/smartschool\/inventory(\/.*)?$/, permission: 'inventory.manage' },
+
+    // Academic
+    { pattern: /^\/smartschool\/academic(\/.*)?$/, permission: 'academic.use' },
 
     // Planning
     { pattern: /^\/smartschool\/planning\/projects(\/.*)?$/, permission: 'planning.manage' },
@@ -800,10 +1023,9 @@ export const ROUTE_PERMISSION_RULES: RoutePermissionRule[] = [
 ]
 
 // ============================================================================
-// 6. Helper Functions สำหรับใช้งานจริงในหน้าเว็บ, Search, และ Route Guard
+// 7. Helper Functions สำหรับใช้งานจริงในหน้าเว็บ, Search, และ Route Guard
 // ============================================================================
 
-/** รวมสิทธิ์จากบทบาท (1 หรือหลายบทบาท) + สิทธิ์เสริมรายบุคคล (Custom Override) */
 export function resolveUserPermissions(input: {
     roles?: RolePresetCode[] | string[] | null
     customPermissions?: PermissionKey[] | string[] | null
@@ -813,23 +1035,22 @@ export function resolveUserPermissions(input: {
 
     const granted = new Set<PermissionKey>()
 
-        ; (input.roles || []).forEach(roleCode => {
-            const preset = ROLE_PRESETS[roleCode as RolePresetCode]
-            if (preset) {
-                preset.permissions.forEach(p => granted.add(p))
-            }
-        })
+    ;(input.roles || []).forEach(roleCode => {
+        const preset = ROLE_PRESETS[roleCode as RolePresetCode]
+        if (preset) {
+            preset.permissions.forEach(p => granted.add(p))
+        }
+    })
 
-        ; (input.customPermissions || []).forEach(perm => {
-            if ((ALL_PERMISSION_KEYS as string[]).includes(perm)) {
-                granted.add(perm as PermissionKey)
-            }
-        })
+    ;(input.customPermissions || []).forEach(perm => {
+        if ((ALL_PERMISSION_KEYS as string[]).includes(perm)) {
+            granted.add(perm as PermissionKey)
+        }
+    })
 
     return granted
 }
 
-/** ตรวจสอบว่าผู้ใช้มีสิทธิ์ตามคีย์ที่ระบุหรือไม่ */
 export function hasPermission(
     userPermissions: Set<PermissionKey> | PermissionKey[],
     required: PermissionKey
@@ -838,14 +1059,12 @@ export function hasPermission(
     return userPermissions.includes(required)
 }
 
-/** คืนรายการหน้าเว็บทั้งหมดที่ผู้ใช้มีสิทธิ์เข้าถึง */
 export function getAccessiblePages(
     userPermissions: Set<PermissionKey> | PermissionKey[]
 ): NavPageItem[] {
     return NAV_PAGES.filter(page => hasPermission(userPermissions, page.permission))
 }
 
-/** คืนการ์ดกลุ่มงานหลักพร้อมรายการหน้าย่อยที่กรองตามสิทธิ์แล้ว (จัดหมวดย่อยให้พร้อมแสดงผล) */
 export function getAccessibleGroupsWithPages(
     userPermissions: Set<PermissionKey> | PermissionKey[],
     options?: { includeComingSoon?: boolean }
@@ -868,7 +1087,6 @@ export function getAccessibleGroupsWithPages(
         })
         .map(group => {
             const groupPages = pagesByGroup.get(group.id) || []
-            // จัดกลุ่มย่อยตาม subGroup เพื่อใช้แสดงใน Drawer / Expanded Panel (เช่น งานการเงิน 4 หมวด)
             const subGroupMap = new Map<string, NavPageItem[]>()
             for (const p of groupPages) {
                 const arr = subGroupMap.get(p.subGroup) || []
@@ -886,17 +1104,17 @@ export function getAccessibleGroupsWithPages(
         })
 }
 
-/** คืนปุ่มทางลัดด่วน (Quick Actions) ตามสิทธิ์ผู้ใช้ */
+/** คืนปุ่มทางลัดด่วน (Quick Actions) ตามสิทธิ์ผู้ใช้ เรียงตาม quickActionOrder */
 export function getQuickActions(
     userPermissions: Set<PermissionKey> | PermissionKey[],
-    limit = 6
+    limit = 12
 ): NavPageItem[] {
     return getAccessiblePages(userPermissions)
         .filter(p => p.isQuickAction)
+        .sort((a, b) => (a.quickActionOrder ?? 999) - (b.quickActionOrder ?? 999))
         .slice(0, limit)
 }
 
-/** ค้นหาหน้าเว็บตรงจากคำค้นภาษาไทย / รหัสแบบฟอร์ม (กรองเฉพาะหน้าที่มีสิทธิ์) */
 export function searchNavPages(
     query: string,
     userPermissions: Set<PermissionKey> | PermissionKey[],
@@ -917,7 +1135,6 @@ export function searchNavPages(
             const kwList = page.keywords.map(k => k.toLowerCase())
             const fullText = `${titleLower} ${shortLower} ${subLower} ${descLower} ${kwList.join(' ')} ${page.href.toLowerCase()}`
 
-            // ต้องตรงครบทุกคำที่พิมพ์ค้นหา
             const matchedAll = tokens.every(tk => fullText.includes(tk))
             if (!matchedAll) return null
 
@@ -937,7 +1154,6 @@ export function searchNavPages(
     return scored.slice(0, limit).map(x => x.page)
 }
 
-/** หาสิทธิ์ที่ต้องใช้สำหรับ URL ปัจจุบัน (คืน null หากเป็นหน้าหลัก /smartschool หรือหน้าสาธารณะ) */
 export function findRequiredPermissionForPath(pathname: string): PermissionKey | null {
     const cleanPath = pathname.split('?')[0].replace(/\/+$/, '') || '/'
     if (cleanPath === '/smartschool') return null
@@ -948,7 +1164,6 @@ export function findRequiredPermissionForPath(pathname: string): PermissionKey |
     return null
 }
 
-/** ตรวจว่าผู้ใช้มีสิทธิ์เปิด URL นี้หรือไม่ (ใช้ใน Layout Guard หรือ Server Component) */
 export function canAccessPath(
     pathname: string,
     userPermissions: Set<PermissionKey> | PermissionKey[]
@@ -958,15 +1173,15 @@ export function canAccessPath(
     return hasPermission(userPermissions, required)
 }
 
-/** หาข้อมูลหน้าเว็บที่ตรงกับ URL ปัจจุบัน (สำหรับทำ Breadcrumb หรือไฮไลต์เมนู) */
 export function findNavPageByPath(pathname: string): NavPageItem | null {
-    const cleanPath = pathname.split('?')[0].replace(/\/+$/, '')
+    const cleanPath = pathname.split('?')[0].replace(/\/+$/, '') || '/'
     const exact = NAV_PAGES.find(p => p.href === cleanPath)
     if (exact) return exact
-    // กรณีอยู่หน้าย่อย [id] ให้หาเส้นทางแม่ที่ยาวที่สุดที่ตรงกัน
+
     return (
         NAV_PAGES
-            .filter(p => cleanPath.startsWith(p.href + '/'))
-            .sort((a, b) => b.href.length - a.href.length)[0] || null
+            .map(p => ({ page: p, baseHref: p.href.split('?')[0].replace(/\/+$/, '') }))
+            .filter(({ baseHref }) => baseHref && cleanPath.startsWith(baseHref + '/'))
+            .sort((a, b) => b.baseHref.length - a.baseHref.length)[0]?.page || null
     )
 }

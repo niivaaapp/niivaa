@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect, useRef, useMemo } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useEffect, useRef, useMemo, Suspense } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
     ArrowLeft, Search, Plus, Trash2, CheckCircle2, Building, MapPin,
     FileText, GitMerge, X, ShoppingCart, ListChecks, PackageOpen,
@@ -9,7 +9,12 @@ import {
     Tag, Zap, Wallet, UserCheck, AlertTriangle, Landmark
 } from 'lucide-react'
 import Link from 'next/link'
-import { getRequestMasterData, saveActivityRequest } from './actions'
+import {
+    getRequestMasterData,
+    saveActivityRequest,
+    getActivityRequestById,
+    updateActivityRequest
+} from './actions'
 import ProcurementGuideDrawer from '@/components/smartschool/ProcurementGuideDrawer'
 
 // Type สำหรับพัสดุ
@@ -46,6 +51,17 @@ interface ExternalTargetRow {
 
 type ProcurementMethodType = 'NONE' | 'NORMAL' | 'WOR119' | 'WOR804'
 type PaymentMethodType = 'DIRECT' | 'BORROW' | 'ADVANCE'
+type ExpenseNatureType = 'PROCUREMENT_ONLY' | 'NON_PROCUREMENT_ONLY' | 'MIXED'
+
+interface CatalogMaterial {
+    id: string
+    item_code?: string
+    item_name?: string
+    category?: string
+    brand?: string
+    unit_name?: string
+    default_price?: number
+}
 
 const FINANCE_TAG_OPTIONS: { code: string; label: string; desc: string }[] = [
     {
@@ -100,28 +116,135 @@ const EXTERNAL_TARGET_PRESETS = [
     'ตัวแทนศิษย์เก่า / ผู้ทรงคุณวุฒิ'
 ]
 
+const MOCK_MATERIALS: CatalogMaterial[] = [
+    { id: 'M1', item_code: '01-0001', item_name: 'กระดาษ A4 80 แกรม', category: 'วัสดุสำนักงาน', brand: 'Double A', unit_name: 'รีม', default_price: 120 },
+    { id: 'M2', item_code: '01-0002', item_name: 'แฟ้มสันกว้าง', category: 'วัสดุสำนักงาน', brand: 'ตราช้าง', unit_name: 'แฟ้ม', default_price: 65 },
+    { id: 'M3', item_code: '03-0001', item_name: 'หมึกพิมพ์ HP 85A', category: 'วัสดุคอมพิวเตอร์', brand: 'HP', unit_name: 'กล่อง', default_price: 2150 },
+    { id: 'M4', item_code: '04-0001', item_name: 'ไม้กวาดดอกหญ้า', category: 'วัสดุงานบ้านงานครัว', brand: '', unit_name: 'อัน', default_price: 45 },
+    { id: 'M5', item_code: '01-0003', item_name: 'ปากกาน้ำเงิน (50ด้าม)', category: 'วัสดุสำนักงาน', brand: 'Lancer', unit_name: 'กระบอก', default_price: 250 },
+    { id: 'M6', item_code: '01-0004', item_name: 'คลิปหนีบกระดาษ', category: 'วัสดุสำนักงาน', brand: '', unit_name: 'กล่อง', default_price: 15 },
+    { id: 'M7', item_code: '03-0002', item_name: 'แฟลชไดร์ฟ 32GB', category: 'วัสดุคอมพิวเตอร์', brand: 'SanDisk', unit_name: 'อัน', default_price: 150 }
+]
+
+// ============================================================================
+// Helpers (ให้สอดคล้องกับ ./actions.ts)
+// ============================================================================
+
+function round2(val: unknown): number {
+    const n = Number(val || 0)
+    if (!Number.isFinite(n)) return 0
+    const r = Math.round((n + Number.EPSILON) * 100) / 100
+    return Object.is(r, -0) ? 0 : r
+}
+
+function getLocalTodayIso(): string {
+    const now = new Date()
+    const y = now.getFullYear()
+    const m = String(now.getMonth() + 1).padStart(2, '0')
+    const d = String(now.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+}
+
+function formatMoney(val: number): string {
+    return round2(val).toLocaleString('th-TH', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    })
+}
+
+function formatEmpName(e: any): string {
+    if (!e) return ''
+    if (e.full_name?.trim()) return String(e.full_name).trim()
+    return `${e.prefix || ''}${e.first_name || ''} ${e.last_name || ''}`.replace(/\s+/g, ' ').trim()
+}
+
+function normalizeText(s: unknown): string {
+    return String(s || '').replace(/\s+/g, '').trim().toLowerCase()
+}
+
+function normalizeDeptCore(s: unknown): string {
+    return normalizeText(s).replace(/^กลุ่มงานบริหาร|^กลุ่มบริหาร|^ฝ่ายบริหาร|^กลุ่มงาน|^กลุ่ม|^ฝ่าย/, '')
+}
+
+function empRoleNorm(e: any): string {
+    return normalizeText(`${e?.role_name || ''} ${e?.position_title || ''}`)
+}
+
+function isDeputyEmp(e: any): boolean {
+    const t = empRoleNorm(e)
+    return (
+        t.includes('รองผู้อำนวยการ') ||
+        t.includes('รองผอ') ||
+        t.includes('ผู้ช่วยผู้อำนวยการ') ||
+        t.includes('ผู้ช่วยผอ')
+    )
+}
+
+function isDirectorEmp(e: any): boolean {
+    if (isDeputyEmp(e)) return false
+    const t = empRoleNorm(e)
+    return (
+        t.includes('ผู้อำนวยการโรงเรียน') ||
+        t.includes('ผู้อำนวยการสถานศึกษา') ||
+        normalizeText(e?.role_name) === 'ผู้อำนวยการ' ||
+        normalizeText(e?.position_title) === 'ผู้อำนวยการ'
+    )
+}
+
+function makeUniqueId(prefix: string): string {
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+function toIsoDateInput(val: unknown): string {
+    const m = String(val || '').match(/^(\d{4}-\d{2}-\d{2})/)
+    return m ? m[1] : ''
+}
+
+function parseStoredExternalTargets(labelRaw: unknown, countRaw: unknown): ExternalTargetRow[] {
+    const label = String(labelRaw || '').trim()
+    const totalCount = Number(countRaw) || 0
+    if (!label && totalCount <= 0) return [{ id: 'EXT-1', label: '', count: '' }]
+
+    const parts = label.split(',').map(p => p.trim()).filter(Boolean)
+    if (parts.length > 1) {
+        return parts.map((part, idx) => {
+            const m = part.match(/^(.*?)\s*\((\d+)\s*คน\)\s*$/)
+            return m
+                ? { id: `EXT-EDIT-${idx}`, label: m[1].trim(), count: m[2] }
+                : { id: `EXT-EDIT-${idx}`, label: part, count: '' }
+        })
+    }
+
+    const singleMatch = label.match(/^(.*?)\s*\((\d+)\s*คน\)\s*$/)
+    if (singleMatch) {
+        return [{ id: 'EXT-1', label: singleMatch[1].trim(), count: singleMatch[2] }]
+    }
+    return [{ id: 'EXT-1', label, count: totalCount > 0 ? String(totalCount) : '' }]
+}
+// ============================================================================
+// Component: ช่องกรอกข้อความรองรับพิมพ์ด้วยเสียงและค้นหาคลังพัสดุ
+// ============================================================================
+
 const DictationInput = ({
     value,
     onChange,
     placeholder,
     isMaterial,
-    expId,
     baseMaterials = [],
-    onMaterialChange
+    onSelectCatalogMaterial
 }: {
     value: string
     onChange: (val: string) => void
     placeholder: string
     isMaterial?: boolean
-    expId?: string
-    baseMaterials?: any[]
-    onMaterialChange?: (id: string, field: keyof MaterialItem, val: string | number) => void
+    baseMaterials?: CatalogMaterial[]
+    onSelectCatalogMaterial?: (mat: CatalogMaterial) => void
 }) => {
     const [isListening, setIsListening] = useState(false)
     const [showSuggestions, setShowSuggestions] = useState(false)
     const wrapperRef = useRef<HTMLDivElement>(null)
 
     const startListening = () => {
+        if (typeof window === 'undefined') return
         if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
             alert('เบราว์เซอร์ของคุณไม่รองรับการพิมพ์ด้วยเสียง')
             return
@@ -130,8 +253,10 @@ const DictationInput = ({
         const recognition = new SpeechRecognition()
         recognition.lang = 'th-TH'
         recognition.onstart = () => setIsListening(true)
-        recognition.onresult = (event: any) =>
-            onChange(value ? `${value} ${event.results[0][0].transcript}` : event.results[0][0].transcript)
+        recognition.onresult = (event: any) => {
+            const spoken = String(event?.results?.[0]?.[0]?.transcript || '').trim()
+            if (spoken) onChange(value ? `${value} ${spoken}` : spoken)
+        }
         recognition.onerror = () => setIsListening(false)
         recognition.onend = () => setIsListening(false)
         recognition.start()
@@ -148,7 +273,13 @@ const DictationInput = ({
     }, [])
 
     const filtered = isMaterial
-        ? baseMaterials.filter((m: any) => (m.item_name || '').toLowerCase().includes((value || '').toLowerCase()))
+        ? baseMaterials.filter((m: CatalogMaterial) => {
+            const q = (value || '').toLowerCase()
+            return (
+                String(m.item_name || '').toLowerCase().includes(q) ||
+                String(m.item_code || '').toLowerCase().includes(q)
+            )
+        })
         : []
 
     return (
@@ -165,8 +296,8 @@ const DictationInput = ({
                 }}
                 placeholder={placeholder}
                 className={`w-full font-bold px-3 py-1.5 rounded-l outline-none transition-colors border ${isMaterial
-                        ? 'bg-[#001f3f] text-[#98FB98] border-[#008080] focus:border-[#98FB98]'
-                        : 'bg-[#E8F8F5] text-[#002B49] border-transparent focus:border-amber-500'
+                    ? 'bg-[#001f3f] text-[#98FB98] border-[#008080] focus:border-[#98FB98]'
+                    : 'bg-[#E8F8F5] text-[#002B49] border-transparent focus:border-amber-500'
                     }`}
             />
             <button
@@ -174,30 +305,28 @@ const DictationInput = ({
                 onClick={startListening}
                 title="กดเพื่อพูด"
                 className={`px-3 py-1.5 border-y border-r rounded-r flex items-center justify-center transition-colors ${isListening
-                        ? 'bg-red-500 border-red-500 text-white animate-pulse'
-                        : isMaterial
-                            ? 'bg-[#001f3f] border-[#008080] text-teal-400 hover:bg-teal-900'
-                            : 'bg-[#E8F8F5] border-transparent text-gray-500 hover:text-amber-600'
+                    ? 'bg-red-500 border-red-500 text-white animate-pulse'
+                    : isMaterial
+                        ? 'bg-[#001f3f] border-[#008080] text-teal-400 hover:bg-teal-900'
+                        : 'bg-[#E8F8F5] border-transparent text-gray-500 hover:text-amber-600'
                     }`}
             >
                 <Mic className="w-4 h-4" />
             </button>
             {isMaterial && showSuggestions && (
-                <div className="absolute top-full left-0 w-[400px] mt-1 bg-[#0B1528] border border-teal-500/50 rounded-lg shadow-2xl z-50 max-h-60 overflow-y-auto">
+                <div className="absolute top-full left-0 w-[400px] max-w-[85vw] mt-1 bg-[#0B1528] border border-teal-500/50 rounded-lg shadow-2xl z-50 max-h-60 overflow-y-auto">
                     <div className="text-[10px] text-teal-400 font-bold px-3 py-2 bg-teal-900/30 flex items-center gap-1 border-b border-teal-500/30">
                         <PackageOpen size={12} /> เลือกพัสดุ (หรือพิมพ์อิสระ/กดไมค์)
                     </div>
                     {filtered.length > 0 ? (
-                        filtered.map((m: any) => (
+                        filtered.map((m: CatalogMaterial) => (
                             <div
                                 key={m.id}
                                 onClick={() => {
-                                    onChange(m.item_name)
-                                    if (onMaterialChange && expId) {
-                                        onMaterialChange(expId, 'item_code', m.item_code || 'NON-CATALOG')
-                                        onMaterialChange(expId, 'brand', m.brand || '')
-                                        onMaterialChange(expId, 'unit', m.unit_name || 'ชิ้น')
-                                        onMaterialChange(expId, 'unit_price', m.default_price || 0)
+                                    if (onSelectCatalogMaterial) {
+                                        onSelectCatalogMaterial(m)
+                                    } else {
+                                        onChange(String(m.item_name || ''))
                                     }
                                     setShowSuggestions(false)
                                 }}
@@ -216,8 +345,8 @@ const DictationInput = ({
                                         </div>
                                     )}
                                 </div>
-                                <span className="text-xs text-teal-400 bg-teal-900/40 px-2 py-0.5 rounded border border-teal-500/30">
-                                    {m.default_price} บ./{m.unit_name}
+                                <span className="text-xs text-teal-400 bg-teal-900/40 px-2 py-0.5 rounded border border-teal-500/30 shrink-0 ml-2">
+                                    {Number(m.default_price || 0).toLocaleString('th-TH')} บ./{m.unit_name || 'ชิ้น'}
                                 </span>
                             </div>
                         ))
@@ -232,19 +361,32 @@ const DictationInput = ({
     )
 }
 
-export default function NewActivityRequestForm() {
+// ============================================================================
+// Main Page Component
+// ============================================================================
+
+function NewActivityRequestFormContent() {
     const router = useRouter()
+    const searchParams = useSearchParams()
+    const editId = searchParams?.get('editId')?.trim() || ''
+    const isEditMode = Boolean(editId)
+
+    // State เดิม (ต้องเก็บไว้เหมือนเดิมทั้งหมด)
     const [isLoading, setIsLoading] = useState(true)
     const [masterData, setMasterData] = useState<any>(null)
     const [requestMode, setRequestMode] = useState<1 | 2 | 3>(1)
     const [isSavingDraft, setIsSavingDraft] = useState(false)
-    const [currentUserCode] = useState('T009')
     const [showBrandColumn, setShowBrandColumn] = useState(true)
+
+    // State ใหม่ สำหรับโหมดแก้ไขคำขอเดิม (?editId=...)
+    const [existingRequestNo, setExistingRequestNo] = useState('')
+    const [existingStatus, setExistingStatus] = useState<'DRAFT' | 'PENDING' | string>('DRAFT')
+    const [editLoadError, setEditLoadError] = useState('')
 
     const [formData, setFormData] = useState({
         activity_id: '',
         request_iteration: 1,
-        request_date: new Date().toISOString().split('T')[0],
+        request_date: getLocalTodayIso(),
         start_date: '',
         end_date: '',
         location: '',
@@ -257,7 +399,7 @@ export default function NewActivityRequestForm() {
         mode3Reason: ''
     })
 
-    // สถานะแท็กจำแนกประเภทการจัดซื้อและการเบิกจ่าย (ค่าเริ่มต้น NONE และแสดงครบ 4 ตัวเลือกทันที)
+    // สถานะแท็กจำแนกประเภทการจัดซื้อและการเบิกจ่าย
     const [procurementMethod, setProcurementMethod] = useState<ProcurementMethodType>('NONE')
     const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('DIRECT')
     const [buyerEmpCode, setBuyerEmpCode] = useState('')
@@ -266,6 +408,164 @@ export default function NewActivityRequestForm() {
     const [externalTargets, setExternalTargets] = useState<ExternalTargetRow[]>([
         { id: 'EXT-1', label: '', count: '' }
     ])
+
+    const [materialExpenses, setMaterialExpenses] = useState<MaterialItem[]>([])
+    const [generalExpenses, setGeneralExpenses] = useState<GeneralExpenseItem[]>([])
+    const [budgetSources, setBudgetSources] = useState<
+        { id: string; fromActivityId: string; fundType: string; max: number; amount: number }[]
+    >([{ id: 'SRC-1', fromActivityId: '', fundType: '', max: 0, amount: 0 }])
+
+    const [isMaterialCartOpen, setIsMaterialCartOpen] = useState(false)
+    const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false)
+    const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([])
+
+    const [materialSearchQuery, setMaterialSearchQuery] = useState('')
+    const [materialCategoryFilter, setMaterialCategoryFilter] = useState('')
+    const [materialSortBy, setMaterialSortBy] = useState<'name_asc' | 'name_desc' | 'price_asc' | 'price_desc'>('name_asc')
+    const [isSearchListening, setIsSearchListening] = useState(false)
+
+    const [isAutoPickModalOpen, setIsAutoPickModalOpen] = useState(false)
+    const [autoPickTargetAmount, setAutoPickTargetAmount] = useState<number | ''>(5000)
+    const [autoPickApproxItems, setAutoPickApproxItems] = useState<number | ''>(5)
+    const [autoPickCategories, setAutoPickCategories] = useState<string[]>([])
+    const [autoPickedResults, setAutoPickedResults] = useState<(CatalogMaterial & { generatedQty: number })[]>([])
+
+    useEffect(() => {
+        let cancelled = false
+        const loadData = async () => {
+            setIsLoading(true)
+            setEditLoadError('')
+            try {
+                const res = await getRequestMasterData()
+                if (cancelled) return
+                const loadedMaster = res.success && 'data' in res ? res.data : null
+                setMasterData(loadedMaster)
+
+                if (editId) {
+                    const reqRes = await getActivityRequestById(editId)
+                    if (cancelled) return
+                    if (!reqRes.success || !('data' in reqRes) || !reqRes.data) {
+                        setEditLoadError(('error' in reqRes && reqRes.error) || 'ไม่พบคำขอที่ต้องการแก้ไข')
+                        return
+                    }
+
+                    const { req, expenses = [], transfers = [] } = reqRes.data
+                    setExistingRequestNo(String(req.request_no || '').trim())
+                    setExistingStatus(String(req.status || 'DRAFT').trim().toUpperCase())
+
+                    setFormData({
+                        activity_id: String(req.activity_id || ''),
+                        request_iteration: Math.max(1, Number(req.request_iteration) || 1),
+                        request_date: toIsoDateInput(req.request_date) || getLocalTodayIso(),
+                        start_date: toIsoDateInput(req.start_date),
+                        end_date: toIsoDateInput(req.end_date),
+                        location: String(req.location_name || ''),
+                        target_executives: Number(req.target_executives) > 0 ? String(req.target_executives) : '',
+                        target_teachers: Number(req.target_teachers) > 0 ? String(req.target_teachers) : '',
+                        target_students: Number(req.target_students) > 0 ? String(req.target_students) : '',
+                        target_student_level: String(req.target_student_level || ''),
+                        target_others: String(req.target_others || ''),
+                        target_others_count: Number(req.target_others_count) > 0 ? String(req.target_others_count) : '',
+                        mode3Reason: ''
+                    })
+
+                    setExternalTargets(parseStoredExternalTargets(req.target_others, req.target_others_count))
+
+                    const mats: MaterialItem[] = expenses
+                        .filter((e: any) => String(e.expense_type || '').toUpperCase() === 'MATERIAL')
+                        .map((e: any, idx: number) => {
+                            const qty = Number(e.qty_a) || 0
+                            const price = Number(e.unit_price) || 0
+                            return {
+                                id: String(e.id || `MAT-EDIT-${idx}`),
+                                item_code: String(e.item_code || 'NON-CATALOG'),
+                                item_name: String(e.item_name || ''),
+                                brand: String(e.brand || ''),
+                                qty,
+                                unit: String(e.unit_a || 'ชิ้น'),
+                                unit_price: price,
+                                total: round2(e.total_price ?? qty * price)
+                            }
+                        })
+                    setMaterialExpenses(mats)
+
+                    const gens: GeneralExpenseItem[] = expenses
+                        .filter((e: any) => String(e.expense_type || '').toUpperCase() === 'GENERAL')
+                        .map((e: any, idx: number) => {
+                            const qtyA = Number(e.qty_a) || 0
+                            const hasQtyB = e.qty_b !== null && e.qty_b !== undefined
+                            const qtyB = hasQtyB ? Number(e.qty_b) : ''
+                            const price = Number(e.unit_price) || 0
+                            return {
+                                id: String(e.id || `GEN-EDIT-${idx}`),
+                                expense_category: String(e.expense_category || 'OTHER'),
+                                item_name: String(e.item_name || ''),
+                                qty_a: qtyA,
+                                unit_a: String(e.unit_a || ''),
+                                qty_b: qtyB,
+                                unit_b: String(e.unit_b || ''),
+                                unit_price: price,
+                                total: round2(e.total_price ?? (hasQtyB ? qtyA * Number(qtyB) * price : qtyA * price))
+                            }
+                        })
+                    setGeneralExpenses(gens)
+
+                    if (Array.isArray(transfers) && transfers.length > 0) {
+                        setRequestMode(2)
+                        const acts: any[] = loadedMaster?.activities || []
+                        setBudgetSources(
+                            transfers.map((t: any, idx: number) => {
+                                const act = acts.find(a => a.id === t.from_activity_id)
+                                return {
+                                    id: String(t.id || `SRC-EDIT-${idx}`),
+                                    fromActivityId: String(t.from_activity_id || ''),
+                                    fundType: act?.fund_type || '',
+                                    max: act ? Math.max(0, Number(act.budget_allocated) || 0) : Number(t.transfer_amount) || 0,
+                                    amount: Number(t.transfer_amount) || 0
+                                }
+                            })
+                        )
+                    }
+
+                    const rawMethod = String(req.procurement_method || '').trim().toUpperCase()
+                    if (rawMethod === 'NONE' || rawMethod === 'NORMAL' || rawMethod === 'WOR119' || rawMethod === 'WOR804') {
+                        setProcurementMethod(rawMethod)
+                    } else if (mats.length > 0 || gens.some(g => g.expense_category === 'CONTRACT')) {
+                        setProcurementMethod('NORMAL')
+                    } else {
+                        setProcurementMethod('NONE')
+                    }
+
+                    const rawPay = String(req.payment_method || '').trim().toUpperCase()
+                    if (rawPay === 'DIRECT' || rawPay === 'BORROW' || rawPay === 'ADVANCE') {
+                        setPaymentMethod(rawPay)
+                    }
+
+                    setBuyerEmpCode(String(req.buyer_emp_code || ''))
+                    setManualFinanceTags(
+                        Array.isArray(req.finance_tags)
+                            ? req.finance_tags.filter((t: string) => t !== 'FIN_ADVANCE_BORROW')
+                            : []
+                    )
+                }
+            } finally {
+                if (!cancelled) setIsLoading(false)
+            }
+        }
+        loadData()
+        return () => {
+            cancelled = true
+        }
+    }, [editId])
+
+    const findEmpByCode = useMemo(() => {
+        const emps: any[] = masterData?.employees || []
+        return (code: unknown) => {
+            const target = String(code || '').trim().toLowerCase()
+            if (!target) return null
+            return emps.find(e => String(e.emp_code || '').trim().toLowerCase() === target) || null
+        }
+    }, [masterData?.employees])
 
     const syncExternalTargetsToFormData = (rows: ExternalTargetRow[]) => {
         setExternalTargets(rows)
@@ -276,14 +576,14 @@ export default function NewActivityRequestForm() {
             return
         }
 
-        const totalOthers = activeRows.reduce((sum, r) => sum + (Number(r.count) || 0), 0)
+        const totalOthers = activeRows.reduce((sum, r) => sum + Math.max(0, Number(r.count) || 0), 0)
         const formattedLabel =
             activeRows.length === 1
                 ? activeRows[0].label.trim() || 'บุคคลภายนอก'
                 : activeRows
                     .map(r => {
                         const name = r.label.trim() || 'บุคคลภายนอก'
-                        const cnt = Number(r.count) || 0
+                        const cnt = Math.max(0, Number(r.count) || 0)
                         return cnt > 0 ? `${name} (${cnt} คน)` : name
                     })
                     .join(', ')
@@ -296,16 +596,16 @@ export default function NewActivityRequestForm() {
     }
 
     const handleExternalTargetChange = (id: string, field: 'label' | 'count', value: string) => {
-        const next = externalTargets.map(r => (r.id === id ? { ...r, [field]: value } : r))
+        const cleanVal = field === 'count' && value !== '' ? String(Math.max(0, Number(value) || 0)) : value
+        const next = externalTargets.map(r => (r.id === id ? { ...r, [field]: cleanVal } : r))
         syncExternalTargetsToFormData(next)
     }
 
     const handleAddExternalTarget = () => {
-        const next = [
+        syncExternalTargetsToFormData([
             ...externalTargets,
-            { id: `EXT-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label: '', count: '' }
-        ]
-        syncExternalTargetsToFormData(next)
+            { id: makeUniqueId('EXT'), label: '', count: '' }
+        ])
     }
 
     const handleRemoveExternalTarget = (id: string) => {
@@ -323,85 +623,54 @@ export default function NewActivityRequestForm() {
             const next = externalTargets.map((r, idx) => (idx === emptyIdx ? { ...r, label: presetLabel } : r))
             syncExternalTargetsToFormData(next)
         } else {
-            const next = [...externalTargets, { id: `EXT-${Date.now()}`, label: presetLabel, count: '' }]
-            syncExternalTargetsToFormData(next)
+            syncExternalTargetsToFormData([
+                ...externalTargets,
+                { id: makeUniqueId('EXT'), label: presetLabel, count: '' }
+            ])
         }
     }
 
     const totalParticipants =
-        (Number(formData.target_executives) || 0) +
-        (Number(formData.target_teachers) || 0) +
-        (Number(formData.target_students) || 0) +
-        (Number(formData.target_others_count) || 0)
+        Math.max(0, Number(formData.target_executives) || 0) +
+        Math.max(0, Number(formData.target_teachers) || 0) +
+        Math.max(0, Number(formData.target_students) || 0) +
+        Math.max(0, Number(formData.target_others_count) || 0)
 
-    const [materialExpenses, setMaterialExpenses] = useState<MaterialItem[]>([])
-    const [generalExpenses, setGeneralExpenses] = useState<GeneralExpenseItem[]>([])
-    const [budgetSources, setBudgetSources] = useState([
-        { id: Date.now(), fromActivityId: '', fundType: '', max: 0, amount: 0 }
-    ])
+    const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+        const { name, value } = e.target
+        setFormData(prev => ({ ...prev, [name]: value }))
+    }
 
-    const [isMaterialCartOpen, setIsMaterialCartOpen] = useState(false)
-    const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false)
-    const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([])
-
-    const [materialSearchQuery, setMaterialSearchQuery] = useState('')
-    const [materialCategoryFilter, setMaterialCategoryFilter] = useState('')
-    const [materialSortBy, setMaterialSortBy] = useState<'name_asc' | 'name_desc' | 'price_asc' | 'price_desc'>('name_asc')
-    const [isSearchListening, setIsSearchListening] = useState(false)
-
-    const [isAutoPickModalOpen, setIsAutoPickModalOpen] = useState(false)
-    const [autoPickTargetAmount, setAutoPickTargetAmount] = useState<number | ''>(5000)
-    const [autoPickApproxItems, setAutoPickApproxItems] = useState<number | ''>(5)
-    const [autoPickCategories, setAutoPickCategories] = useState<string[]>([])
-    const [autoPickedResults, setAutoPickedResults] = useState<any[]>([])
-
-    const [mockMaterials] = useState([
-        { id: 'M1', item_code: '01-0001', item_name: 'กระดาษ A4 80 แกรม', category: 'วัสดุสำนักงาน', brand: 'Double A', unit_name: 'รีม', default_price: 120 },
-        { id: 'M2', item_code: '01-0002', item_name: 'แฟ้มสันกว้าง', category: 'วัสดุสำนักงาน', brand: 'ตราช้าง', unit_name: 'แฟ้ม', default_price: 65 },
-        { id: 'M3', item_code: '03-0001', item_name: 'หมึกพิมพ์ HP 85A', category: 'วัสดุคอมพิวเตอร์', brand: 'HP', unit_name: 'กล่อง', default_price: 2150 },
-        { id: 'M4', item_code: '04-0001', item_name: 'ไม้กวาดดอกหญ้า', category: 'วัสดุงานบ้านงานครัว', brand: '', unit_name: 'อัน', default_price: 45 },
-        { id: 'M5', item_code: '01-0003', item_name: 'ปากกาน้ำเงิน (50ด้าม)', category: 'วัสดุสำนักงาน', brand: 'Lancer', unit_name: 'กระบอก', default_price: 250 },
-        { id: 'M6', item_code: '01-0004', item_name: 'คลิปหนีบกระดาษ', category: 'วัสดุสำนักงาน', brand: '', unit_name: 'กล่อง', default_price: 15 },
-        { id: 'M7', item_code: '03-0002', item_name: 'แฟลชไดร์ฟ 32GB', category: 'วัสดุคอมพิวเตอร์', brand: 'SanDisk', unit_name: 'อัน', default_price: 150 }
-    ])
-
-    useEffect(() => {
-        const loadData = async () => {
-            try {
-                const res = await getRequestMasterData()
-                if (res.success && 'data' in res) {
-                    setMasterData(res.data)
-                }
-            } finally {
-                setIsLoading(false)
-            }
-        }
-        loadData()
-    }, [])
-
-    const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
-        setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }))
-
-    const handleActivitySelect = (e: React.ChangeEvent<HTMLSelectElement>) =>
+    const handleActivitySelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
         setFormData(prev => ({ ...prev, activity_id: e.target.value, request_iteration: 1 }))
+    }
 
     // ==========================================
     // ระบบสุ่มจัดพัสดุอัตโนมัติ (AI Auto-Picker)
     // ==========================================
-    const baseMaterials: any[] = masterData?.materials?.length > 0 ? masterData.materials : mockMaterials
-    const uniqueCategories = Array.from(
-        new Set(baseMaterials.map((m: any) => m.category).filter(Boolean))
-    ) as string[]
+    const baseMaterials: CatalogMaterial[] = useMemo(
+        () => (masterData?.materials?.length > 0 ? masterData.materials : MOCK_MATERIALS),
+        [masterData?.materials]
+    )
+
+    const uniqueCategories = useMemo(
+        () => Array.from(new Set(baseMaterials.map(m => m.category).filter(Boolean))) as string[],
+        [baseMaterials]
+    )
 
     const generateAutoPick = () => {
         if (!autoPickTargetAmount || Number(autoPickTargetAmount) <= 0) {
-            return alert('กรุณาระบุวงเงินให้ถูกต้อง')
+            alert('กรุณาระบุวงเงินให้ถูกต้อง')
+            return
         }
-        let pool = baseMaterials.filter((m: any) => Number(m.default_price) > 0)
+        let pool = baseMaterials.filter(m => Number(m.default_price) > 0)
         if (autoPickCategories.length > 0) {
-            pool = pool.filter((m: any) => autoPickCategories.includes(m.category))
+            pool = pool.filter(m => m.category && autoPickCategories.includes(m.category))
         }
-        if (pool.length === 0) return alert('ไม่พบพัสดุในหมวดหมู่ที่ระบุ')
+        if (pool.length === 0) {
+            alert('ไม่พบพัสดุในหมวดหมู่ที่ระบุ')
+            return
+        }
 
         const shuffled = [...pool].sort(() => 0.5 - Math.random())
         const selectedTypes = shuffled.slice(0, Math.min(Number(autoPickApproxItems) || 5, pool.length))
@@ -411,29 +680,35 @@ export default function NewActivityRequestForm() {
 
         let iterations = 0
         while (budgetLeft > 0 && iterations < 10000) {
-            const affordable = results.filter(m => Number(m.default_price) > 0 && Number(m.default_price) <= budgetLeft)
+            const affordable = results.filter(
+                m => Number(m.default_price) > 0 && Number(m.default_price) <= budgetLeft
+            )
             if (affordable.length === 0) break
             const randItem = affordable[Math.floor(Math.random() * affordable.length)]
             const itemIndex = results.findIndex(m => m.id === randItem.id)
             results[itemIndex].generatedQty += 1
-            budgetLeft -= Number(randItem.default_price)
+            budgetLeft = round2(budgetLeft - Number(randItem.default_price))
             iterations++
         }
         setAutoPickedResults(results.filter(m => m.generatedQty > 0))
     }
 
     const confirmAutoPick = () => {
-        const newMaterials: MaterialItem[] = autoPickedResults.map(mat => ({
-            id: `MAT-${Date.now()}-${mat.id}`,
-            item_code: mat.item_code || 'NON-CATALOG',
-            item_name: mat.item_name,
-            brand: mat.brand || '',
-            qty: mat.generatedQty,
-            unit: mat.unit_name || 'ชิ้น',
-            unit_price: mat.default_price || 0,
-            total: mat.generatedQty * (Number(mat.default_price) || 0)
-        }))
+        const newMaterials: MaterialItem[] = autoPickedResults.map((mat, idx) => {
+            const price = Math.max(0, Number(mat.default_price) || 0)
+            return {
+                id: `${makeUniqueId('MAT')}-${idx}-${mat.id}`,
+                item_code: String(mat.item_code || 'NON-CATALOG'),
+                item_name: String(mat.item_name || ''),
+                brand: String(mat.brand || ''),
+                qty: mat.generatedQty,
+                unit: String(mat.unit_name || 'ชิ้น'),
+                unit_price: price,
+                total: round2(mat.generatedQty * price)
+            }
+        })
         setMaterialExpenses(prev => [...prev, ...newMaterials])
+        setAutoPickedResults([])
         setIsAutoPickModalOpen(false)
         setIsMaterialCartOpen(false)
     }
@@ -445,12 +720,43 @@ export default function NewActivityRequestForm() {
         setMaterialExpenses(prev =>
             prev.map(item => {
                 if (item.id !== id) return item
-                const updated: MaterialItem = { ...item, [field]: value }
-                if (field === 'item_name') updated.item_code = 'NON-CATALOG'
+                const updated: MaterialItem = { ...item }
                 if (field === 'qty' || field === 'unit_price') {
-                    updated.total = (Number(updated.qty) || 0) * (Number(updated.unit_price) || 0)
+                    const numericVal = value === '' ? '' : Math.max(0, Number(value) || 0)
+                    updated[field] = numericVal
+                    updated.total = round2((Number(updated.qty) || 0) * (Number(updated.unit_price) || 0))
+                } else if (field === 'item_name') {
+                    updated.item_name = String(value)
+                    updated.item_code = 'NON-CATALOG'
+                } else if (field === 'item_code') {
+                    updated.item_code = String(value)
+                } else if (field === 'brand') {
+                    updated.brand = String(value)
+                } else if (field === 'unit') {
+                    updated.unit = String(value)
                 }
                 return updated
+            })
+        )
+    }
+
+    // อัปเดตข้อมูลพัสดุจากคลังพร้อมกันในครั้งเดียว (ป้องกัน item_code ถูกเขียนทับเป็น NON-CATALOG)
+    const handleSelectCatalogMaterial = (id: string, mat: CatalogMaterial) => {
+        setMaterialExpenses(prev =>
+            prev.map(item => {
+                if (item.id !== id) return item
+                const qty = item.qty === '' ? 1 : Math.max(0, Number(item.qty) || 0)
+                const unitPrice = Math.max(0, Number(mat.default_price) || 0)
+                return {
+                    ...item,
+                    item_code: String(mat.item_code || 'NON-CATALOG'),
+                    item_name: String(mat.item_name || ''),
+                    brand: String(mat.brand || ''),
+                    qty,
+                    unit: String(mat.unit_name || 'ชิ้น'),
+                    unit_price: unitPrice,
+                    total: round2(qty * unitPrice)
+                }
             })
         )
     }
@@ -459,11 +765,17 @@ export default function NewActivityRequestForm() {
         const input = window.prompt('ระบุจำนวนแถวรายการพัสดุที่ต้องการเพิ่ม:', '1')
         if (!input) return
         const count = parseInt(input, 10)
-        if (isNaN(count) || count <= 0) return alert('กรุณาระบุจำนวนเป็นตัวเลขที่มากกว่า 0')
-        if (count > 50) return alert('เพิ่มได้สูงสุดครั้งละ 50 แถว')
+        if (isNaN(count) || count <= 0) {
+            alert('กรุณาระบุจำนวนเป็นตัวเลขที่มากกว่า 0')
+            return
+        }
+        if (count > 50) {
+            alert('เพิ่มได้สูงสุดครั้งละ 50 แถว')
+            return
+        }
 
         const newRows: MaterialItem[] = Array.from({ length: count }, (_, i) => ({
-            id: `manual-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `${makeUniqueId('manual')}-${i}`,
             item_code: 'NON-CATALOG',
             item_name: '',
             brand: '',
@@ -477,37 +789,47 @@ export default function NewActivityRequestForm() {
     }
 
     const removeMaterial = (id: string) => setMaterialExpenses(prev => prev.filter(e => e.id !== id))
-    const materialTotal = materialExpenses.reduce((sum, item) => sum + item.total, 0)
+    const materialTotal = useMemo(
+        () => round2(materialExpenses.reduce((sum, item) => sum + (Number(item.total) || 0), 0)),
+        [materialExpenses]
+    )
 
-    const filteredModalMaterials = baseMaterials
-        .filter((m: any) => {
-            const matchesSearch =
-                (m.item_name || '').toLowerCase().includes(materialSearchQuery.toLowerCase()) ||
-                (m.item_code || '').toLowerCase().includes(materialSearchQuery.toLowerCase())
-            const matchesCategory = materialCategoryFilter === '' || m.category === materialCategoryFilter
-            return matchesSearch && matchesCategory
-        })
-        .sort((a: any, b: any) => {
-            if (materialSortBy === 'name_asc') return (a.item_name || '').localeCompare(b.item_name || '')
-            if (materialSortBy === 'name_desc') return (b.item_name || '').localeCompare(a.item_name || '')
-            if (materialSortBy === 'price_asc') return (a.default_price || 0) - (b.default_price || 0)
-            if (materialSortBy === 'price_desc') return (b.default_price || 0) - (a.default_price || 0)
-            return 0
-        })
+    const filteredModalMaterials = useMemo(
+        () =>
+            baseMaterials
+                .filter(m => {
+                    const q = materialSearchQuery.trim().toLowerCase()
+                    const matchesSearch =
+                        !q ||
+                        String(m.item_name || '').toLowerCase().includes(q) ||
+                        String(m.item_code || '').toLowerCase().includes(q)
+                    const matchesCategory = materialCategoryFilter === '' || m.category === materialCategoryFilter
+                    return matchesSearch && matchesCategory
+                })
+                .sort((a, b) => {
+                    if (materialSortBy === 'name_asc') return String(a.item_name || '').localeCompare(String(b.item_name || ''))
+                    if (materialSortBy === 'name_desc') return String(b.item_name || '').localeCompare(String(a.item_name || ''))
+                    if (materialSortBy === 'price_asc') return (Number(a.default_price) || 0) - (Number(b.default_price) || 0)
+                    if (materialSortBy === 'price_desc') return (Number(b.default_price) || 0) - (Number(a.default_price) || 0)
+                    return 0
+                }),
+        [baseMaterials, materialSearchQuery, materialCategoryFilter, materialSortBy]
+    )
 
     const confirmMaterialSelection = () => {
-        const newMaterials = selectedMaterialIds.reduce<MaterialItem[]>((acc, matId) => {
-            const mat = baseMaterials.find((m: any) => m.id === matId)
+        const newMaterials = selectedMaterialIds.reduce<MaterialItem[]>((acc, matId, idx) => {
+            const mat = baseMaterials.find(m => m.id === matId)
             if (!mat) return acc
+            const price = Math.max(0, Number(mat.default_price) || 0)
             acc.push({
-                id: `MAT-${Date.now()}-${matId}`,
+                id: `${makeUniqueId('MAT')}-${idx}-${matId}`,
                 item_code: String(mat.item_code || 'NON-CATALOG'),
                 item_name: String(mat.item_name || ''),
                 brand: String(mat.brand || ''),
                 qty: 1,
                 unit: String(mat.unit_name || 'ชิ้น'),
-                unit_price: Number(mat.default_price) || 0,
-                total: Number(mat.default_price) || 0
+                unit_price: price,
+                total: round2(price)
             })
             return acc
         }, [])
@@ -528,7 +850,7 @@ export default function NewActivityRequestForm() {
         setGeneralExpenses(prev => [
             ...prev,
             {
-                id: `GEN-${Date.now()}`,
+                id: makeUniqueId('GEN'),
                 expense_category: tmpl.cat,
                 item_name: tmpl.name,
                 qty_a: 1,
@@ -536,7 +858,7 @@ export default function NewActivityRequestForm() {
                 qty_b: tmpl.unit_b ? 1 : '',
                 unit_b: tmpl.unit_b,
                 unit_price: tmpl.price,
-                total: Number(tmpl.price) || 0
+                total: round2(Number(tmpl.price) || 0)
             }
         ])
         setIsExpenseModalOpen(false)
@@ -546,12 +868,16 @@ export default function NewActivityRequestForm() {
         setGeneralExpenses(prev =>
             prev.map(item => {
                 if (item.id !== id) return item
-                const updated: GeneralExpenseItem = { ...item, [field]: value }
+                let updated: GeneralExpenseItem
                 if (field === 'qty_a' || field === 'qty_b' || field === 'unit_price') {
-                    updated.total =
-                        (Number(updated.qty_a) || 0) *
-                        (updated.unit_b ? Number(updated.qty_b) || 1 : 1) *
-                        (Number(updated.unit_price) || 0)
+                    const numericVal = value === '' ? '' : Math.max(0, Number(value) || 0)
+                    updated = { ...item, [field]: numericVal }
+                    const qtyA = Number(updated.qty_a) || 0
+                    const qtyB = updated.unit_b ? (Number(updated.qty_b) || 0) : 1
+                    const price = Number(updated.unit_price) || 0
+                    updated.total = round2(qtyA * qtyB * price)
+                } else {
+                    updated = { ...item, [field]: value }
                 }
                 return updated
             })
@@ -559,10 +885,12 @@ export default function NewActivityRequestForm() {
     }
 
     const removeGeneral = (id: string) => setGeneralExpenses(prev => prev.filter(e => e.id !== id))
-    const generalTotal = generalExpenses.reduce((sum, item) => sum + item.total, 0)
+    const generalTotal = useMemo(
+        () => round2(generalExpenses.reduce((sum, item) => sum + (Number(item.total) || 0), 0)),
+        [generalExpenses]
+    )
 
-    // ยอดรวมสุดท้าย
-    const grandTotal = materialTotal + generalTotal
+    const grandTotal = round2(materialTotal + generalTotal)
 
     // ==========================================
     // ระบบวิเคราะห์แท็กจำแนกประเภทการจัดซื้อ & ค่าใช้จ่ายมิใช่พัสดุ
@@ -580,45 +908,41 @@ export default function NewActivityRequestForm() {
     const hasProcurementPart = materialExpenses.length > 0 || hasContractItem
     const hasNonProcurementPart = nonProcurementExpenses.length > 0
 
-    // คำนวณยอดเฉพาะส่วนจัดซื้อพัสดุ (รวมพัสดุในตาราง 4 + ค่าจ้างเหมาบริการในตาราง 5)
-    const procurementAmount =
+    const procurementAmount = round2(
         materialTotal + contractExpenses.reduce((sum, e) => sum + (Number(e.total) || 0), 0)
-    const nonProcurementAmount = nonProcurementExpenses.reduce((sum, e) => sum + (Number(e.total) || 0), 0)
+    )
+    const nonProcurementAmount = round2(
+        nonProcurementExpenses.reduce((sum, e) => sum + (Number(e.total) || 0), 0)
+    )
 
     // เงื่อนไขวงเงิน: ว 119 ไม่เกิน 10,000 บาท (ซื้อ/จ้าง) | ว 804 ไม่เกิน 50,000 บาท (ซื้ออย่างเดียว)
-    // (หากสถานศึกษากำหนดเกณฑ์ย่อยภายในเป็น 1,000 บาท สามารถแก้เลข 10000 เป็น 1000 ได้ทันที)
     const canUseWor119 = procurementAmount <= 10000
     const canUseWor804 = !hasContractItem && procurementAmount <= 50000
 
-    // สลับแท็กอัตโนมัติเมื่อมีการเพิ่ม/ลบรายการในตาราง 4 และ 5
+    // ค่าเริ่มต้นเมื่อมีรายการพัสดุ/จ้างเหมา = 'NORMAL' (ตรงกับ actions.ts) ผู้ใช้สลับเป็น ว 119 / ว 804 เองได้
     useEffect(() => {
+        if (isLoading) return
         if (hasProcurementPart && procurementMethod === 'NONE') {
-            if (canUseWor119) setProcurementMethod('WOR119')
-            else if (canUseWor804) setProcurementMethod('WOR804')
-            else setProcurementMethod('NORMAL')
+            setProcurementMethod('NORMAL')
         } else if (!hasProcurementPart && hasNonProcurementPart && procurementMethod !== 'NONE') {
             setProcurementMethod('NONE')
         }
-    }, [hasProcurementPart, hasNonProcurementPart, procurementMethod, canUseWor119, canUseWor804])
+    }, [isLoading, hasProcurementPart, hasNonProcurementPart, procurementMethod])
 
-    // สรุปรูปแบบพัสดุที่ใช้งานจริง (ปรับลด/เปลี่ยนให้อัตโนมัติหากยอดเงินหรือประเภทรายการเกินเกณฑ์)
     const effectiveProcurementMethod: ProcurementMethodType = useMemo(() => {
         if (procurementMethod === 'WOR119' && !canUseWor119) {
-            return canUseWor804 ? 'WOR804' : 'NORMAL'
+            return 'NORMAL'
         }
         if (procurementMethod === 'WOR804' && !canUseWor804) {
-            return canUseWor119 ? 'WOR119' : 'NORMAL'
+            return 'NORMAL'
         }
         if (hasProcurementPart && procurementMethod === 'NONE') {
-            if (canUseWor119) return 'WOR119'
-            if (canUseWor804) return 'WOR804'
             return 'NORMAL'
         }
         return procurementMethod
     }, [hasProcurementPart, procurementMethod, canUseWor119, canUseWor804])
 
-    // แท็กด้านการเงินที่ตรวจพบอัตโนมัติจากรายการในตารางที่ 5
-   // แท็กการเงินที่ถูกล็อกตามรายการจริงในตารางที่ 5
+    // แท็กการเงินที่ถูกล็อกตามรายการจริงในตารางที่ 5
     const systemLockedFinanceTags = useMemo(() => {
         const tags = new Set<string>()
         nonProcurementExpenses.forEach(exp => {
@@ -634,7 +958,7 @@ export default function NewActivityRequestForm() {
         return tags
     }, [nonProcurementExpenses])
 
-    // แท็กด้านการเงินที่ตรวจพบอัตโนมัติจากรายการในตารางที่ 5 + การติ๊กเลือกเอง + การยืมเงิน
+    // แท็กด้านการเงินที่ตรวจพบอัตโนมัติ + การติ๊กเลือกเอง + การยืมเงิน
     const autoDetectedFinanceTags = useMemo(() => {
         const tags = new Set<string>(manualFinanceTags)
         systemLockedFinanceTags.forEach(t => tags.add(t))
@@ -650,29 +974,30 @@ export default function NewActivityRequestForm() {
         )
     }
 
-    const expenseNature: 'PROCUREMENT_ONLY' | 'NON_PROCUREMENT_ONLY' | 'MIXED' = useMemo(() => {
+    const expenseNature: ExpenseNatureType = useMemo(() => {
         if (hasProcurementPart && hasNonProcurementPart) return 'MIXED'
         if (!hasProcurementPart && hasNonProcurementPart) return 'NON_PROCUREMENT_ONLY'
-        return 'PROCUREMENT_ONLY'
-    }, [hasProcurementPart, hasNonProcurementPart])
+        if (hasProcurementPart && !hasNonProcurementPart) return 'PROCUREMENT_ONLY'
+        return effectiveProcurementMethod === 'NONE' ? 'NON_PROCUREMENT_ONLY' : 'PROCUREMENT_ONLY'
+    }, [hasProcurementPart, hasNonProcurementPart, effectiveProcurementMethod])
 
     const generatePreviewText = (exp: GeneralExpenseItem, idx: number) => {
         let t = `${idx + 1}. ${exp.item_name} `
         if (exp.expense_category === 'TRANSPORT' && exp.unit_a === 'กม.') {
             t +=
-                `ระยะทาง ไป-กลับ ${exp.qty_a || 0} ${exp.unit_a}ต่อเที่ยว ` +
-                (exp.unit_b ? `จำนวน ${exp.qty_b || 0} ${exp.unit_b} ` : '') +
-                `อัตรา ${exp.unit_price || 0} บาท/${exp.unit_a} `
+                `ระยะทาง ไป-กลับ ${exp.qty_a === '' ? 0 : exp.qty_a} ${exp.unit_a}ต่อเที่ยว ` +
+                (exp.unit_b ? `จำนวน ${exp.qty_b === '' ? 0 : exp.qty_b} ${exp.unit_b} ` : '') +
+                `อัตรา ${exp.unit_price === '' ? 0 : exp.unit_price} บาท/${exp.unit_a} `
         } else {
-            if (exp.unit_a) t += `จำนวน ${exp.qty_a || 0} ${exp.unit_a} `
+            if (exp.unit_a) t += `จำนวน ${exp.qty_a === '' ? 0 : exp.qty_a} ${exp.unit_a} `
             if (exp.unit_b) {
                 t +=
                     (exp.unit_a === 'คน' && (exp.unit_b === 'วัน' || exp.unit_b === 'คืน')
                         ? 'คนละ '
-                        : 'จำนวน ') + `${exp.qty_b || 0} ${exp.unit_b} `
+                        : 'จำนวน ') + `${exp.qty_b === '' ? 0 : exp.qty_b} ${exp.unit_b} `
             }
             t +=
-                `อัตรา ${exp.unit_price || 0} บาท` +
+                `อัตรา ${exp.unit_price === '' ? 0 : exp.unit_price} บาท` +
                 (exp.unit_b && exp.unit_a
                     ? `/${exp.unit_b}/${exp.unit_a} `
                     : exp.unit_b
@@ -681,103 +1006,363 @@ export default function NewActivityRequestForm() {
                             ? `/${exp.unit_a} `
                             : ' ')
         }
-        t += `เป็นเงิน ${exp.total.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`
+        t += `เป็นเงิน ${formatMoney(exp.total)} บาท`
         return t
     }
 
     const handleAddBudgetSource = () =>
-        setBudgetSources(prev => [...prev, { id: Date.now(), fromActivityId: '', fundType: '', max: 0, amount: 0 }])
+        setBudgetSources(prev => [
+            ...prev,
+            { id: makeUniqueId('SRC'), fromActivityId: '', fundType: '', max: 0, amount: 0 }
+        ])
 
-    const handleRemoveBudgetSource = (id: number) =>
+    const handleRemoveBudgetSource = (id: string) =>
         setBudgetSources(prev => prev.filter(s => s.id !== id))
 
-    const handleSourceChange = (id: number, field: string, value: string | number) => {
+    const handleSourceChange = (id: string, field: 'fromActivityId' | 'amount', value: string) => {
         setBudgetSources(prev =>
             prev.map(s => {
                 if (s.id !== id) return s
-                const updated = { ...s, [field]: value }
+                const updated = { ...s }
                 if (field === 'fromActivityId') {
+                    updated.fromActivityId = value
                     const act = masterData?.activities?.find((a: any) => a.id === value)
                     updated.fundType = act?.fund_type || ''
-                    updated.max = act ? Number(act.budget_allocated) : 0
+                    updated.max = act ? Math.max(0, Number(act.budget_allocated) || 0) : 0
                     updated.amount = 0
-                }
-                if (field === 'amount') {
-                    updated.amount = Number(value) > s.max ? s.max : Number(value)
+                } else {
+                    const numeric = Math.max(0, Number(value) || 0)
+                    updated.amount = Math.min(s.max, numeric)
                 }
                 return updated
             })
         )
     }
 
-    const totalTransferredBudget = budgetSources.reduce((sum, src) => sum + Number(src.amount || 0), 0)
+    const totalTransferredBudget = round2(
+        budgetSources.reduce((sum, src) => sum + (Number(src.amount) || 0), 0)
+    )
 
     const selectedActivity = masterData?.activities?.find((a: any) => a.id === formData.activity_id)
     const parentProject = selectedActivity
         ? masterData?.projects?.find((p: any) => p.id === selectedActivity.project_id)
         : null
-    const projOwner = parentProject
-        ? masterData?.employees?.find((e: any) => e.emp_code === parentProject.emp_code)
-        : null
-    const activityOwner = selectedActivity
-        ? masterData?.employees?.find((e: any) => e.emp_code === selectedActivity.emp_code)
-        : null
+    const projOwner = parentProject ? findEmpByCode(parentProject.emp_code) : null
+    const activityOwner = selectedActivity ? findEmpByCode(selectedActivity.emp_code) : null
     const reqFullName = activityOwner
-        ? `${activityOwner.prefix}${activityOwner.first_name} ${activityOwner.last_name}`
-        : 'รอเลือกกิจกรรม...'
-    const reqRole = activityOwner?.role_name || '-'
+        ? formatEmpName(activityOwner)
+        : selectedActivity
+            ? 'ยังไม่ระบุผู้รับผิดชอบในทะเบียนกิจกรรม'
+            : 'รอเลือกกิจกรรม...'
+    const reqRole = activityOwner?.role_name || activityOwner?.position_title || '-'
+
     const actDeptInfo = selectedActivity
-        ? masterData?.departments?.find((d: any) => d.subdepartment_id === selectedActivity.subdepartment_id)
+        ? (masterData?.departments || []).find(
+            (d: any) => String(d.subdepartment_id).trim() === String(selectedActivity.subdepartment_id).trim()
+        )
         : null
-    const step1Name = actDeptInfo?.subdepartment_name ? `หัวหน้า${actDeptInfo.subdepartment_name}` : 'หัวหน้างานย่อยต้นเรื่อง'
-    const step2Name = actDeptInfo?.department_name ? `หัวหน้า${actDeptInfo.department_name}` : 'หัวหน้ากลุ่มบริหาร'
-    const step3Name = actDeptInfo?.department_name ? `รองผู้อำนวยการ${actDeptInfo.department_name}` : 'รองผู้อำนวยการกลุ่มบริหาร'
+
+    // ตัวอย่างเส้นทางการเสนอเรื่อง 6 ขั้นให้ตรงกับหน้า [id]/page.tsx และ actions.ts
+    const approvalPreview = useMemo(() => {
+        if (!selectedActivity) return null
+        const employees: any[] = masterData?.employees || []
+        const departments: any[] = masterData?.departments || []
+
+        const findDeptHeadByCode = (deptRow: any) => {
+            if (!deptRow) return null
+            const emp = findEmpByCode(deptRow.head_emp_code || deptRow.emp_code)
+            if (!emp || isDeputyEmp(emp)) return null
+            return emp
+        }
+
+        const findSubDeptHeadInUnit = (targetDeptRow: any) => {
+            if (!targetDeptRow?.subdepartment_id) return null
+            const subId = String(targetDeptRow.subdepartment_id).trim()
+            const inUnit = employees.filter(
+                e =>
+                    String(e.subdepartment_id || '').trim() === subId &&
+                    !isDeputyEmp(e) &&
+                    normalizeText(e.role_name).includes('หัวหน้า')
+            )
+            return (
+                inUnit.find(e => {
+                    const r = normalizeText(e.role_name)
+                    return !r.includes('หัวหน้ากลุ่ม') && !r.includes('หัวหน้าฝ่าย')
+                }) ||
+                inUnit[0] ||
+                null
+            )
+        }
+
+        const findByRoleKw = (keywords: string[], excludeDeputy = false) => {
+            const cleanKw = keywords.map(normalizeText).filter(Boolean)
+            const pool = excludeDeputy ? employees.filter(e => !isDeputyEmp(e)) : employees
+            for (const kw of cleanKw) {
+                const hit = pool.find(e => normalizeText(e.role_name).includes(kw))
+                if (hit) return hit
+            }
+            for (const kw of cleanKw) {
+                const hit = pool.find(e => normalizeText(e.position_title).includes(kw))
+                if (hit) return hit
+            }
+            return null
+        }
+
+        const findDeputy = (deptName: string, extra: string[] = []) => {
+            const normDept = normalizeText(deptName)
+            const core = normalizeDeptCore(deptName)
+            const shortCore = core.replace(/^งาน/, '')
+            const kwList = Array.from(
+                new Set(
+                    [
+                        normDept ? `รองผู้อำนวยการ${normDept}` : '',
+                        core ? `รองผู้อำนวยการกลุ่มบริหาร${core}` : '',
+                        core ? `รองผู้อำนวยการฝ่ายบริหาร${core}` : '',
+                        core ? `รองผู้อำนวยการกลุ่ม${core}` : '',
+                        core ? `รองผู้อำนวยการฝ่าย${core}` : '',
+                        shortCore ? `รองผู้อำนวยการกลุ่ม${shortCore}` : '',
+                        shortCore ? `รองผู้อำนวยการฝ่าย${shortCore}` : '',
+                        ...extra,
+                        core,
+                        shortCore
+                    ]
+                        .map(normalizeText)
+                        .filter(k => k.length >= 3)
+                )
+            )
+            const deputies = employees.filter(isDeputyEmp)
+            const ordered = [
+                ...deputies.filter(e => !empRoleNorm(e).includes('ผู้ช่วยผู้อำนวยการ') && !empRoleNorm(e).includes('ผู้ช่วยผอ')),
+                ...deputies.filter(e => empRoleNorm(e).includes('ผู้ช่วยผู้อำนวยการ') || empRoleNorm(e).includes('ผู้ช่วยผอ'))
+            ]
+            for (const kw of kwList) {
+                const hit = ordered.find(e => normalizeText(e.role_name).includes(kw))
+                if (hit) return hit
+            }
+            for (const kw of kwList) {
+                const hit = ordered.find(e => normalizeText(e.position_title).includes(kw))
+                if (hit) return hit
+            }
+            if (normDept) {
+                const groupSubIds = new Set(
+                    departments
+                        .filter(d => normalizeText(d.department_name) === normDept && d.subdepartment_id)
+                        .map(d => String(d.subdepartment_id).trim())
+                )
+                if (groupSubIds.size > 0) {
+                    return ordered.find(e => e.subdepartment_id && groupSubIds.has(String(e.subdepartment_id).trim())) || null
+                }
+            }
+            return null
+        }
+
+        const deptName = actDeptInfo?.department_name || ''
+        const step1Emp = actDeptInfo
+            ? findDeptHeadByCode(actDeptInfo) ||
+            findByRoleKw(
+                [
+                    actDeptInfo.subdepartment_role_name || '',
+                    actDeptInfo.subdepartment_name ? `หัวหน้า${actDeptInfo.subdepartment_name}` : ''
+                ].filter(Boolean),
+                true
+            ) ||
+            findSubDeptHeadInUnit(actDeptInfo)
+            : null
+
+        const step2Emp = deptName ? findDeputy(deptName) : null
+
+        const planDeptRow =
+            departments.find(d => normalizeText(d.subdepartment_name) === 'งานแผนงาน') ||
+            departments.find(d => normalizeText(d.subdepartment_role_name) === 'หัวหน้างานแผนงาน') ||
+            departments.find(
+                d => normalizeText(d.subdepartment_name).includes('แผนงาน') || normalizeText(d.subdepartment_role_name).includes('แผนงาน')
+            ) ||
+            null
+
+        const step3Emp =
+            findDeptHeadByCode(planDeptRow) ||
+            findByRoleKw(['หัวหน้างานแผนงาน', 'หัวหน้างานแผน', 'หัวหน้าฝ่ายแผนงาน', 'หัวหน้าแผนงาน'], true) ||
+            findSubDeptHeadInUnit(planDeptRow) ||
+            employees.find(e => !isDeputyEmp(e) && empRoleNorm(e).includes('หัวหน้า') && empRoleNorm(e).includes('แผนงาน')) ||
+            null
+
+        const step4Emp =
+            findByRoleKw(
+                [
+                    'หัวหน้ากลุ่มบริหารงบประมาณ',
+                    'หัวหน้าฝ่ายบริหารงบประมาณ',
+                    'หัวหน้ากลุ่มงานบริหารงบประมาณ',
+                    'หัวหน้ากลุ่มงบประมาณ',
+                    'หัวหน้าฝ่ายงบประมาณ'
+                ],
+                true
+            ) ||
+            employees.find(
+                e =>
+                    !isDeputyEmp(e) &&
+                    (empRoleNorm(e).includes('หัวหน้ากลุ่ม') || empRoleNorm(e).includes('หัวหน้าฝ่าย')) &&
+                    empRoleNorm(e).includes('งบประมาณ')
+            ) ||
+            null
+
+        const step5Emp = findDeputy('กลุ่มบริหารงบประมาณ', [
+            'รองผู้อำนวยการกลุ่มบริหารงบประมาณ',
+            'รองผู้อำนวยการฝ่ายบริหารงบประมาณ',
+            'รองผู้อำนวยการงบประมาณ'
+        ])
+
+        const step6Emp = employees.find(isDirectorEmp) || null
+
+        return [
+            {
+                label: actDeptInfo?.subdepartment_role_name || (actDeptInfo?.subdepartment_name ? `หัวหน้า${actDeptInfo.subdepartment_name}` : 'หัวหน้างานย่อยต้นเรื่อง'),
+                name: formatEmpName(step1Emp),
+                tone: 'bg-gray-800 border-gray-600 text-gray-200'
+            },
+            {
+                label: deptName ? `รองผู้อำนวยการ${deptName}` : 'รองผู้อำนวยการกลุ่มบริหารต้นเรื่อง',
+                name: formatEmpName(step2Emp),
+                tone: 'bg-gray-800 border-gray-600 text-gray-200'
+            },
+            {
+                label: 'หัวหน้างานแผนงาน',
+                name: formatEmpName(step3Emp),
+                tone: 'bg-amber-900/30 border-amber-500 text-amber-300'
+            },
+            {
+                label: 'หัวหน้ากลุ่มบริหารงบประมาณ',
+                name: formatEmpName(step4Emp),
+                tone: 'bg-sky-950/60 border-sky-500/60 text-sky-200'
+            },
+            {
+                label: 'รองผู้อำนวยการกลุ่มบริหารงบประมาณ',
+                name: formatEmpName(step5Emp),
+                tone: 'bg-sky-950/60 border-sky-500/60 text-sky-200'
+            },
+            {
+                label: 'ผู้อำนวยการโรงเรียน (อนุมัติ)',
+                name: formatEmpName(step6Emp),
+                tone: 'bg-[#008080] border-[#98FB98] text-white font-bold shadow-lg'
+            }
+        ]
+    }, [selectedActivity, actDeptInfo, masterData?.employees, masterData?.departments, findEmpByCode])
 
     // ==========================================
     // ฟังก์ชันบันทึกข้อมูล (Save)
     // ==========================================
-    const handleSave = async (saveStatus: 'DRAFT' | 'PENDING') => {
+    const handleSave = async (saveStatus: 'DRAFT' | 'PENDING' | string) => {
         if (!formData.activity_id) {
             alert('กรุณาเลือกกิจกรรมที่ต้องการดำเนินการก่อนบันทึก')
             return
         }
-        if (grandTotal <= 0) {
+
+        if (formData.start_date && formData.end_date && formData.end_date < formData.start_date) {
+            alert('วันที่สิ้นสุดกิจกรรมต้องไม่ก่อนวันที่เริ่มกิจกรรม')
+            return
+        }
+
+        if (formData.target_others.length > 100) {
+            alert(`ข้อความกลุ่มเป้าหมายอื่น ๆ ยาวเกิน 100 ตัวอักษร (${formData.target_others.length}/100) กรุณาย่อชื่อให้สั้นลง`)
+            return
+        }
+
+        // ตรวจแถวที่มียอดเงินแต่ไม่ได้กรอกชื่อรายการ
+        const unnamedMaterial = materialExpenses.find(
+            m => m.item_name.trim() === '' && Number(m.total) > 0
+        )
+        if (unnamedMaterial) {
+            alert('พบรายการพัสดุที่มียอดเงินแต่ยังไม่ได้กรอกชื่อรายการ กรุณากรอกชื่อหรือลบแถวออกก่อนบันทึก')
+            return
+        }
+
+        const unnamedGeneral = generalExpenses.find(
+            g => g.item_name.trim() === '' && Number(g.total) > 0
+        )
+        if (unnamedGeneral) {
+            alert('พบรายการค่าใช้จ่ายอื่นที่มียอดเงินแต่ยังไม่ได้ระบุรายละเอียด กรุณากรอกรายละเอียดหรือลบแถวออกก่อนบันทึก')
+            return
+        }
+
+        const cleanMaterials = materialExpenses.filter(m => m.item_name.trim() !== '')
+        const cleanGenerals = generalExpenses.filter(g => g.item_name.trim() !== '')
+
+        const cleanMatTotal = round2(cleanMaterials.reduce((s, i) => s + (Number(i.total) || 0), 0))
+        const cleanGenTotal = round2(cleanGenerals.reduce((s, i) => s + (Number(i.total) || 0), 0))
+        const cleanGrandTotal = round2(cleanMatTotal + cleanGenTotal)
+
+        if (cleanGrandTotal <= 0) {
             if (!confirm('เอกสารนี้ไม่มียอดการใช้จ่ายงบประมาณ ต้องการบันทึกต่อหรือไม่?')) return
         }
 
-        const selectedBuyer = masterData?.employees?.find((e: any) => e.emp_code === buyerEmpCode)
-        const buyerName = selectedBuyer
-            ? `${selectedBuyer.prefix || ''}${selectedBuyer.first_name || ''} ${selectedBuyer.last_name || ''}`.trim()
-            : null
+        const cleanHasContract = cleanGenerals.some(g => g.expense_category === 'CONTRACT')
+        const cleanHasNonProc = cleanGenerals.some(g => g.expense_category !== 'CONTRACT')
+        const cleanHasProcPart = cleanMaterials.length > 0 || cleanHasContract
+
+        const cleanExpenseNature: ExpenseNatureType =
+            cleanHasProcPart && cleanHasNonProc
+                ? 'MIXED'
+                : !cleanHasProcPart && cleanHasNonProc
+                    ? 'NON_PROCUREMENT_ONLY'
+                    : cleanHasProcPart
+                        ? 'PROCUREMENT_ONLY'
+                        : effectiveProcurementMethod === 'NONE'
+                            ? 'NON_PROCUREMENT_ONLY'
+                            : 'PROCUREMENT_ONLY'
+
+        const cleanProcMethod: ProcurementMethodType = cleanHasProcPart
+            ? effectiveProcurementMethod === 'NONE'
+                ? 'NORMAL'
+                : effectiveProcurementMethod
+            : effectiveProcurementMethod
+
+        const isWor804 = cleanProcMethod === 'WOR804'
+        const selectedBuyer = isWor804 ? findEmpByCode(buyerEmpCode) : null
+        const buyerName = selectedBuyer ? formatEmpName(selectedBuyer) : null
         const buyerPosition = selectedBuyer?.position_title || selectedBuyer?.role_name || null
+
+        // ป้องกันการลดสถานะจาก PENDING / APPROVED กลับเป็น DRAFT ในโหมดแก้ไข
+        const normalizedExistingStatus = String(existingStatus || 'DRAFT').trim().toUpperCase()
+        const normalizedRequestedStatus = String(saveStatus || 'DRAFT').trim().toUpperCase()
+        const statusToSave =
+            isEditMode && normalizedExistingStatus !== 'DRAFT'
+                ? normalizedExistingStatus
+                : normalizedRequestedStatus
 
         setIsSavingDraft(true)
         try {
             const payload = {
                 formData: {
                     ...formData,
-                    expense_nature: expenseNature,
-                    procurement_method: effectiveProcurementMethod,
+                    subdepartment_id: selectedActivity?.subdepartment_id || null,
+                    expense_nature: cleanExpenseNature,
+                    procurement_method: cleanProcMethod,
                     payment_method: paymentMethod,
-                    buyer_emp_code: buyerEmpCode || null,
+                    buyer_emp_code: isWor804 ? (buyerEmpCode || null) : null,
                     buyer_name: buyerName,
                     buyer_position: buyerPosition,
                     finance_tags: autoDetectedFinanceTags
                 },
-                materialExpenses,
-                generalExpenses,
-                budgetSources,
+                materialExpenses: cleanMaterials,
+                generalExpenses: cleanGenerals,
+                budgetSources: budgetSources.filter(s => s.fromActivityId && Number(s.amount) > 0),
                 requestMode,
-                status: saveStatus,
-                grandTotal,
+                status: statusToSave,
+                grandTotal: cleanGrandTotal,
                 projectId: selectedActivity?.project_id,
-                empCode: currentUserCode
+                empCode: selectedActivity?.emp_code || masterData?.currentUserEmpCode || ''
             }
 
-            const res = await saveActivityRequest(payload)
+            const res = isEditMode
+                ? await updateActivityRequest(editId, payload)
+                : await saveActivityRequest(payload)
 
             if (res.success && 'id' in res && res.id) {
-                alert(`บันทึกข้อมูลสำเร็จ! (ID: ${res.id})`)
+                const displayRef = ('requestNo' in res && res.requestNo) || existingRequestNo || res.id
+                alert(
+                    isEditMode
+                        ? `บันทึกการแก้ไขคำขอ ${displayRef} เรียบร้อยแล้ว!`
+                        : `บันทึกข้อมูลสำเร็จ! (${displayRef})`
+                )
                 router.push(`/smartschool/planning/requests/${res.id}`)
             } else {
                 const errMsg = 'error' in res ? res.error : 'ไม่สามารถบันทึกข้อมูลได้'
@@ -792,6 +1377,7 @@ export default function NewActivityRequestForm() {
     }
 
     const startSearchListening = () => {
+        if (typeof window === 'undefined') return
         if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
             alert('เบราว์เซอร์ของคุณไม่รองรับการพิมพ์ด้วยเสียง (แนะนำ Google Chrome)')
             return
@@ -804,8 +1390,10 @@ export default function NewActivityRequestForm() {
 
         recognition.onstart = () => setIsSearchListening(true)
         recognition.onresult = (event: any) => {
-            const transcript = event.results[0][0].transcript
-            setMaterialSearchQuery(prev => (prev ? `${prev} ${transcript}` : transcript))
+            const transcript = String(event?.results?.[0]?.[0]?.transcript || '').trim()
+            if (transcript) {
+                setMaterialSearchQuery(prev => (prev ? `${prev} ${transcript}` : transcript))
+            }
         }
         recognition.onerror = () => setIsSearchListening(false)
         recognition.onend = () => setIsSearchListening(false)
@@ -820,19 +1408,45 @@ export default function NewActivityRequestForm() {
         )
     }
 
+    if (editLoadError) {
+        return (
+            <div className="min-h-screen bg-[#0B1528] text-white flex justify-center items-center p-6">
+                <div className="bg-red-950/70 border border-red-500 rounded-xl p-6 max-w-md text-center space-y-3">
+                    <AlertTriangle className="w-10 h-10 text-red-400 mx-auto" />
+                    <div className="font-bold text-lg text-red-200">ไม่สามารถโหลดคำขอเพื่อแก้ไขได้</div>
+                    <div className="text-sm text-gray-300">{editLoadError}</div>
+                    <Link
+                        href="/smartschool/planning/tracking"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm"
+                    >
+                        <ArrowLeft className="w-4 h-4" /> กลับหน้าติดตามแผนงาน
+                    </Link>
+                </div>
+            </div>
+        )
+    }
+
     return (
         <div className="min-h-screen bg-[#0B1528] text-white p-4 font-sans pb-20">
-            <Link
-                href="/smartschool"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-300 hover:text-[#98FB98] hover:underline transition-colors mb-1 print:hidden"
-            >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>กลับหน้าหลัก SmartSchool</span>
-            </Link>
+            <div className="max-w-7xl mx-auto mb-2 print:hidden">
+                <Link
+                    href="/smartschool"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-300 hover:text-[#98FB98] hover:underline transition-colors"
+                >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>กลับหน้าหลัก SmartSchool</span>
+                </Link>
+            </div>
+
             <header className="max-w-7xl mx-auto mb-6 flex flex-wrap justify-between items-center gap-3 bg-[#002B49] p-4 rounded-xl shadow-lg border-b-4 border-[#008080]">
                 <div>
-                    <h1 className="text-xl font-bold text-white flex items-center gap-2">
-                        <FileText className="w-6 h-6 text-[#98FB98]" /> สร้างบันทึกข้อความขออนุญาตดำเนินโครงการ
+                    <h1 className="text-xl font-bold text-white flex flex-wrap items-center gap-2">
+                        <FileText className="w-6 h-6 text-[#98FB98] shrink-0" />
+                        <span>
+                            {isEditMode
+                                ? `แก้ไขการตั้งค่าบันทึกขออนุญาต${existingRequestNo ? ` (${existingRequestNo})` : ''}`
+                                : 'สร้างบันทึกข้อความขออนุญาตดำเนินโครงการ'}
+                        </span>
                     </h1>
                     <p className="text-sm text-teal-300 mt-1">
                         ผู้เบิก (อ้างอิงตามกิจกรรม): <span className="text-white font-bold">{reqFullName}</span> ({reqRole})
@@ -842,10 +1456,10 @@ export default function NewActivityRequestForm() {
                 <div className="flex flex-wrap items-center gap-2">
                     <ProcurementGuideDrawer />
                     <Link
-                        href="/smartschool/planning"
+                        href={isEditMode ? `/smartschool/planning/requests/${encodeURIComponent(editId)}` : '/smartschool/planning'}
                         className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm border border-gray-600 transition-colors"
                     >
-                        ย้อนกลับ
+                        {isEditMode ? 'กลับหน้าเอกสาร A4' : 'ย้อนกลับ'}
                     </Link>
                 </div>
             </header>
@@ -859,8 +1473,8 @@ export default function NewActivityRequestForm() {
                             type="button"
                             onClick={() => setRequestMode(1)}
                             className={`p-4 rounded-xl border text-left transition-all ${requestMode === 1
-                                    ? 'bg-[#008080]/30 border-[#008080] shadow-[0_0_15px_rgba(0,128,128,0.2)]'
-                                    : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
+                                ? 'bg-[#008080]/30 border-[#008080] shadow-[0_0_15px_rgba(0,128,128,0.2)]'
+                                : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
                                 }`}
                         >
                             <h3 className={`font-bold ${requestMode === 1 ? 'text-teal-300' : 'text-gray-300'}`}>
@@ -872,8 +1486,8 @@ export default function NewActivityRequestForm() {
                             type="button"
                             onClick={() => setRequestMode(2)}
                             className={`p-4 rounded-xl border text-left transition-all ${requestMode === 2
-                                    ? 'bg-amber-900/30 border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)]'
-                                    : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
+                                ? 'bg-amber-900/30 border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)]'
+                                : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
                                 }`}
                         >
                             <h3 className={`font-bold ${requestMode === 2 ? 'text-amber-400' : 'text-gray-300'}`}>
@@ -885,8 +1499,8 @@ export default function NewActivityRequestForm() {
                             type="button"
                             onClick={() => setRequestMode(3)}
                             className={`p-4 rounded-xl border text-left transition-all ${requestMode === 3
-                                    ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
-                                    : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
+                                ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
+                                : 'bg-[#0B1528] border-gray-700 hover:border-gray-500'
                                 }`}
                         >
                             <h3 className={`font-bold ${requestMode === 3 ? 'text-blue-400' : 'text-gray-300'}`}>
@@ -914,8 +1528,11 @@ export default function NewActivityRequestForm() {
                             <input
                                 type="text"
                                 readOnly
-                                value="ออกอัตโนมัติ"
-                                className="w-full bg-[#0B1528] border border-gray-700 rounded p-2.5 text-gray-500 text-sm text-center"
+                                value={existingRequestNo || 'ออกอัตโนมัติ'}
+                                className={`w-full bg-[#0B1528] border rounded p-2.5 text-sm text-center ${existingRequestNo
+                                    ? 'border-teal-500/60 text-[#98FB98] font-mono font-bold'
+                                    : 'border-gray-700 text-gray-500'
+                                    }`}
                             />
                         </div>
                         <div className="col-span-12 md:col-span-3">
@@ -957,7 +1574,7 @@ export default function NewActivityRequestForm() {
                                 <div className="col-span-2 md:col-span-1">
                                     <span className="text-xs text-gray-400 block">ผู้รับผิดชอบโครงการ</span>
                                     <span className="text-sm font-bold text-amber-400">
-                                        {projOwner ? `${projOwner.first_name} ${projOwner.last_name}` : '-'}
+                                        {projOwner ? formatEmpName(projOwner) : '-'}
                                     </span>
                                 </div>
                                 <div>
@@ -969,12 +1586,9 @@ export default function NewActivityRequestForm() {
                                     <span className="text-sm text-white">{selectedActivity.fund_type || 'เงินอุดหนุน'}</span>
                                 </div>
                                 <div>
-                                    <span className="text-xs text-gray-400 block">งบจัดสรร / คงเหลือ</span>
-                                    <span className="text-sm font-mono text-white">
-                                        {Number(selectedActivity.budget_allocated).toLocaleString()} /{' '}
-                                        <span className="text-[#98FB98] font-bold">
-                                            {Number(selectedActivity.budget_allocated).toLocaleString()}
-                                        </span>
+                                    <span className="text-xs text-gray-400 block">งบจัดสรรตามแผน</span>
+                                    <span className="text-sm font-mono text-[#98FB98] font-bold">
+                                        {formatMoney(Number(selectedActivity.budget_allocated) || 0)} บาท
                                     </span>
                                 </div>
                             </div>
@@ -998,26 +1612,27 @@ export default function NewActivityRequestForm() {
                                                     onChange={e => handleSourceChange(source.id, 'fromActivityId', e.target.value)}
                                                     className="w-full bg-[#E8F8F5] border border-[#008080] text-[#002B49] rounded px-3 py-2 outline-none text-sm"
                                                 >
-                                                    <option value="">-- เลือกกิจกรรมที่มีงบเหลือ --</option>
+                                                    <option value="">-- เลือกกิจกรรมต้นทาง --</option>
                                                     {(masterData?.activities || [])
                                                         .filter((a: any) => a.id !== formData.activity_id)
                                                         .map((a: any) => {
-                                                            const owner = masterData?.employees?.find((e: any) => e.emp_code === a.emp_code)
-                                                            const ownerName = owner ? `${owner.first_name} ${owner.last_name}` : '-'
+                                                            const owner = findEmpByCode(a.emp_code)
+                                                            const ownerName = owner ? formatEmpName(owner) : '-'
                                                             return (
                                                                 <option key={a.id} value={a.id}>
-                                                                    [{a.activity_code}] {a.activity_name} (จัดสรร{' '}
-                                                                    {Number(a.budget_allocated).toLocaleString()} | เหลือ{' '}
-                                                                    {Number(a.budget_allocated).toLocaleString()} | {a.fund_type} | โดย {ownerName})
+                                                                    [{a.activity_code}] {a.activity_name} (งบจัดสรร{' '}
+                                                                    {Number(a.budget_allocated || 0).toLocaleString('th-TH')} | {a.fund_type || '-'} | โดย {ownerName})
                                                                 </option>
                                                             )
                                                         })}
                                                 </select>
                                             </div>
-                                            <div className="w-full lg:w-40 flex items-end gap-2">
+                                            <div className="w-full lg:w-44 flex items-end gap-2">
                                                 <div className="flex-1">
                                                     <input
                                                         type="number"
+                                                        min={0}
+                                                        max={source.max || undefined}
                                                         value={source.amount || ''}
                                                         onChange={e => handleSourceChange(source.id, 'amount', e.target.value)}
                                                         className="w-full bg-[#002B49] border border-amber-500 rounded px-3 py-2 text-sm text-white text-right outline-none font-bold"
@@ -1036,7 +1651,7 @@ export default function NewActivityRequestForm() {
                                             </div>
                                         </div>
                                     ))}
-                                    <div className="flex justify-between items-center mt-2">
+                                    <div className="flex flex-wrap justify-between items-center gap-2 mt-2">
                                         <button
                                             type="button"
                                             onClick={handleAddBudgetSource}
@@ -1047,7 +1662,7 @@ export default function NewActivityRequestForm() {
                                         <div className="text-right text-sm">
                                             รวมโอนเพิ่ม:{' '}
                                             <span className="text-xl font-bold text-amber-400 font-mono ml-2">
-                                                {totalTransferredBudget.toLocaleString()}
+                                                {formatMoney(totalTransferredBudget)}
                                             </span>{' '}
                                             บาท
                                         </div>
@@ -1055,6 +1670,7 @@ export default function NewActivityRequestForm() {
                                 </div>
                             </div>
                         )}
+
                         {requestMode === 3 && (
                             <div className="col-span-12 bg-blue-900/20 border border-blue-500/30 p-5 rounded-lg mt-2">
                                 <label className="text-sm text-blue-300 font-bold block mb-2">
@@ -1094,6 +1710,7 @@ export default function NewActivityRequestForm() {
                             <input
                                 type="date"
                                 name="end_date"
+                                min={formData.start_date || undefined}
                                 value={formData.end_date}
                                 onChange={handleFormChange}
                                 className="w-full bg-[#E8F8F5] border border-[#008080] text-[#002B49] font-bold rounded p-2.5 outline-none"
@@ -1200,8 +1817,8 @@ export default function NewActivityRequestForm() {
                                             type="button"
                                             onClick={() => handleQuickPickExternalPreset(preset)}
                                             className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${active
-                                                    ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
-                                                    : 'bg-[#002B49] border-gray-600 text-gray-300 hover:border-teal-400 hover:text-white'
+                                                ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
+                                                : 'bg-[#002B49] border-gray-600 text-gray-300 hover:border-teal-400 hover:text-white'
                                                 }`}
                                         >
                                             + {preset}
@@ -1302,8 +1919,8 @@ export default function NewActivityRequestForm() {
                                         <td className="px-2 py-2 text-center">
                                             <span
                                                 className={`text-[11px] font-mono px-2 py-1 rounded ${exp.item_code === 'NON-CATALOG'
-                                                        ? 'bg-amber-900/50 text-amber-400 border border-amber-600/50'
-                                                        : 'bg-[#002B49] text-teal-400 border border-[#008080]'
+                                                    ? 'bg-amber-900/50 text-amber-400 border border-amber-600/50'
+                                                    : 'bg-[#002B49] text-teal-400 border border-[#008080]'
                                                     }`}
                                             >
                                                 {exp.item_code}
@@ -1315,9 +1932,8 @@ export default function NewActivityRequestForm() {
                                                 onChange={val => handleMaterialChange(exp.id, 'item_name', val)}
                                                 placeholder="ชื่อพัสดุ..."
                                                 isMaterial={true}
-                                                expId={exp.id}
                                                 baseMaterials={baseMaterials}
-                                                onMaterialChange={handleMaterialChange}
+                                                onSelectCatalogMaterial={mat => handleSelectCatalogMaterial(exp.id, mat)}
                                             />
                                         </td>
                                         {showBrandColumn && (
@@ -1334,6 +1950,7 @@ export default function NewActivityRequestForm() {
                                         <td className="px-2 py-2">
                                             <input
                                                 type="number"
+                                                min={0}
                                                 value={exp.qty}
                                                 onChange={e => handleMaterialChange(exp.id, 'qty', e.target.value)}
                                                 className="w-full bg-gray-800 text-white px-2 py-1.5 rounded text-center outline-none"
@@ -1350,13 +1967,15 @@ export default function NewActivityRequestForm() {
                                         <td className="px-2 py-2">
                                             <input
                                                 type="number"
+                                                min={0}
+                                                step="0.01"
                                                 value={exp.unit_price}
                                                 onChange={e => handleMaterialChange(exp.id, 'unit_price', e.target.value)}
                                                 className="w-full bg-gray-800 text-white px-2 py-1.5 rounded text-right outline-none font-bold"
                                             />
                                         </td>
                                         <td className="px-3 py-2 text-right font-mono text-[#98FB98] font-bold bg-[#001f3f]/50">
-                                            {exp.total.toLocaleString('th-TH')}
+                                            {formatMoney(exp.total)}
                                         </td>
                                         <td className="px-2 py-2 text-center">
                                             <button
@@ -1393,7 +2012,7 @@ export default function NewActivityRequestForm() {
                         </div>
 
                         <div className="text-lg font-bold text-teal-400">
-                            รวมค่าพัสดุ: {materialTotal.toLocaleString('th-TH')} บาท
+                            รวมค่าพัสดุ: {formatMoney(materialTotal)} บาท
                         </div>
                     </div>
                 </div>
@@ -1433,8 +2052,8 @@ export default function NewActivityRequestForm() {
                                                 />
                                                 <span
                                                     className={`inline-block text-[10px] px-2 py-0.5 rounded font-bold ${exp.expense_category === 'CONTRACT'
-                                                            ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
-                                                            : 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                                                        ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
+                                                        : 'bg-amber-950 text-amber-300 border border-amber-500/40'
                                                         }`}
                                                 >
                                                     {exp.expense_category === 'CONTRACT'
@@ -1446,6 +2065,7 @@ export default function NewActivityRequestForm() {
                                         <td className="px-2 py-2">
                                             <input
                                                 type="number"
+                                                min={0}
                                                 value={exp.qty_a}
                                                 onChange={e => handleGeneralChange(exp.id, 'qty_a', e.target.value)}
                                                 className="w-full bg-gray-800 text-white px-2 py-1.5 rounded text-center outline-none"
@@ -1463,6 +2083,7 @@ export default function NewActivityRequestForm() {
                                             {exp.unit_b !== '' && (
                                                 <input
                                                     type="number"
+                                                    min={0}
                                                     value={exp.qty_b}
                                                     onChange={e => handleGeneralChange(exp.id, 'qty_b', e.target.value)}
                                                     className="w-full bg-gray-800 text-white px-2 py-1.5 rounded text-center outline-none"
@@ -1482,13 +2103,15 @@ export default function NewActivityRequestForm() {
                                         <td className="px-2 py-2">
                                             <input
                                                 type="number"
+                                                min={0}
+                                                step="0.01"
                                                 value={exp.unit_price}
                                                 onChange={e => handleGeneralChange(exp.id, 'unit_price', e.target.value)}
                                                 className="w-full bg-gray-800 text-white px-2 py-1.5 rounded text-right outline-none font-bold"
                                             />
                                         </td>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400 font-bold bg-[#001f3f]/50">
-                                            {exp.total.toLocaleString('th-TH')}
+                                            {formatMoney(exp.total)}
                                         </td>
                                         <td className="px-2 py-2 text-center">
                                             <button
@@ -1504,7 +2127,7 @@ export default function NewActivityRequestForm() {
                             </tbody>
                         </table>
                     </div>
-                    <div className="p-4 bg-[#0B1528] flex items-center justify-between border-b border-[#008080]/30">
+                    <div className="p-4 bg-[#0B1528] flex flex-wrap items-center justify-between gap-3 border-b border-[#008080]/30">
                         <button
                             type="button"
                             onClick={() => setIsExpenseModalOpen(true)}
@@ -1513,7 +2136,7 @@ export default function NewActivityRequestForm() {
                             <ListChecks className="w-5 h-5" /> เพิ่มค่าใช้จ่าย (เลือกจากระเบียบ)
                         </button>
                         <div className="text-lg font-bold text-amber-400">
-                            รวมค่าใช้จ่ายอื่น: {generalTotal.toLocaleString('th-TH')} บาท
+                            รวมค่าใช้จ่ายอื่น: {formatMoney(generalTotal)} บาท
                         </div>
                     </div>
 
@@ -1531,14 +2154,12 @@ export default function NewActivityRequestForm() {
                     )}
                 </div>
 
-                {/* ======================================================================== */}
-                {/* 6. จำแนกประเภทและแท็กการดำเนินการ (พัสดุ vs ค่าใช้จ่ายมิใช่ระเบียบพัสดุ)  */}
-                {/* ======================================================================== */}
+                {/* 6. จำแนกประเภทและแท็กการดำเนินการ (พัสดุ vs ค่าใช้จ่ายมิใช่ระเบียบพัสดุ) */}
                 <div className="bg-[#002B49] border border-teal-400/60 rounded-xl overflow-hidden shadow-xl">
                     <div className="bg-gradient-to-r from-[#002B49] to-[#008080] px-6 py-3.5 font-bold text-white flex flex-wrap justify-between items-center gap-2 border-b border-teal-500/40">
                         <div className="flex items-center gap-2">
                             <Tag className="w-5 h-5 text-[#98FB98]" />
-                            <span>6. จำแนกประเภทการจัดซื้อจัดจ้าง & แท็กการเบิกจ่าย (คัดกรองเข้าสู่ระบบอัตโนมัติ)</span>
+                            <span>6. จำแนกประเภทการจัดซื้อจัดจ้าง &amp; แท็กการเบิกจ่าย (คัดกรองเข้าสู่ระบบอัตโนมัติ)</span>
                         </div>
                         <ProcurementGuideDrawer triggerLabel="คู่มือเลือกวิธีจัดซื้อ & เบิกจ่าย" />
                     </div>
@@ -1549,37 +2170,41 @@ export default function NewActivityRequestForm() {
                             <div>
                                 <span className="text-gray-400 block">ลักษณะคำขอนี้:</span>
                                 <span className="font-bold text-sm text-[#98FB98]">
-                                    {expenseNature === 'MIXED'
-                                        ? 'แบบผสม (มีทั้งพัสดุ + ระเบียบการเงิน)'
-                                        : expenseNature === 'NON_PROCUREMENT_ONLY'
-                                            ? 'มิใช่ระเบียบพัสดุ (เบิกจ่ายตามระเบียบการเงิน)'
-                                            : 'จัดซื้อจัดจ้างตามระเบียบพัสดุ'}
+                                    {!hasProcurementPart && !hasNonProcurementPart
+                                        ? 'รอระบุรายการค่าใช้จ่าย (ข้อ 4 หรือข้อ 5)'
+                                        : expenseNature === 'MIXED'
+                                            ? 'แบบผสม (มีทั้งพัสดุ + ระเบียบการเงิน)'
+                                            : expenseNature === 'NON_PROCUREMENT_ONLY'
+                                                ? 'มิใช่ระเบียบพัสดุ (เบิกจ่ายตามระเบียบการเงิน)'
+                                                : 'จัดซื้อจัดจ้างตามระเบียบพัสดุ'}
                                 </span>
                             </div>
                             <div>
                                 <span className="text-gray-400 block">วงเงินส่วนพัสดุ (ซื้อ/จ้าง):</span>
                                 <span className="font-mono font-bold text-sm text-cyan-300">
-                                    {procurementAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                                    {formatMoney(procurementAmount)} บาท
                                 </span>
                             </div>
                             <div>
                                 <span className="text-gray-400 block">วงเงินส่วนมิใช่พัสดุ (การเงิน):</span>
                                 <span className="font-mono font-bold text-sm text-amber-300">
-                                    {nonProcurementAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                                    {formatMoney(nonProcurementAmount)} บาท
                                 </span>
                             </div>
                         </div>
 
-                        {/* ส่วน ก: เลือกรูปแบบการจัดซื้อจัดจ้างพัสดุ (แสดงครบทั้ง 4 ตัวเลือกตลอดเวลา) */}
+                        {/* ส่วน ก: เลือกรูปแบบการจัดซื้อจัดจ้างพัสดุ */}
                         <div className="space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="text-sm font-bold text-[#98FB98] flex items-center gap-2">
                                     <ShoppingCart className="w-4 h-4" />
-                                    ก. เลือกรูปแบบการจัดหาพัสดุ (ใช้คัดกรองหน้าจัดซื้อ ว 119 / ว 804 / ปกติ)
+                                    ก. เลือกรูปแบบการจัดหาพัสดุ (ใช้คัดกรองหน้าจัดซื้อ ปกติ / ว 119 / ว 804)
                                 </div>
                                 {!hasProcurementPart && (
                                     <span className="text-[11px] text-teal-300">
-                                        * สามารถเลือกไว้ล่วงหน้า หรือเพิ่มรายการพัสดุในข้อ 4 เพื่อให้ระบบเลือกให้อัตโนมัติ
+                                        {hasNonProcurementPart
+                                            ? 'ไม่มีรายการพัสดุ/จ้างเหมา ระบบตั้งเป็น “ไม่เข้ากระบวนการพัสดุ” ให้อัตโนมัติ'
+                                            : 'เมื่อเพิ่มพัสดุในข้อ 4 หรือจ้างเหมาบริการ ระบบจะตั้งต้นเป็น “จัดซื้อจัดจ้างระเบียบปกติ” และสลับเป็น ว 119 / ว 804 ได้ตามวงเงิน'}
                                     </span>
                                 )}
                             </div>
@@ -1596,8 +2221,8 @@ export default function NewActivityRequestForm() {
                                     {
                                         value: 'NORMAL' as ProcurementMethodType,
                                         title: 'จัดซื้อจัดจ้างระเบียบปกติ',
-                                        tag: 'ซื้อ / จ้าง / ก่อสร้าง',
-                                        desc: 'ใช้กับงานจัดซื้อจัดจ้างทั่วไป งานจ้างเหมาบริการ หรือวงเงินเกินเกณฑ์พิเศษ',
+                                        tag: 'ซื้อ / จ้าง (6 เอกสาร)',
+                                        desc: 'ค่าเริ่มต้นสำหรับงานจัดซื้อจัดจ้างทั่วไป งานจ้างเหมาบริการ หรือวงเงินเกินเกณฑ์พิเศษ',
                                         icon: FileText
                                     },
                                     {
@@ -1619,7 +2244,8 @@ export default function NewActivityRequestForm() {
                                     const disabled =
                                         (opt.value === 'WOR119' && !canUseWor119) ||
                                         (opt.value === 'WOR804' && !canUseWor804) ||
-                                        (opt.value === 'NONE' && hasProcurementPart)
+                                        (opt.value === 'NONE' && hasProcurementPart) ||
+                                        (opt.value !== 'NONE' && !hasProcurementPart && hasNonProcurementPart)
                                     const IconComp = opt.icon
 
                                     return (
@@ -1629,15 +2255,17 @@ export default function NewActivityRequestForm() {
                                             disabled={disabled}
                                             onClick={() => {
                                                 setProcurementMethod(opt.value)
-                                                if (opt.value === 'WOR804' && paymentMethod === 'DIRECT') {
-                                                    setPaymentMethod('BORROW')
+                                                if (opt.value === 'WOR804') {
+                                                    if (paymentMethod === 'DIRECT') setPaymentMethod('BORROW')
+                                                } else if (paymentMethod === 'ADVANCE') {
+                                                    setPaymentMethod('DIRECT')
                                                 }
                                             }}
                                             className={`text-left p-3.5 rounded-xl border transition space-y-2 ${disabled
-                                                    ? 'opacity-40 cursor-not-allowed bg-[#0B1528]/60 border-gray-800'
-                                                    : selected
-                                                        ? 'bg-teal-950/90 border-[#98FB98] shadow-[0_0_16px_rgba(152,251,152,0.16)]'
-                                                        : 'bg-[#0B1528] border-gray-700 hover:border-teal-500/60'
+                                                ? 'opacity-40 cursor-not-allowed bg-[#0B1528]/60 border-gray-800'
+                                                : selected
+                                                    ? 'bg-teal-950/90 border-[#98FB98] shadow-[0_0_16px_rgba(152,251,152,0.16)]'
+                                                    : 'bg-[#0B1528] border-gray-700 hover:border-teal-500/60'
                                                 }`}
                                         >
                                             <div className="flex items-center justify-between gap-2">
@@ -1662,7 +2290,7 @@ export default function NewActivityRequestForm() {
                                         <strong>ปิดตัวเลือก ว 804 อัตโนมัติ:</strong>{' '}
                                         {hasContractItem
                                             ? 'คำขอนี้มีรายการ "ค่าจ้างเหมาบริการ" ซึ่ง ว 804 ใช้ได้เฉพาะการจัดซื้อเท่านั้น (ให้เลือก ปกติ หรือ ว 119)'
-                                            : `วงเงินส่วนจัดซื้อพัสดุ (${procurementAmount.toLocaleString('th-TH')} บาท) เกิน 50,000 บาท`}
+                                            : `วงเงินส่วนจัดซื้อพัสดุ (${formatMoney(procurementAmount)} บาท) เกิน 50,000 บาท`}
                                     </div>
                                 </div>
                             )}
@@ -1682,7 +2310,7 @@ export default function NewActivityRequestForm() {
                                             <option value="">-- เจ้าหน้าที่พัสดุ หรือ เจ้าของกิจกรรม (ระบุภายหลังได้) --</option>
                                             {(masterData?.employees || []).map((emp: any) => (
                                                 <option key={emp.emp_code} value={emp.emp_code}>
-                                                    {emp.prefix}{emp.first_name} {emp.last_name}{' '}
+                                                    {formatEmpName(emp)}{' '}
                                                     {emp.position_title ? `(${emp.position_title})` : ''}
                                                 </option>
                                             ))}
@@ -1695,7 +2323,7 @@ export default function NewActivityRequestForm() {
                                             วิธีการชำระเงินค่าสินค้า
                                         </label>
                                         <select
-                                            value={paymentMethod}
+                                            value={paymentMethod === 'DIRECT' ? 'BORROW' : paymentMethod}
                                             onChange={e => setPaymentMethod(e.target.value as PaymentMethodType)}
                                             className="w-full bg-[#0B1528] border border-teal-500/50 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#98FB98]"
                                         >
@@ -1707,7 +2335,7 @@ export default function NewActivityRequestForm() {
                             )}
                         </div>
 
-                        {/* ส่วน ข: แท็กค่าใช้จ่ายมิใช่ระเบียบพัสดุ (ระเบียบการเงิน / เดินทาง / ฝึกอบรม / ยืมเงิน) */}
+                        {/* ส่วน ข: แท็กค่าใช้จ่ายมิใช่ระเบียบพัสดุ */}
                         <div className="space-y-3 pt-3 border-t border-teal-500/25">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="text-sm font-bold text-amber-300 flex items-center gap-2">
@@ -1715,7 +2343,7 @@ export default function NewActivityRequestForm() {
                                     ข. แท็กค่าใช้จ่ายตามระเบียบการเงิน (มิใช่ระเบียบพัสดุ)
                                 </div>
                                 <span className="text-[11px] text-gray-400">
-                                    ระบบติ๊กให้อัตโนมัติตามรายการที่เพิ่ม และสามารถติ๊กเลือกเพิ่มเติมได้
+                                    แท็กที่เกิดจากรายการในข้อ 5 จะล็อกให้อัตโนมัติ และสามารถติ๊กเลือกแท็กอื่นเพิ่มเติมได้
                                 </span>
                             </div>
 
@@ -1726,7 +2354,8 @@ export default function NewActivityRequestForm() {
                                     return (
                                         <label
                                             key={tagOpt.code}
-                                            className={`p-3 rounded-xl border flex items-start gap-3 transition ${isAutoLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'} ${isChecked
+                                            className={`p-3 rounded-xl border flex items-start gap-3 transition ${isAutoLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'
+                                                } ${isChecked
                                                     ? 'bg-amber-950/50 border-amber-400/70'
                                                     : 'bg-[#0B1528] border-gray-700 hover:border-amber-500/40'
                                                 }`}
@@ -1737,8 +2366,16 @@ export default function NewActivityRequestForm() {
                                                 disabled={isAutoLocked}
                                                 onChange={() => {
                                                     if (tagOpt.code === 'FIN_ADVANCE_BORROW') {
-                                                        setPaymentMethod(!isChecked ? 'BORROW' : 'DIRECT')
-                                                        setManualFinanceTags(prev => prev.filter(t => t !== 'FIN_ADVANCE_BORROW'))
+                                                        setPaymentMethod(
+                                                            !isChecked
+                                                                ? 'BORROW'
+                                                                : effectiveProcurementMethod === 'WOR804'
+                                                                    ? 'ADVANCE'
+                                                                    : 'DIRECT'
+                                                        )
+                                                        setManualFinanceTags(prev =>
+                                                            prev.filter(t => t !== 'FIN_ADVANCE_BORROW')
+                                                        )
                                                         return
                                                     }
                                                     toggleFinanceTag(tagOpt.code)
@@ -1746,8 +2383,13 @@ export default function NewActivityRequestForm() {
                                                 className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0 disabled:opacity-70"
                                             />
                                             <div>
-                                                <div className={`text-xs font-bold ${isChecked ? 'text-amber-300' : 'text-white'}`}>
-                                                    {tagOpt.label}
+                                                <div className={`text-xs font-bold flex flex-wrap items-center gap-1.5 ${isChecked ? 'text-amber-300' : 'text-white'}`}>
+                                                    <span>{tagOpt.label}</span>
+                                                    {isAutoLocked && (
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-normal">
+                                                            อัตโนมัติตามข้อ 5
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <div className="text-[11px] text-gray-400 mt-0.5">{tagOpt.desc}</div>
                                             </div>
@@ -1759,32 +2401,39 @@ export default function NewActivityRequestForm() {
                     </div>
                 </div>
 
-                {/* ยอดรวมสุทธิ และ Routing */}
+                {/* ยอดรวมสุทธิ */}
                 <div className="bg-[#001f3f] border border-[#98FB98]/50 rounded-xl p-6 shadow-xl text-center">
                     <h3 className="text-lg text-teal-100 mb-2">รวมวงเงินที่ขออนุมัติทั้งสิ้น (พัสดุ + ค่าใช้จ่ายอื่น)</h3>
                     <div className="text-4xl font-black text-[#98FB98] font-mono">
-                        {grandTotal.toLocaleString('th-TH')} <span className="text-xl">บาท</span>
+                        {formatMoney(grandTotal)} <span className="text-xl">บาท</span>
                     </div>
                 </div>
 
+                {/* เส้นทางการเสนอเรื่อง (6 ขั้นตรงกับหน้า [id]/page.tsx และ actions.ts) */}
                 <div className="bg-[#0B1528] border border-gray-700 rounded-xl p-6">
-                    <h3 className="text-[#98FB98] font-bold mb-4">เส้นทางการเสนอเรื่อง (Approval Routing)</h3>
-                    {!selectedActivity ? (
+                    <h3 className="text-[#98FB98] font-bold mb-4">
+                        เส้นทางการเสนอเรื่อง (Approval Routing — 6 ขั้นตามสายงานจริง)
+                    </h3>
+                    {!approvalPreview ? (
                         <div className="text-gray-500 text-sm italic">รอการเลือกกิจกรรมอ้างอิง...</div>
                     ) : (
-                        <div className="flex flex-wrap items-center gap-2 text-sm text-gray-300">
-                            <div className="px-3 py-2 bg-gray-800 rounded border border-gray-600 font-medium">{step1Name}</div>
-                            <ArrowLeft className="w-4 h-4 rotate-180 text-[#008080]" />
-                            <div className="px-3 py-2 bg-gray-800 rounded border border-gray-600 font-medium">{step2Name}</div>
-                            <ArrowLeft className="w-4 h-4 rotate-180 text-[#008080]" />
-                            <div className="px-3 py-2 bg-gray-800 rounded border border-gray-600 font-medium">{step3Name}</div>
-                            <div className="w-full h-px bg-gray-700 my-2"></div>
-                            <div className="px-3 py-2 bg-amber-900/30 rounded border border-amber-500 text-amber-400 font-bold">
-                                งานแผนงาน (ลงรับเรื่อง)
-                            </div>
-                            <ArrowLeft className="w-4 h-4 rotate-180 text-[#008080]" />
-                            <div className="px-3 py-2 bg-[#008080] rounded border border-[#98FB98] text-white font-bold shadow-lg">
-                                ผู้อำนวยการโรงเรียน (อนุมัติ)
+                        <div className="space-y-3">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                {approvalPreview.map((step, idx) => (
+                                    <div key={step.label} className="flex items-center gap-2">
+                                        <div className={`px-3 py-2 rounded-lg border ${step.tone}`}>
+                                            <div className="font-bold">
+                                                {idx + 1}. {step.label}
+                                            </div>
+                                            <div className="text-[11px] opacity-90 mt-0.5">
+                                                {step.name || 'ยังไม่ระบุในทะเบียน HR'}
+                                            </div>
+                                        </div>
+                                        {idx < approvalPreview.length - 1 && (
+                                            <ArrowLeft className="w-4 h-4 rotate-180 text-[#008080] shrink-0" />
+                                        )}
+                                    </div>
+                                ))}
                             </div>
                         </div>
                     )}
@@ -1792,24 +2441,45 @@ export default function NewActivityRequestForm() {
 
                 {/* ปุ่มบันทึกด้านล่างสุด */}
                 <div className="flex justify-end gap-4 pt-4 pb-10">
-                    <button
-                        type="button"
-                        onClick={() => handleSave('DRAFT')}
-                        disabled={isSavingDraft}
-                        className="px-6 py-3 rounded-lg text-gray-300 hover:text-white hover:bg-gray-800 transition-colors border border-gray-700 disabled:opacity-50"
-                    >
-                        {isSavingDraft ? 'กำลังบันทึก...' : 'บันทึกร่าง'}
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => handleSave('PENDING')}
-                        disabled={isSavingDraft}
-                        className="flex items-center gap-2 bg-[#008080] hover:bg-[#006666] text-white px-8 py-3 rounded-lg font-bold shadow-lg border border-[#98FB98] disabled:opacity-50"
-                    >
-                        <CheckCircle2 className="w-5 h-5" />{' '}
-                        {isSavingDraft ? 'กำลังประมวลผล...' : 'สร้างบันทึกและส่งอนุมัติ'}
-                    </button>
+                    {isEditMode && existingStatus !== 'DRAFT' ? (
+                        <>
+                            <Link
+                                href={`/smartschool/planning/requests/${editId}`}
+                                className="px-6 py-3 rounded-lg text-gray-300 hover:text-white hover:bg-gray-800 transition-colors border border-gray-700"
+                            >
+                                ยกเลิก / กลับหน้าเอกสาร
+                            </Link>
+                            <button
+                                type="button"
+                                onClick={() => handleSave(existingStatus)}
+                                disabled={isSavingDraft}
+                                className="flex items-center gap-2 bg-[#008080] hover:bg-[#006666] text-white px-8 py-3 rounded-lg font-bold shadow-lg border border-[#98FB98] disabled:opacity-50"
+                            >
+                                <CheckCircle2 className="w-5 h-5" />{' '}
+                                {isSavingDraft ? 'กำลังบันทึกการแก้ไข...' : 'บันทึกการแก้ไขคำขอนี้'}
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => handleSave('DRAFT')}
+                                disabled={isSavingDraft}
+                                className="px-6 py-3 rounded-lg text-gray-300 hover:text-white hover:bg-gray-800 transition-colors border border-gray-700 disabled:opacity-50"
+                            >
+                                {isSavingDraft ? 'กำลังบันทึก...' : 'บันทึกร่าง'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleSave('PENDING')}
+                                disabled={isSavingDraft}
+                                className="flex items-center gap-2 bg-[#008080] hover:bg-[#006666] text-white px-8 py-3 rounded-lg font-bold shadow-lg border border-[#98FB98] disabled:opacity-50"
+                            >
+                                <CheckCircle2 className="w-5 h-5" />{' '}
+                                {isSavingDraft ? 'กำลังประมวลผล...' : 'สร้างบันทึกและส่งอนุมัติ'}
+                            </button>
+                        </>
+                    )}
                 </div>
             </main>
 
@@ -1855,8 +2525,8 @@ export default function NewActivityRequestForm() {
                                     type="button"
                                     onClick={startSearchListening}
                                     className={`px-4 py-2 border-y border-r rounded-r flex justify-center transition-colors ${isSearchListening
-                                            ? 'bg-red-500 border-red-500 text-white animate-pulse'
-                                            : 'bg-[#001f3f] border-[#008080] text-teal-400 hover:bg-teal-900'
+                                        ? 'bg-red-500 border-red-500 text-white animate-pulse'
+                                        : 'bg-[#001f3f] border-[#008080] text-teal-400 hover:bg-teal-900'
                                         }`}
                                 >
                                     <Mic className="w-5 h-5" />
@@ -1871,7 +2541,7 @@ export default function NewActivityRequestForm() {
                                     className="w-full bg-[#001f3f] text-teal-300 border border-[#008080] rounded px-3 py-2 pl-10 outline-none font-bold"
                                 >
                                     <option value="">-- กรองทุกประเภท --</option>
-                                    {uniqueCategories.map((cat: string) => (
+                                    {uniqueCategories.map(cat => (
                                         <option key={cat} value={cat}>
                                             {cat}
                                         </option>
@@ -1915,7 +2585,7 @@ export default function NewActivityRequestForm() {
                                 </thead>
                                 <tbody className="divide-y divide-gray-700">
                                     {filteredModalMaterials.length > 0 ? (
-                                        filteredModalMaterials.map((mat: any) => (
+                                        filteredModalMaterials.map(mat => (
                                             <tr key={mat.id} className="hover:bg-gray-800/50 transition-colors">
                                                 <td className="p-3 text-center">
                                                     <input
@@ -1925,13 +2595,13 @@ export default function NewActivityRequestForm() {
                                                         className="w-5 h-5 accent-teal-500 cursor-pointer"
                                                     />
                                                 </td>
-                                                <td className="p-3 font-mono text-teal-400">{mat.item_code}</td>
+                                                <td className="p-3 font-mono text-teal-400">{mat.item_code || '-'}</td>
                                                 <td className="p-3 font-medium text-white">{mat.item_name}</td>
                                                 <td className="p-3 text-center text-gray-400 text-xs">{mat.category || '-'}</td>
                                                 <td className="p-3 text-center text-gray-400">{mat.brand || '-'}</td>
-                                                <td className="p-3 text-center">{mat.unit_name}</td>
+                                                <td className="p-3 text-center">{mat.unit_name || 'ชิ้น'}</td>
                                                 <td className="p-3 text-right font-mono text-teal-300">
-                                                    {Number(mat.default_price).toLocaleString()} บาท
+                                                    {formatMoney(Number(mat.default_price) || 0)} บาท
                                                 </td>
                                             </tr>
                                         ))
@@ -1985,9 +2655,10 @@ export default function NewActivityRequestForm() {
                                     </label>
                                     <input
                                         type="number"
+                                        min={0}
                                         value={autoPickTargetAmount}
                                         onChange={e =>
-                                            setAutoPickTargetAmount(e.target.value === '' ? '' : Number(e.target.value))
+                                            setAutoPickTargetAmount(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))
                                         }
                                         className="w-full bg-[#001f3f] border border-amber-500 text-white font-bold rounded px-4 py-2 outline-none focus:border-amber-300"
                                     />
@@ -1998,9 +2669,10 @@ export default function NewActivityRequestForm() {
                                     </label>
                                     <input
                                         type="number"
+                                        min={1}
                                         value={autoPickApproxItems}
                                         onChange={e =>
-                                            setAutoPickApproxItems(e.target.value === '' ? '' : Number(e.target.value))
+                                            setAutoPickApproxItems(e.target.value === '' ? '' : Math.max(1, Number(e.target.value)))
                                         }
                                         className="w-full bg-[#001f3f] border border-amber-500 text-white font-bold rounded px-4 py-2 outline-none focus:border-amber-300"
                                     />
@@ -2015,8 +2687,8 @@ export default function NewActivityRequestForm() {
                                         <label
                                             key={cat}
                                             className={`flex items-center gap-2 px-3 py-1.5 rounded cursor-pointer border transition-all ${autoPickCategories.includes(cat)
-                                                    ? 'bg-amber-900/50 border-amber-500 text-amber-300'
-                                                    : 'bg-gray-800 border-gray-600 text-gray-400'
+                                                ? 'bg-amber-900/50 border-amber-500 text-amber-300'
+                                                : 'bg-gray-800 border-gray-600 text-gray-400'
                                                 }`}
                                         >
                                             <input
@@ -2059,20 +2731,20 @@ export default function NewActivityRequestForm() {
                                 </thead>
                                 <tbody className="divide-y divide-gray-700">
                                     {autoPickedResults.length > 0 ? (
-                                        autoPickedResults.map((mat: any, idx: number) => (
+                                        autoPickedResults.map((mat, idx) => (
                                             <tr key={mat.id} className="hover:bg-gray-800/50">
                                                 <td className="p-3 text-center">{idx + 1}</td>
-                                                <td className="p-3 font-mono text-amber-400">{mat.item_code}</td>
+                                                <td className="p-3 font-mono text-amber-400">{mat.item_code || '-'}</td>
                                                 <td className="p-3 font-medium text-white">{mat.item_name}</td>
                                                 <td className="p-3 text-center text-gray-400 text-xs">{mat.category || '-'}</td>
                                                 <td className="p-3 text-center font-bold text-white bg-amber-900/30">
-                                                    {mat.generatedQty} {mat.unit_name}
+                                                    {mat.generatedQty} {mat.unit_name || 'ชิ้น'}
                                                 </td>
                                                 <td className="p-3 text-right font-mono">
-                                                    {Number(mat.default_price).toLocaleString()}
+                                                    {formatMoney(Number(mat.default_price) || 0)}
                                                 </td>
                                                 <td className="p-3 text-right font-mono font-bold text-amber-300">
-                                                    {(mat.generatedQty * mat.default_price).toLocaleString()}
+                                                    {formatMoney(mat.generatedQty * (Number(mat.default_price) || 0))}
                                                 </td>
                                             </tr>
                                         ))
@@ -2091,9 +2763,12 @@ export default function NewActivityRequestForm() {
                             <span className="text-amber-400 font-bold">
                                 รวมยอดจัดได้:{' '}
                                 <span className="text-2xl text-white ml-2">
-                                    {autoPickedResults
-                                        .reduce((sum, item) => sum + item.generatedQty * item.default_price, 0)
-                                        .toLocaleString()}
+                                    {formatMoney(
+                                        autoPickedResults.reduce(
+                                            (sum, item) => sum + item.generatedQty * (Number(item.default_price) || 0),
+                                            0
+                                        )
+                                    )}
                                 </span>{' '}
                                 บาท
                             </span>
@@ -2139,8 +2814,8 @@ export default function NewActivityRequestForm() {
                                             <span className="text-white font-bold text-sm">{tmpl.name}</span>
                                             <span
                                                 className={`text-[10px] px-2 py-0.5 rounded font-bold ${tmpl.cat === 'CONTRACT'
-                                                        ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
-                                                        : 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                                                    ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
+                                                    : 'bg-amber-950 text-amber-300 border border-amber-500/40'
                                                     }`}
                                             >
                                                 {tmpl.cat === 'CONTRACT' ? 'ระเบียบพัสดุ' : 'ระเบียบการเงิน'}
@@ -2161,5 +2836,18 @@ export default function NewActivityRequestForm() {
                 </div>
             )}
         </div>
+    )
+}
+export default function NewActivityRequestForm() {
+    return (
+        <Suspense
+            fallback={
+                <div className="min-h-screen bg-[#0B1528] text-teal-400 flex justify-center items-center font-bold">
+                    กำลังโหลดฟอร์มขออนุญาตดำเนินโครงการ...
+                </div>
+            }
+        >
+            <NewActivityRequestFormContent />
+        </Suspense>
     )
 }
