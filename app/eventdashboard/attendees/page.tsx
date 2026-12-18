@@ -67,7 +67,7 @@ function AttendeesReportContent() {
       if (bulkActForm.actValue === optionToDelete) {
         setBulkActForm(prev => ({ ...prev, actValue: '' }));
       }
- 
+
       // บันทึกการลบลง DB
       const { data } = await supabase.from('events').select('meta_data').eq('id', eventId).single();
       const currentMeta = data?.meta_data || {};
@@ -2260,11 +2260,31 @@ function AttendeesReportContent() {
             </button>
             <div className="h-px bg-white/10 my-1"></div>
             <h3 className="text-[10px] font-black text-zinc-500 uppercase tracking-widest mt-1">จุดเชื่อมต่อระบบ (Ecosystem)</h3>
-            <button onClick={() => router.push('/eventdashboard/showtime/script')} className="w-full bg-purple-900/30 hover:bg-purple-800/50 border border-purple-500/30 text-purple-300 font-bold rounded-xl flex items-center gap-3 px-4 py-3 transition-colors text-sm text-left">
+            <button
+              type="button"
+              onClick={() => {
+                if (!eventId) {
+                  alert('ไม่พบรหัสงานอีเวนต์ กรุณากลับไปเลือกงานใหม่อีกครั้ง');
+                  return;
+                }
+                router.push(`/eventdashboard/showtime/script?event_id=${encodeURIComponent(eventId)}`);
+              }}
+              className="w-full bg-purple-900/30 hover:bg-purple-800/50 border border-purple-500/30 text-purple-300 font-bold rounded-xl flex items-center gap-3 px-4 py-3 transition-colors text-sm text-left"
+            >
               <ScrollText size={16} className="shrink-0" />
               <span>สคริปต์พิธีกร (Showtime Script)</span>
             </button>
-            <button onClick={() => router.push('/eventdashboard/showtime/controller')} className="w-full bg-cyan-900/30 hover:bg-cyan-800/50 border border-cyan-500/30 text-cyan-300 font-bold rounded-xl flex items-center gap-3 px-4 py-3 transition-colors text-sm text-left">
+            <button
+              type="button"
+              onClick={() => {
+                if (!eventId) {
+                  alert('ไม่พบรหัสงานอีเวนต์ กรุณากลับไปเลือกงานใหม่อีกครั้ง');
+                  return;
+                }
+                router.push(`/eventdashboard/showtime/controller?event_id=${encodeURIComponent(eventId)}`);
+              }}
+              className="w-full bg-cyan-900/30 hover:bg-cyan-800/50 border border-cyan-500/30 text-cyan-300 font-bold rounded-xl flex items-center gap-3 px-4 py-3 transition-colors text-sm text-left"
+            >
               <Radio size={16} className="shrink-0" />
               <span>คุมคิว Live SM (Smart Media)</span>
             </button>
