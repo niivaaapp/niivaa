@@ -157,29 +157,36 @@ function AttendeesReportContent() {
   const handleSaveInline = async () => {
     const idsToUpdate = Object.keys(modifiedRows);
     if (idsToUpdate.length === 0) return;
+    if (!eventId || eventId === 'current') {
+      alert('ไม่พบรหัสงานอีเวนต์');
+      return;
+    }
 
     setIsSavingInline(true);
     try {
-      const dataToUpsert = idsToUpdate.map(id => {
-        const original = attendees.find(a => a.id === id);
-        return { ...original, ...modifiedRows[id] };
-      });
+      const results = await Promise.all(
+        idsToUpdate.map((id) =>
+          supabase
+            .from('event_attendees')
+            .update(modifiedRows[id])
+            .eq('id', id)
+            .eq('event_id', eventId)
+        )
+      );
 
-      const { error } = await supabase.from('event_attendees').upsert(dataToUpsert, { onConflict: 'id' });
-      if (error) throw error;
+      const firstError = results.find((r) => r.error)?.error;
+      if (firstError) throw firstError;
 
       alert(`บันทึกการเปลี่ยนแปลง ${idsToUpdate.length} รายการสำเร็จ!`);
-      setModifiedRows({}); // ล้างตะกร้า
-      if (typeof fetchAttendees === 'function') fetchAttendees(); // รีเฟรชตารางหลัก
+      setModifiedRows({});
+      await fetchAttendees();
     } catch (error: any) {
-      console.error("Save Error:", error);
-      alert("บันทึกไม่สำเร็จ: " + error.message);
+      console.error('Save Error:', error);
+      alert('บันทึกไม่สำเร็จ: ' + error.message);
     } finally {
       setIsSavingInline(false);
     }
   };
-
-
 
   // 📝 ตัวแปรสำหรับ Marquee
   // 📝 ตัวแปรสำหรับรวบรวมข้อความ (เพิ่มเวลาไว้ด้านหน้า)
@@ -803,22 +810,36 @@ function AttendeesReportContent() {
   // 🆕 State สำหรับเก็บข้อมูล Event
   const [eventData, setEventData] = useState<any>(null);
 
-  // 🆕 ฟังก์ชันดึงข้อมูล Event
+   // 🆕 ฟังก์ชันดึงข้อมูล Event (เพิ่ม category เพื่อเช็กว่าเป็นงานศพหรือไม่)
   const fetchEventDetails = async () => {
-    if (!eventId || eventId === 'current') return;
+    if (!eventId || eventId === 'current') {
+      setEventData(null);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('events')
-        .select('title, brand_name, location_hotel, location_province, event_date')
+        .select('id, title, brand_name, location_hotel, location_province, event_date, category, meta_data')
         .eq('id', eventId)
-        .single();
+        .maybeSingle();
 
       if (error) throw error;
-      if (data) setEventData(data);
+      if (data) {
+        setEventData(data);
+        setCustomOptions(data.meta_data?.custom_act_options || []);
+        setDefaultActValue(data.meta_data?.default_act || '');
+      } else {
+        setEventData(null);
+      }
     } catch (err) {
-      console.error("Fetch Event Error:", err);
+      console.error('Fetch Event Error:', err);
     }
   };
+
+  const isFuneral =
+    Boolean(eventData?.id) &&
+    eventData.id === eventId &&
+    String(eventData?.category || '').trim().toLowerCase() === 'funeral';
 
   // เรียกใช้เมื่อโหลดหน้าเว็บ และเปิดระบบ Real-time Sync
   useEffect(() => {
@@ -1842,74 +1863,93 @@ function AttendeesReportContent() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0a1128] via-[#111a36] to-[#0a1128] text-white flex flex-col font-sans overflow-hidden relative">
+    <div className="min-h-screen bg-gradient-to-br from-[#0a1128] via-[#111a36] to-[#0a1128] text-white flex flex-col font-sans overflow-x-hidden relative">
+      {/* CSS สำหรับแถบข้อความวิ่ง (ฝังไว้ในไฟล์เพื่อให้ทำงานแน่นอนทุกสภาพแวดล้อม) */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            @keyframes niivaaAttendeesMarquee {
+              0% { transform: translate3d(0%, 0, 0); }
+              100% { transform: translate3d(-100%, 0, 0); }
+            }
+            .niivaa-marquee-track {
+              display: inline-block;
+              white-space: nowrap;
+              padding-left: 100%;
+              will-change: transform;
+              animation: niivaaAttendeesMarquee 28s linear infinite;
+            }
+            .niivaa-marquee-wrap:hover .niivaa-marquee-track {
+              animation-play-state: paused;
+            }
+          `,
+        }}
+      />
 
-      {/* 🌟 HEADER BAR */}
-      {/* ฝั่งขวา: ปุ่มพิธีกร, นาฬิกา, โลโก้ */}
-      <div className="flex flex-col items-center md:items-start text-center md:text-left flex-1 min-w-0">
-        <h1 className="text-lg md:text-2xl font-black text-white flex items-center gap-2 tracking-tight truncate w-full">
-          <Users size={22} className="text-cyan-400 shrink-0" />
-          <span className="truncate">ตรวจสอบรายชื่อแขกผู้มีเกียรติ คณะทำงาน และผู้ร่วมงาน</span>
-        </h1>
-        <p className="text-[10px] md:text-xs text-zinc-400 mt-0.5 font-medium truncate w-full">ฝ่ายบันทึกข้อมูล: ทวนสอบความถูกต้องและแก้ไขข้อมูลบุคคล</p>
-      </div>
+      {/* 🌟 HEADER BAR (คืนกล่องครอบ flex-row และ padding ซ้าย-ขวา) */}
+      <header className="w-full px-4 md:px-6 py-4 bg-[#0a1128]/90 backdrop-blur-md border-b border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shrink-0">
+        {/* ฝั่งซ้าย: ชื่อหน้า */}
+        <div className="flex flex-col items-center lg:items-start text-center lg:text-left flex-1 min-w-0">
+          <h1 className="text-lg md:text-2xl font-black text-white flex items-center gap-2 tracking-tight truncate w-full justify-center lg:justify-start">
+            <Users size={22} className="text-cyan-400 shrink-0" />
+            <span className="truncate">ตรวจสอบรายชื่อแขกผู้มีเกียรติ คณะทำงาน และผู้ร่วมงาน</span>
+          </h1>
+          <p className="text-[10px] md:text-xs text-zinc-400 mt-0.5 font-medium truncate w-full">
+            ฝ่ายบันทึกข้อมูล: ทวนสอบความถูกต้องและแก้ไขข้อมูลบุคคล
+          </p>
+        </div>
 
-      {/* ฝั่งขวา: เครื่องมือ (ห้ามหดเด็ดขาด) */}
+        {/* ฝั่งขวา: ปุ่มกลับ, พิธีกรหน้างาน, นาฬิกา, โลโก้ */}
+        <div className="flex flex-wrap items-center gap-3 md:gap-4 justify-center lg:justify-end shrink-0">
+          {source !== 'dashboard' && (
+            <a
+              href={`/officialeventdashboard/hub?event_id=${eventId}`}
+              className="group flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-sm px-4 py-2.5 rounded-xl transition-all border border-slate-700 w-max cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
+              <span className="whitespace-nowrap">กลับหน้าหลัก</span>
+            </a>
+          )}
 
-      {/* 🆕 ปุ่มลัดไปหน้า MC Prompter (สีน้ำเงิน) - ใช้ <a> tag ป้องกันปัญหาไม่ Active */}
-      {/* ฝั่งขวา: เครื่องมือ (ห้ามหดเด็ดขาด) */}
-      <div className="flex items-center gap-4 justify-end shrink-0 flex-none">
+          {source === 'dashboard' && (
+            <a
+              href={`/events/event-dashboard/${eventId}`}
+              className="group flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-teal-500/10 text-slate-400 hover:text-teal-400 rounded-xl transition-all duration-300 border border-slate-700 hover:border-teal-500/50 shrink-0"
+            >
+              <LayoutGrid className="w-5 h-5 group-hover:scale-110 transition-transform" />
+              <span className="text-sm font-bold whitespace-nowrap">กลับหน้าศูนย์กลาง</span>
+            </a>
+          )}
 
-        {/* 🌟 1. ปุ่มกลับหน้าหลัก (แสดงเมื่อไม่ได้มาจาก dashboard คือมาจาก hub) */}
-        {source !== 'dashboard' && (
           <a
-            href={`/officialeventdashboard/hub?event_id=${eventId}`}
-            className="group flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-sm px-4 py-2.5 rounded-xl transition-all border border-slate-700 w-max cursor-pointer shrink-0"
+            href={`/eventdashboard/showtime/mc_prompter?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden md:flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-900/50 w-max cursor-pointer"
           >
-            <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-            <span className="whitespace-nowrap">กลับหน้าหลัก</span>
+            <Mic2 size={18} className="shrink-0" />
+            <span className="whitespace-nowrap">พิธีกรหน้างาน</span>
           </a>
-        )}
 
-        {/* 🌟 2. ปุ่มกลับหน้าศูนย์กลาง (แสดงเฉพาะเมื่อมาจาก dashboard) */}
-        {source === 'dashboard' && (
-          <a
-            href={`/events/event-dashboard/${eventId}`}
-            className="group flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-teal-500/10 text-slate-400 hover:text-teal-400 rounded-xl transition-all duration-300 border border-slate-700 hover:border-teal-500/50 shrink-0"
-          >
-            <LayoutGrid className="w-5 h-5 group-hover:scale-110 transition-transform" />
-            <span className="text-sm font-bold">กลับหน้าศูนย์กลาง</span>
-          </a>
-        )}
-
-        {/* 🆕 ปุ่มลัดไปหน้า MC Prompter (สีน้ำเงิน) - ใช้ <a> tag ป้องกันปัญหาไม่ Active */}
-        <a
-          href={`/eventdashboard/showtime/mc_prompter?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hidden md:flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-900/50 w-max cursor-pointer"
-        >
-          <Mic2 size={18} className="shrink-0" />
-          <span className="whitespace-nowrap">พิธีกรหน้างาน</span>
-        </a>
-
-        <div className="text-right hidden md:block shrink-0">
-          <div className="text-xl font-mono font-black text-cyan-400 leading-none">
-            {mounted ? time.toLocaleTimeString('th-TH') : '--:--:--'}
+          <div className="text-right hidden md:block shrink-0">
+            <div className="text-xl font-mono font-black text-cyan-400 leading-none">
+              {mounted ? time.toLocaleTimeString('th-TH') : '--:--:--'}
+            </div>
+            <div className="text-[8px] text-zinc-500 font-bold uppercase tracking-widest mt-1">เวลาปัจจุบัน</div>
           </div>
-          <div className="text-[8px] text-zinc-500 font-bold uppercase tracking-widest mt-1">เวลาปัจจุบัน</div>
+
+          <div className="h-10 w-px bg-white/10 hidden md:block shrink-0" />
+
+          <div className="flex flex-col items-center md:items-end justify-center text-right shrink-0">
+            <img src="/niivaasmartevent_logo.png" alt="NiiVaa" className="h-8 object-contain" />
+            <span className="text-[8px] text-cyan-400 font-black tracking-widest mt-1 uppercase">
+              ระบบบริหารการจัดงานดิจิทัลอัจฉริยะ
+            </span>
+          </div>
         </div>
+      </header>
 
-        <div className="h-10 w-px bg-white/10 hidden md:block shrink-0"></div>
-
-        <div className="flex flex-col items-center md:items-end justify-center text-right shrink-0">
-          <img src="/niivaasmartevent_logo.png" alt="NiiVaa" className="h-8 object-contain" />
-          <span className="text-[8px] text-cyan-400 font-black tracking-widest mt-1 uppercase">ระบบบริหารการจัดงานดิจิทัลอัจฉริยะ</span>
-        </div>
-
-      </div>
-
-      {/* 🆕 2. แถบแสดงข้อมูล Event อย่างย่อ (Event Info Banner) */}
+      {/* 🆕 แถบแสดงข้อมูล Event อย่างย่อ */}
       {eventData && (
         <div className="mx-4 mt-4 bg-zinc-900/60 backdrop-blur-sm border border-white/10 rounded-xl p-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs shrink-0 shadow-inner">
           <div className="flex items-center gap-2">
@@ -1922,127 +1962,144 @@ function AttendeesReportContent() {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-zinc-500 font-bold">สถานที่:</span>
-            <span className="font-bold text-cyan-400">{eventData.location_hotel || ''} {eventData.location_province ? `จ.${eventData.location_province}` : ''}</span>
+            <span className="font-bold text-cyan-400">
+              {eventData.location_hotel || ''} {eventData.location_province ? `จ.${eventData.location_province}` : ''}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-zinc-500 font-bold">วันที่:</span>
             <span className="font-bold text-pink-400">
-              {eventData.event_date ? new Date(eventData.event_date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' }) : '-'}
+              {eventData.event_date
+                ? new Date(eventData.event_date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })
+                : '-'}
             </span>
           </div>
         </div>
       )}
-      {/* ========================================= */}
-      {/* 🌟 โซนควบคุม: Marquee และ ปุ่มเครื่องมือ */}
-      {/* ========================================= */}
-      <div className="mb-6 space-y-4">
-        {/* 📢 แถบ Marquee */}
-        <div className="flex w-full h-11 bg-black border border-gray-800 rounded-xl px-4 overflow-hidden items-center">
-          {activeMarqueeTexts ? (
-            /* 🔴 กรณีมีข้อความ SMS (สีส้ม) */
-            <div className="w-full overflow-hidden whitespace-nowrap">
-              <div className="inline-block animate-marquee text-amber-400 font-bold text-sm tracking-wide">
+
+      {/* 🌟 โซนควบคุม: Marquee และ ปุ่มเครื่องมือ (เพิ่ม px-4 ให้แนวขอบตรงกับส่วนอื่น) */}
+      <div className="px-4 mt-3 space-y-3 shrink-0">
+        {/* 📢 แถบ Marquee (เอาเมาส์วางค้างเพื่อหยุดอ่านได้) */}
+        <div className="niivaa-marquee-wrap flex w-full h-11 bg-black border border-gray-800 rounded-xl px-4 overflow-hidden items-center">
+          <div className="w-full overflow-hidden whitespace-nowrap min-w-0">
+            {activeMarqueeTexts ? (
+              <div
+                key="sms-marquee"
+                className="niivaa-marquee-track text-amber-400 font-bold text-sm tracking-wide"
+              >
                 {activeMarqueeTexts}
               </div>
-            </div>
-          ) : (
-            /* 🟢 กรณีไม่มีข้อความ ให้วิ่งข้อความ Default (สีเขียว NiiVaa เรืองแสง) */
-            <div className="w-full overflow-hidden whitespace-nowrap">
-              <div className="inline-block animate-marquee text-emerald-400 font-bold text-sm tracking-widest drop-shadow-[0_0_8px_rgba(16,185,129,0.8)]">
+            ) : (
+              <div
+                key="default-marquee"
+                className="niivaa-marquee-track text-emerald-400 font-bold text-sm tracking-widest drop-shadow-[0_0_8px_rgba(16,185,129,0.8)]"
+              >
                 {defaultMarqueeText}
               </div>
-            </div>
+            )}
+          </div>
+        </div>
+
+        {/* 🎛️ แถววางปุ่มเครื่องมือ (SOS, ทะเบียน, หน้า SM) */}
+        <div className="flex flex-wrap items-center gap-3">
+
+          <button
+            onClick={() => setShowSosModal(true)}
+            className="flex items-center gap-2 bg-red-950/40 hover:bg-red-700/60 border border-red-600/50 text-red-400 hover:text-white px-5 py-3 rounded-xl text-sm font-bold transition-all shadow-[0_0_15px_rgba(220,38,38,0.2)]"
+          >
+            <AlertTriangle className="w-5 h-5 animate-pulse" /> ส่งข้อความด่วน (SOS)
+          </button>
+          {/* 🆕 ปุ่มนำเข้าจากงานเก่า */}
+          <button
+            onClick={() => {
+              fetchOldEventsForImport();
+              setShowImportOldEventModal(true);
+            }}
+            className="flex items-center gap-2 bg-blue-950/40 hover:bg-blue-700/60 border border-blue-600/50 text-blue-400 hover:text-white px-5 py-3 rounded-xl text-sm font-bold transition-all shadow-[0_0_15px_rgba(37,99,235,0.2)] shrink-0"
+          >
+            <UserPlus className="w-5 h-5" /> นำเข้าจากงานเก่า
+          </button>
+          <a
+            href={`/eventdashboard/attendees/gift-report?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-2 bg-pink-950/40 hover:bg-pink-700/60 border border-pink-600/50 text-pink-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
+          >
+            <Printer className="w-5 h-5 shrink-0" />
+            <span className="whitespace-nowrap">ทะเบียนของที่ระลึก</span>
+          </a>
+
+          <a
+            href={`/officialeventdashboard?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-2 bg-indigo-950/40 hover:bg-indigo-700/60 border border-indigo-600/50 text-indigo-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
+          >
+            <MonitorPlay className="w-5 h-5 shrink-0" />
+            <span className="whitespace-nowrap">ควบคุมหน้าจอ SM</span>
+          </a>
+          {/* 💺 ปุ่ม: จัดผังที่นั่ง (สีม่วง/Violet) */}
+          <a
+            href={`/eventdashboard/venue/planner?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-2 bg-violet-950/40 hover:bg-violet-700/60 border border-violet-600/50 text-violet-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
+          >
+            <Armchair className="w-5 h-5 shrink-0" />
+            <span className="whitespace-nowrap">จัดผังที่นั่ง</span>
+          </a>
+          {/* 🍽️ ปุ่ม: จัดการห้องจัดเลี้ยง (สีส้ม/Amber) */}
+          <a
+            href={`/eventdashboard/venue/meal-planner?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-2 bg-amber-950/40 hover:bg-amber-700/60 border border-amber-600/50 text-amber-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
+          >
+            <Utensils className="w-5 h-5 shrink-0" />
+            <span className="whitespace-nowrap">จัดการห้องจัดเลี้ยง</span>
+          </a>
+
+          {/* 🗺️ ปุ่ม: สถานะโต๊ะอาหาร (สีเขียวอมฟ้า/Teal) */}
+          <a
+            href={`/eventdashboard/venue/builder?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-2 bg-teal-950/40 hover:bg-teal-700/60 border border-teal-600/50 text-teal-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
+          >
+            <LayoutTemplate className="w-5 h-5 shrink-0" />
+            <span className="whitespace-nowrap">สถานะโต๊ะอาหาร</span>
+          </a>
+          <a
+            href={`/eventdashboard/showtime/vip?event_id=${eventId}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden md:flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-600 to-blue-700 hover:from-cyan-500 hover:to-blue-600 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-900/50 w-max cursor-pointer"
+          >
+            <Mic size={18} className="shrink-0" />
+            <span className="whitespace-nowrap">พิธีกรแนะนำVIP</span>
+          </a>
+
+          {/* 🎙️ ปุ่ม: พิธีกรงานศพ (แสดงเฉพาะงาน category = 'funeral') */}
+          {isFuneral && eventId && eventId !== 'current' && (
+            <a
+              href={`/funeraleventdashboard/mc-live?event_id=${encodeURIComponent(eventId)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 border border-amber-400/50 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-amber-950/60 w-max cursor-pointer shrink-0"
+            >
+              <Mic size={18} className="shrink-0" />
+              <span className="whitespace-nowrap">พิธีกรงานศพ</span>
+            </a>
           )}
+          <button
+            onClick={() => setIsManualOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-cyan-900/30 hover:bg-cyan-800/50 text-cyan-400 border border-cyan-500/30 rounded-xl transition-all shadow-[0_0_10px_rgba(34,211,238,0.1)] shrink-0"
+          >
+            <Info size={18} />
+            <span className="text-sm font-bold hidden md:inline">คู่มือการใช้งาน</span>
+          </button>
         </div>
       </div>
-
-      {/* 🎛️ แถววางปุ่มเครื่องมือ (SOS, ทะเบียน, หน้า SM) */}
-      <div className="flex flex-wrap items-center gap-3">
-
-        <button
-          onClick={() => setShowSosModal(true)}
-          className="flex items-center gap-2 bg-red-950/40 hover:bg-red-700/60 border border-red-600/50 text-red-400 hover:text-white px-5 py-3 rounded-xl text-sm font-bold transition-all shadow-[0_0_15px_rgba(220,38,38,0.2)]"
-        >
-          <AlertTriangle className="w-5 h-5 animate-pulse" /> ส่งข้อความด่วน (SOS)
-        </button>
-        {/* 🆕 ปุ่มนำเข้าจากงานเก่า */}
-        <button
-          onClick={() => {
-            fetchOldEventsForImport();
-            setShowImportOldEventModal(true);
-          }}
-          className="flex items-center gap-2 bg-blue-950/40 hover:bg-blue-700/60 border border-blue-600/50 text-blue-400 hover:text-white px-5 py-3 rounded-xl text-sm font-bold transition-all shadow-[0_0_15px_rgba(37,99,235,0.2)] shrink-0"
-        >
-          <UserPlus className="w-5 h-5" /> นำเข้าจากงานเก่า
-        </button>
-        <a
-          href={`/eventdashboard/attendees/gift-report?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-2 bg-pink-950/40 hover:bg-pink-700/60 border border-pink-600/50 text-pink-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
-        >
-          <Printer className="w-5 h-5 shrink-0" />
-          <span className="whitespace-nowrap">ทะเบียนของที่ระลึก</span>
-        </a>
-
-        <a
-          href={`/officialeventdashboard?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-2 bg-indigo-950/40 hover:bg-indigo-700/60 border border-indigo-600/50 text-indigo-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
-        >
-          <MonitorPlay className="w-5 h-5 shrink-0" />
-          <span className="whitespace-nowrap">ควบคุมหน้าจอ SM</span>
-        </a>
-        {/* 💺 ปุ่ม: จัดผังที่นั่ง (สีม่วง/Violet) */}
-        <a
-          href={`/eventdashboard/venue/planner?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-2 bg-violet-950/40 hover:bg-violet-700/60 border border-violet-600/50 text-violet-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
-        >
-          <Armchair className="w-5 h-5 shrink-0" />
-          <span className="whitespace-nowrap">จัดผังที่นั่ง</span>
-        </a>
-        {/* 🍽️ ปุ่ม: จัดการห้องจัดเลี้ยง (สีส้ม/Amber) */}
-        <a
-          href={`/eventdashboard/venue/meal-planner?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-2 bg-amber-950/40 hover:bg-amber-700/60 border border-amber-600/50 text-amber-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
-        >
-          <Utensils className="w-5 h-5 shrink-0" />
-          <span className="whitespace-nowrap">จัดการห้องจัดเลี้ยง</span>
-        </a>
-
-        {/* 🗺️ ปุ่ม: สถานะโต๊ะอาหาร (สีเขียวอมฟ้า/Teal) */}
-        <a
-          href={`/eventdashboard/venue/builder?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-2 bg-teal-950/40 hover:bg-teal-700/60 border border-teal-600/50 text-teal-400 hover:text-white font-bold text-sm px-5 py-3 rounded-xl transition-all w-max cursor-pointer shrink-0"
-        >
-          <LayoutTemplate className="w-5 h-5 shrink-0" />
-          <span className="whitespace-nowrap">สถานะโต๊ะอาหาร</span>
-        </a>
-        <a
-          href={`/eventdashboard/showtime/vip?event_id=${eventId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hidden md:flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-600 to-blue-700 hover:from-cyan-500 hover:to-blue-600 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-900/50 w-max cursor-pointer"
-        >
-          <Mic size={18} className="shrink-0" />
-          <span className="whitespace-nowrap">พิธีกรแนะนำVIP</span>
-        </a>
-        <button
-          onClick={() => setIsManualOpen(true)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-cyan-900/30 hover:bg-cyan-800/50 text-cyan-400 border border-cyan-500/30 rounded-xl transition-all shadow-[0_0_10px_rgba(34,211,238,0.1)] shrink-0"
-        >
-          <Info size={18} />
-          <span className="text-sm font-bold hidden md:inline">คู่มือการใช้งาน</span>
-        </button>
-      </div>
-
       {/* 🗂️ MAIN CONTENT AREA */}
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row p-4 gap-4">
 
@@ -2537,31 +2594,29 @@ function AttendeesReportContent() {
                         <td className="p-4 text-center">
                           <input
                             type="number"
-                            // 🌟 ใช้ key แบบนี้บังคับให้ React รีเซ็ตค่าใหม่ทันทีเมื่อโหมดเปลี่ยน
                             key={`${isAutoIndexMode}-${att.id}-${att.priority_level}`}
-                            // 🌟 เปลี่ยนจาก value เป็น defaultValue เพื่อให้พิมพ์แก้ไขหน้าจอได้อิสระ
-                            defaultValue={isAutoIndexMode ? (index + 1) : (att.priority_level ?? '')}
+                            defaultValue={isAutoIndexMode ? index + 1 : (att.priority_level ?? '')}
+                            data-initial={String(isAutoIndexMode ? index + 1 : (att.priority_level ?? ''))}
                             onBlur={async (e) => {
-                              const newPriority = parseInt(e.target.value, 10);
+                              const raw = e.target.value.trim();
+                              if (raw === '' || raw === (e.currentTarget.dataset.initial ?? '')) return;
 
-                              if (isNaN(newPriority)) return;
+                              const newPriority = parseInt(raw, 10);
+                              if (Number.isNaN(newPriority)) return;
 
-                              // 1. บันทึกลงฐานข้อมูล Supabase ทันทีเมื่อพิมพ์เสร็จและคลิกออก
                               const { error } = await supabase
                                 .from('event_attendees')
                                 .update({ priority_level: newPriority })
                                 .eq('id', att.id);
 
                               if (error) {
-                                console.error("Update priority error:", error);
-                                alert("บันทึกเลขลำดับไม่สำเร็จ");
+                                console.error('Update priority error:', error);
+                                alert('บันทึกเลขลำดับไม่สำเร็จ');
                               } else {
-                                // 2. ดึงข้อมูลใหม่เพื่อให้แถวดีดสลับตำแหน่งตาม Priority ทันที
-                                if (typeof fetchAttendees === 'function') {
-                                  fetchAttendees();
-                                }
+                                fetchAttendees();
                               }
                             }}
+
                             className={`w-16 rounded px-1 py-1 text-center text-xs font-mono outline-none transition-all ${isAutoIndexMode
                               ? 'bg-zinc-900/50 border border-white/10 text-zinc-400 cursor-pointer'
                               : 'bg-zinc-900 border border-amber-500/50 text-amber-300 font-bold shadow-[0_0_8px_rgba(245,158,11,0.2)]'
@@ -2583,7 +2638,7 @@ function AttendeesReportContent() {
                           <td className="p-2 text-center bg-black/20">
                             <select value={modifiedRows[att.id]?.status ?? att.status ?? 'pending'} onChange={(e) => handleInlineChange(att.id, 'status', e.target.value)} className="w-24 bg-slate-900 border border-slate-600 rounded px-2 py-1 text-xs text-white outline-none focus:border-cyan-500">
                               <option value="pending">รอยืนยัน</option>
-                              <option value="checked_in">เช็คอินแล้ว</option>
+                              <option value="arrived">มาถึงแล้ว (Arrived)</option>
                             </select>
                           </td>
                         )}
