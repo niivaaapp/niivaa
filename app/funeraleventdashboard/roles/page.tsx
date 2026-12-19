@@ -12,6 +12,7 @@ import DonationSummaryCard, {
     parseDonatedItems,
     formatDonationItemsSummary,
 } from '@/components/DonationSummaryCard';
+import CondolenceApprovalCard from '@/components/CondolenceApprovalCard';
 import {
     ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3, Search,
     Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock,
@@ -775,6 +776,12 @@ function FuneralRolesContent() {
         setExistingFilterMode('all');
         setExistingDisplayLimit(60);
         setEditingAssignment(null);
+        setFormOrgType('โรงเรียน');
+        setFormAffiliation('');
+        setFormDistrict('');
+        setFormProvince('');
+        setFormDonatedItems([{ name: '', qty: '1', unit: 'ตัว' }]);
+        setFormSourceNote('');
     };
 
     const handleSaveAssignment = async () => {
@@ -801,15 +808,29 @@ function FuneralRolesContent() {
                 if (activeRoleModal === 'wreath_giver') {
                     extra.wreath_style = formWreathStyle.trim();
                 } else if (activeRoleModal === 'donation_recipient') {
+                    const numericCash = parseCashAmount({ cash_amount: formCashAmount });
+                    const cleanItems: DonatedItemEntry[] = formDonatedItems
+                        .map((it) => ({
+                            name: it.name.trim(),
+                            qty: parseFloat(it.qty) || 0,
+                            unit: it.unit.trim() || 'ชิ้น',
+                        }))
+                        .filter((it) => it.name !== '' && it.qty > 0);
+                    const summaryText =
+                        cleanItems.length > 0
+                            ? formatDonationItemsSummary(cleanItems)
+                            : formItems.trim();
+
                     extra.org_name = formOrg.trim();
-                    extra.cash_amount = formCashAmount.trim();
-                    extra.items = formItems.trim();
-                } else if (activeRoleModal === 'performance_group') {
-                    extra.act_name = formActName.trim();
-                    extra.org_name = formOrg.trim();
-                    extra.performers = formPerformers.trim();
-                    extra.trainers = formTrainers.trim();
-                    extra.director = formDirector.trim();
+                    extra.org_type = formOrgType.trim();
+                    extra.affiliation = formAffiliation.trim();
+                    extra.district = formDistrict.trim();
+                    extra.province = formProvince.trim();
+                    extra.cash_amount_num = numericCash;
+                    extra.cash_amount = numericCash > 0 ? `${numericCash.toLocaleString('th-TH')} บาท` : '';
+                    extra.donated_items = cleanItems;
+                    extra.items = summaryText;
+                    extra.source_note = formSourceNote.trim();
                 }
                 return extra;
             };
@@ -820,7 +841,9 @@ function FuneralRolesContent() {
             if (editingAssignment) {
                 const displayName = activeRoleModal === 'performance_group'
                     ? (formActName.trim() || formOrg.trim() || 'ชุดการแสดง')
-                    : formFullname.trim();
+                    : activeRoleModal === 'donation_recipient'
+                        ? (formFullname.trim() || formOrg.trim() || 'หน่วยงานรับมอบ')
+                        : formFullname.trim();
 
                 if (!displayName) {
                     alert('กรุณากรอกชื่อ-สกุล หรือชื่อชุดการแสดง');
@@ -1112,6 +1135,26 @@ function FuneralRolesContent() {
                     >
                         <Plus size={14} /> เพิ่มรอบพิธี / วันใหม่
                     </button>
+                    {activeSession && (
+                        <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={collapseAllRoles}
+                                className="px-3 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 flex items-center gap-1"
+                                title="พับการ์ดบทบาททั้งหมด"
+                            >
+                                <ChevronsDownUp size={13} /> พับทั้งหมด
+                            </button>
+                            <button
+                                type="button"
+                                onClick={expandAllRoles}
+                                className="px-3 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap bg-slate-800/80 hover:bg-slate-700 text-cyan-300 hover:text-cyan-200 border border-white/10 flex items-center gap-1"
+                                title="กางการ์ดบทบาททั้งหมด"
+                            >
+                                <ChevronsUpDown size={13} /> กางทั้งหมด
+                            </button>
+                        </div>
+                    )}
                     <a
                         href={`/events/event-dashboard/${eventId}`}
                         className="group flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-teal-500/10 text-slate-400 hover:text-teal-400 rounded-xl transition-all duration-300 border border-slate-700 hover:border-teal-500/50 shrink-0"
@@ -1122,6 +1165,7 @@ function FuneralRolesContent() {
                 </div>
             </header>
 
+            {/* ================= MAIN WORKSPACE ================= */}
             {/* ================= MAIN WORKSPACE ================= */}
             <main className="max-w-7xl mx-auto px-4 md:px-6 py-6">
                 {isLoading ? (
@@ -1141,193 +1185,281 @@ function FuneralRolesContent() {
                         </button>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                        {visibleRoles.map((role) => {
-                            const Icon = role.icon;
-                            const roleItems = assignments.filter(a => a.role_type === role.id);
-                            const allRevealed = roleItems.length > 0 && roleItems.every(i => i.is_revealed);
-
-                            return (
-                                <div
-                                    key={role.id}
-                                    className={`bg-slate-900/65 backdrop-blur-md border-y border-r border-white/10 border-l-[5px] ${role.borderLeft} rounded-3xl overflow-hidden flex flex-col shadow-lg`}
-                                >
-                                    {/* Role Card Header แยกสีชัดเจน */}
-                                    <div className={`px-5 py-4 flex flex-wrap items-center justify-between gap-2 ${role.headerBg}`}>
-                                        <div className="flex items-center gap-2.5">
-                                            <div className={`p-2 rounded-xl bg-black/40 ${role.color}`}>
-                                                <Icon size={18} />
-                                            </div>
-                                            <div>
-                                                <h3 className={`text-sm font-black ${role.color}`}>
-                                                    {role.label} ({roleItems.length})
-                                                </h3>
-                                            </div>
-                                        </div>
-
-                                        <div className="flex items-center gap-2">
-                                            {role.id === 'monk_chanting' && sessions.length > 1 && (
-                                                <button
-                                                    onClick={handleCopyMonksFromPrevious}
-                                                    className="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold flex items-center gap-1"
-                                                >
-                                                    <Copy size={12} /> ดึงจากคืนก่อน
-                                                </button>
-                                            )}
-                                            {roleItems.length > 1 && (
-                                                <button
-                                                    onClick={() => handleRevealRoleGroup(role.id, !allRevealed)}
-                                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all ${allRevealed
-                                                        ? 'bg-slate-800 text-slate-300 border-slate-700'
-                                                        : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                                        }`}
-                                                >
-                                                    {allRevealed ? 'ซ่อนทั้งหมด' : 'เปิดเผยทั้งหมด'}
-                                                </button>
-                                            )}
+                    <div className="space-y-5">
+                        {/* การ์ดสรุปยอดหน่วยงานรับมอบทุนบริจาคและสิ่งของ */}
+                        <DonationSummaryCard
+                            assignments={donationSummaryScope === 'all' ? allEventDonations : assignments}
+                            eventId={eventId}
+                            showCashAmount={true}
+                            collapsible={true}
+                            defaultCollapsed={false}
+                            headerExtra={
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    {sessions.length > 1 && (
+                                        <div className="flex bg-black/50 p-0.5 rounded-lg border border-white/10 text-[10px] font-bold">
                                             <button
-                                                onClick={() => { resetRoleForm(); setActiveRoleModal(role.id); }}
-                                                className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+                                                type="button"
+                                                onClick={() => setDonationSummaryScope('all')}
+                                                className={`px-2 py-1 rounded ${donationSummaryScope === 'all'
+                                                    ? 'bg-teal-600 text-white'
+                                                    : 'text-slate-400 hover:text-white'
+                                                    }`}
                                             >
-                                                <Plus size={14} /> เพิ่ม
+                                                รวมทั้งงาน
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setDonationSummaryScope('session')}
+                                                className={`px-2 py-1 rounded ${donationSummaryScope === 'session'
+                                                    ? 'bg-teal-600 text-white'
+                                                    : 'text-slate-400 hover:text-white'
+                                                    }`}
+                                            >
+                                                เฉพาะรอบนี้
                                             </button>
                                         </div>
-                                    </div>
+                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={isSavingCashVisibility}
+                                        onClick={handleToggleShowCashOnMc}
+                                        className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold border transition-all whitespace-nowrap disabled:opacity-40 ${showCashOnMc
+                                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                            : 'bg-black/40 border-white/15 text-slate-300 hover:text-white'
+                                            }`}
+                                        title="ควบคุมว่าหน้าจอพิธีกร (MC Live) จะแสดงจำนวนเงินหรือไม่"
+                                    >
+                                        {showCashOnMc ? 'จอพิธีกร: แสดงเงิน' : 'จอพิธีกร: ซ่อนเงิน'}
+                                    </button>
+                                </div>
+                            }
+                        />
+                        <CondolenceApprovalCard
+                            eventId={eventId}
+                            defaultCollapsed={true}
+                            onAutoPublishChange={(enabled) =>
+                                setEventData((prev: any) =>
+                                    prev
+                                        ? { ...prev, meta_data: { ...(prev.meta_data || {}), condolence_auto_publish: enabled } }
+                                        : prev
+                                )
+                            }
+                        />
+                        {/* Grid การ์ดบทบาท (ใช้ items-start เพื่อไม่ให้การ์ดที่พับไว้ยืดความสูงตามการ์ดข้างเคียง) */}
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+                            {visibleRoles.map((role) => {
+                                const Icon = role.icon;
+                                const roleItems = assignments.filter(a => a.role_type === role.id);
+                                const allRevealed = roleItems.length > 0 && roleItems.every(i => i.is_revealed);
+                                const isCollapsed = !!collapsedRoles[role.id];
 
-                                    {/* Role Items List */}
-                                    <div className="p-4 space-y-2.5 flex-1">
-                                        {roleItems.length === 0 ? (
-                                            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-white/5 rounded-2xl">
-                                                ยังไม่ได้กำหนดรายชื่อในหมวดนี้
-                                            </div>
-                                        ) : (
-                                            roleItems.map((item, idx) => {
-                                                const att = item.event_attendees;
-                                                const extra = item.extra_details || {};
-                                                const thumbUrl = getItemImageUrl(item);
+                                return (
+                                    <div
+                                        key={role.id}
+                                        className={`bg-slate-900/65 backdrop-blur-md border-y border-r border-white/10 border-l-[5px] ${role.borderLeft} rounded-3xl overflow-hidden flex flex-col shadow-lg`}
+                                    >
+                                        {/* Role Card Header (กดชื่อการ์ดหรือปุ่มลูกศรเพื่อพับ/กางได้) */}
+                                        <div className={`px-5 py-4 flex flex-wrap items-center justify-between gap-2 ${role.headerBg} ${isCollapsed ? 'border-b-0' : ''}`}>
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleRoleCollapse(role.id)}
+                                                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer hover:brightness-110"
+                                                title={isCollapsed ? 'กดเพื่อกางการ์ด' : 'กดเพื่อพับการ์ด'}
+                                            >
+                                                <div className={`p-2 rounded-xl bg-black/40 ${role.color} shrink-0`}>
+                                                    <Icon size={18} />
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <h3 className={`text-sm font-black ${role.color} truncate`}>
+                                                        {role.label} ({roleItems.length})
+                                                    </h3>
+                                                </div>
+                                            </button>
 
-                                                return (
-                                                    <div
-                                                        key={item.id}
-                                                        className={`p-3 rounded-2xl border-y border-r border-l-4 ${role.borderLeft} transition-all flex items-start justify-between gap-3 ${item.is_revealed
-                                                            ? 'bg-emerald-950/25 border-y-emerald-500/40 border-r-emerald-500/40'
-                                                            : 'bg-black/40 border-y-white/10 border-r-white/10 opacity-85'
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                {role.id === 'monk_chanting' && sessions.length > 1 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleCopyMonksFromPrevious}
+                                                        className="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                    >
+                                                        <Copy size={12} /> ดึงจากคืนก่อน
+                                                    </button>
+                                                )}
+                                                {roleItems.length > 1 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRevealRoleGroup(role.id, !allRevealed)}
+                                                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all ${allRevealed
+                                                            ? 'bg-slate-800 text-slate-300 border-slate-700'
+                                                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                                                             }`}
                                                     >
-                                                        <div className="flex items-start gap-3 min-w-0">
-                                                            <span className="w-6 h-6 rounded-lg bg-white/5 text-cyan-400 font-mono text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
-                                                                {idx + 1}
-                                                            </span>
+                                                        {allRevealed ? 'ซ่อนทั้งหมด' : 'เปิดเผยทั้งหมด'}
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { resetRoleForm(); setActiveRoleModal(role.id); }}
+                                                    className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
+                                                >
+                                                    <Plus size={14} /> เพิ่ม
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleRoleCollapse(role.id)}
+                                                    className="p-1.5 rounded-lg bg-black/35 hover:bg-black/60 text-slate-300 hover:text-white border border-white/10 transition-colors"
+                                                    title={isCollapsed ? 'กางการ์ด' : 'พับการ์ด'}
+                                                >
+                                                    {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                                                </button>
+                                            </div>
+                                        </div>
 
-                                                            {/* Thumbnail รูปบุคคล/พวงหรีด */}
-                                                            {thumbUrl ? (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        setEnlargedPhoto({
-                                                                            url: thumbUrl,
-                                                                            title: `${att?.prefix || ''}${att?.fullname || ''}`.trim(),
-                                                                            subtitle: [att?.position, att?.organization].filter(Boolean).join(' • '),
-                                                                            bio: att?.bio_note,
-                                                                        })
-                                                                    }
-                                                                    className="w-11 h-12 rounded-lg overflow-hidden border border-white/20 hover:border-amber-400 transition-all hover:scale-105 shrink-0 bg-black block"
-                                                                    title="แตะเพื่อขยายภาพใหญ่"
-                                                                >
-                                                                    <img src={thumbUrl} alt={att?.fullname} className="w-full h-full object-cover" />
-                                                                </button>
-                                                            ) : (
-                                                                <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/5 flex items-center justify-center text-slate-600 shrink-0">
-                                                                    <ImageIcon size={16} />
-                                                                </div>
-                                                            )}
+                                        {/* Role Items List (ซ่อนเมื่อพับการ์ด) */}
+                                        {!isCollapsed && (
+                                            <div className="p-4 space-y-2.5 flex-1">
+                                                {roleItems.length === 0 ? (
+                                                    <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-white/5 rounded-2xl">
+                                                        ยังไม่ได้กำหนดรายชื่อในหมวดนี้
+                                                    </div>
+                                                ) : (
+                                                    roleItems.map((item, idx) => {
+                                                        const att = item.event_attendees;
+                                                        const extra = item.extra_details || {};
+                                                        const thumbUrl = getItemImageUrl(item);
 
-                                                            <div className="min-w-0">
-                                                                {item.group_name && (
-                                                                    <span className="inline-block text-[10px] font-black text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded mb-1">
-                                                                        คณะ: {item.group_name}
-                                                                    </span>
-                                                                )}
-                                                                <div className="text-sm font-bold text-white leading-snug">
-                                                                    {att?.prefix}{att?.fullname}
-                                                                </div>
-                                                                {(att?.position || att?.organization) && (
-                                                                    <div className="text-xs text-slate-300 mt-0.5">
-                                                                        {att?.position} {att?.organization && <span className="text-cyan-400">• {att.organization}</span>}
-                                                                    </div>
-                                                                )}
-                                                                {att?.bio_note && (
-                                                                    <div className="text-[11px] text-amber-200/80 mt-0.5">
-                                                                        เกียรติประวัติ/ความเกี่ยวข้อง: {att.bio_note}
-                                                                    </div>
-                                                                )}
-
-                                                                {role.id === 'wreath_giver' && extra.wreath_style && (
-                                                                    <div className="mt-1 text-[11px] text-rose-300 bg-rose-950/40 px-2 py-1 rounded-lg">
-                                                                        💐 พวงหรีด: {extra.wreath_style}
-                                                                    </div>
-                                                                )}
-                                                                {role.id === 'donation_recipient' && (extra.cash_amount || extra.items) && (
-                                                                    <div className="mt-1.5 text-[11px] bg-teal-950/50 border border-teal-500/30 rounded-lg px-2.5 py-1.5 text-teal-200 space-y-0.5">
-                                                                        {extra.cash_amount && <div>💰 เงินบริจาค: <strong>{extra.cash_amount}</strong></div>}
-                                                                        {extra.items && <div>📦 สิ่งของเพิ่มเติม: <strong>{extra.items}</strong></div>}
-                                                                    </div>
-                                                                )}
-                                                                {role.id === 'performance_group' && (
-                                                                    <div className="mt-1.5 text-[11px] bg-purple-950/50 border border-purple-500/30 rounded-lg px-2.5 py-1.5 text-purple-200 space-y-0.5">
-                                                                        {extra.performers && <div>💃 ผู้แสดง: {extra.performers}</div>}
-                                                                        {extra.trainers && <div>🎓 ผู้ฝึกสอน: {extra.trainers}</div>}
-                                                                        {extra.director && <div>🏫 ผู้อำนวยการฝึกสอน: {extra.director}</div>}
-                                                                    </div>
-                                                                )}
-                                                                {item.note && (
-                                                                    <div className="text-[11px] text-amber-300/80 italic mt-1">หมายเหตุ: {item.note}</div>
-                                                                )}
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="flex flex-col items-end gap-2 shrink-0">
-                                                            <button
-                                                                onClick={() => handleToggleReveal(item)}
-                                                                className={`px-3 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1.5 transition-all border ${item.is_revealed
-                                                                    ? 'bg-[#00E676] text-black border-[#00E676] shadow-[0_0_12px_rgba(0,230,118,0.4)]'
-                                                                    : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+                                                        return (
+                                                            <div
+                                                                key={item.id}
+                                                                className={`p-3 rounded-2xl border-y border-r border-l-4 ${role.borderLeft} transition-all flex items-start justify-between gap-3 ${item.is_revealed
+                                                                    ? 'bg-emerald-950/25 border-y-emerald-500/40 border-r-emerald-500/40'
+                                                                    : 'bg-black/40 border-y-white/10 border-r-white/10 opacity-85'
                                                                     }`}
                                                             >
-                                                                {item.is_revealed ? <Eye size={13} /> : <EyeOff size={13} />}
-                                                                {item.is_revealed ? 'เปิดเผยแล้ว' : 'ซ่อนอยู่'}
-                                                            </button>
-                                                            <div className="flex items-center gap-1">
-                                                                <button
-                                                                    onClick={() => handleOpenEditModal(item)}
-                                                                    className="p-1.5 text-slate-400 hover:text-cyan-400 hover:bg-cyan-500/10 rounded-lg transition-colors"
-                                                                    title="แก้ไขข้อมูลแขก"
-                                                                >
-                                                                    <Edit3 size={14} />
-                                                                </button>
-                                                                <button
-                                                                    onClick={() => handleDeleteAssignment(item.id)}
-                                                                    className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                                                                    title="ลบออกจากรอบนี้"
-                                                                >
-                                                                    <Trash2 size={14} />
-                                                                </button>
+                                                                <div className="flex items-start gap-3 min-w-0">
+                                                                    <span className="w-6 h-6 rounded-lg bg-white/5 text-cyan-400 font-mono text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
+                                                                        {idx + 1}
+                                                                    </span>
+
+                                                                    {/* Thumbnail รูปบุคคล/พวงหรีด */}
+                                                                    {thumbUrl ? (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                setEnlargedPhoto({
+                                                                                    url: thumbUrl,
+                                                                                    title: `${att?.prefix || ''}${att?.fullname || ''}`.trim(),
+                                                                                    subtitle: [att?.position, att?.organization].filter(Boolean).join(' • '),
+                                                                                    bio: att?.bio_note,
+                                                                                })
+                                                                            }
+                                                                            className="w-11 h-12 rounded-lg overflow-hidden border border-white/20 hover:border-amber-400 transition-all hover:scale-105 shrink-0 bg-black block"
+                                                                            title="แตะเพื่อขยายภาพใหญ่"
+                                                                        >
+                                                                            <img src={thumbUrl} alt={att?.fullname} className="w-full h-full object-cover" />
+                                                                        </button>
+                                                                    ) : (
+                                                                        <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/5 flex items-center justify-center text-slate-600 shrink-0">
+                                                                            <ImageIcon size={16} />
+                                                                        </div>
+                                                                    )}
+
+                                                                    <div className="min-w-0">
+                                                                        {item.group_name && (
+                                                                            <span className="inline-block text-[10px] font-black text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded mb-1">
+                                                                                คณะ: {item.group_name}
+                                                                            </span>
+                                                                        )}
+                                                                        <div className="text-sm font-bold text-white leading-snug">
+                                                                            {att?.prefix}{att?.fullname}
+                                                                        </div>
+                                                                        {(att?.position || att?.organization) && (
+                                                                            <div className="text-xs text-slate-300 mt-0.5">
+                                                                                {att?.position} {att?.organization && <span className="text-cyan-400">• {att.organization}</span>}
+                                                                            </div>
+                                                                        )}
+                                                                        {att?.bio_note && (
+                                                                            <div className="text-[11px] text-amber-200/80 mt-0.5">
+                                                                                เกียรติประวัติ/ความเกี่ยวข้อง: {att.bio_note}
+                                                                            </div>
+                                                                        )}
+
+                                                                        {role.id === 'wreath_giver' && extra.wreath_style && (
+                                                                            <div className="mt-1 text-[11px] text-rose-300 bg-rose-950/40 px-2 py-1 rounded-lg">
+                                                                                💐 พวงหรีด: {extra.wreath_style}
+                                                                            </div>
+                                                                        )}
+                                                                        {role.id === 'donation_recipient' && (
+                                                                            <div className="mt-1.5 text-[11px] bg-teal-950/50 border border-teal-500/30 rounded-lg px-2.5 py-1.5 text-teal-200 space-y-0.5">
+                                                                                {(extra.org_type || extra.affiliation || extra.district || extra.province) && (
+                                                                                    <div className="text-cyan-300">
+                                                                                        {[
+                                                                                            extra.org_type,
+                                                                                            extra.affiliation,
+                                                                                            [extra.district ? `อ.${extra.district}` : '', extra.province ? `จ.${extra.province}` : ''].filter(Boolean).join(' '),
+                                                                                        ].filter(Boolean).join(' • ')}
+                                                                                    </div>
+                                                                                )}
+                                                                                {extra.cash_amount && <div>💰 เงินมอบทุน: <strong className="text-amber-300">{extra.cash_amount}</strong></div>}
+                                                                                {extra.items && <div>📦 สิ่งของที่มอบ: <strong className="text-emerald-300">{extra.items}</strong></div>}
+                                                                                {extra.source_note && <div className="text-slate-300/80">ที่มา: {extra.source_note}</div>}
+                                                                            </div>
+                                                                        )}
+                                                                        {role.id === 'performance_group' && (
+                                                                            <div className="mt-1.5 text-[11px] bg-purple-950/50 border border-purple-500/30 rounded-lg px-2.5 py-1.5 text-purple-200 space-y-0.5">
+                                                                                {extra.performers && <div>💃 ผู้แสดง: {extra.performers}</div>}
+                                                                                {extra.trainers && <div>🎓 ผู้ฝึกสอน: {extra.trainers}</div>}
+                                                                                {extra.director && <div>🏫 ผู้อำนวยการฝึกสอน: {extra.director}</div>}
+                                                                            </div>
+                                                                        )}
+                                                                        {item.note && (
+                                                                            <div className="text-[11px] text-amber-300/80 italic mt-1">หมายเหตุ: {item.note}</div>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+
+                                                                <div className="flex flex-col items-end gap-2 shrink-0">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleToggleReveal(item)}
+                                                                        className={`px-3 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1.5 transition-all border ${item.is_revealed
+                                                                            ? 'bg-[#00E676] text-black border-[#00E676] shadow-[0_0_12px_rgba(0,230,118,0.4)]'
+                                                                            : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+                                                                            }`}
+                                                                    >
+                                                                        {item.is_revealed ? <Eye size={13} /> : <EyeOff size={13} />}
+                                                                        {item.is_revealed ? 'เปิดเผยแล้ว' : 'ซ่อนอยู่'}
+                                                                    </button>
+                                                                    <div className="flex items-center gap-1">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleOpenEditModal(item)}
+                                                                            className="p-1.5 text-slate-400 hover:text-cyan-400 hover:bg-cyan-500/10 rounded-lg transition-colors"
+                                                                            title="แก้ไขข้อมูลแขก"
+                                                                        >
+                                                                            <Edit3 size={14} />
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleDeleteAssignment(item.id)}
+                                                                            className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                                                                            title="ลบออกจากรอบนี้"
+                                                                        >
+                                                                            <Trash2 size={14} />
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
                                                             </div>
-                                                            <button
-                                                                onClick={() => handleDeleteAssignment(item.id)}
-                                                                className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                                                            >
-                                                                <Trash2 size={14} />
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })
+                                                        );
+                                                    })
+                                                )}
+                                            </div>
                                         )}
                                     </div>
-                                </div>
-                            );
-                        })}
+                                );
+                            })}
+                        </div>
                     </div>
                 )}
             </main>
@@ -1730,14 +1862,153 @@ function FuneralRolesContent() {
 
                             {/* ฟิลด์เฉพาะ: รับมอบบริจาค */}
                             {activeRoleModal === 'donation_recipient' && (
-                                <div className="p-3 bg-teal-950/30 border border-teal-500/30 rounded-xl grid grid-cols-2 gap-2">
-                                    <div>
-                                        <label className="text-slate-400 block mb-1">จำนวนเงินบริจาค</label>
-                                        <input type="text" value={formCashAmount} onChange={e => setFormCashAmount(e.target.value)} placeholder="เช่น 10,000 บาท" className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-1.5 text-white outline-none" />
+                                <div className="p-3.5 bg-teal-950/30 border border-teal-500/35 rounded-xl space-y-3">
+                                    <div className="text-xs font-black text-teal-300">
+                                        รายละเอียดหน่วยงานและรายการมอบทุน / สิ่งของ
                                     </div>
-                                    <div>
-                                        <label className="text-slate-400 block mb-1">สิ่งของเพิ่มเติม + จำนวน</label>
-                                        <input type="text" value={formItems} onChange={e => setFormItems(e.target.value)} placeholder="เช่น พัดลม 2 ตัว" className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-1.5 text-white outline-none" />
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div>
+                                            <label className="text-slate-300 font-bold block mb-1">ประเภทหน่วยงาน</label>
+                                            <select
+                                                value={formOrgType}
+                                                onChange={(e) => setFormOrgType(e.target.value)}
+                                                className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-2 text-white outline-none focus:border-teal-400"
+                                            >
+                                                {ORG_TYPE_OPTIONS.map((t) => (
+                                                    <option key={t} value={t}>{t}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="text-slate-300 font-bold block mb-1">สังกัด</label>
+                                            <input
+                                                type="text"
+                                                value={formAffiliation}
+                                                onChange={(e) => setFormAffiliation(e.target.value)}
+                                                placeholder="เช่น สพป. / สพม. / อปท. / คณะสงฆ์"
+                                                className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-2 text-white outline-none focus:border-teal-400"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2.5">
+                                        <div>
+                                            <label className="text-slate-300 font-bold block mb-1">อำเภอ</label>
+                                            <input
+                                                type="text"
+                                                value={formDistrict}
+                                                onChange={(e) => setFormDistrict(e.target.value)}
+                                                placeholder="ระบุอำเภอ"
+                                                className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-2 text-white outline-none focus:border-teal-400"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-slate-300 font-bold block mb-1">จังหวัด</label>
+                                            <input
+                                                type="text"
+                                                value={formProvince}
+                                                onChange={(e) => setFormProvince(e.target.value)}
+                                                placeholder="ระบุจังหวัด"
+                                                className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-2 text-white outline-none focus:border-teal-400"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div>
+                                            <label className="text-amber-300 font-bold block mb-1">จำนวนเงินมอบทุน (บาท)</label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                value={formCashAmount}
+                                                onChange={(e) => setFormCashAmount(e.target.value)}
+                                                placeholder="เช่น 10000"
+                                                className="w-full bg-black border border-amber-500/40 rounded-lg px-2.5 py-2 text-amber-200 font-mono outline-none focus:border-amber-400"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-slate-300 font-bold block mb-1">ที่มา / หมายเหตุสิ่งของ</label>
+                                            <input
+                                                type="text"
+                                                value={formSourceNote}
+                                                onChange={(e) => setFormSourceNote(e.target.value)}
+                                                placeholder="เช่น เงินเจ้าภาพ, พวงหรีดแขก"
+                                                className="w-full bg-black border border-white/15 rounded-lg px-2.5 py-2 text-white outline-none focus:border-teal-400"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-2 pt-1 border-t border-white/10">
+                                        <div className="flex items-center justify-between">
+                                            <label className="text-emerald-300 font-bold">
+                                                รายการสิ่งของที่มอบ (เพิ่มได้หลายรายการ)
+                                            </label>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setFormDonatedItems((prev) => [...prev, { name: '', qty: '1', unit: 'ชิ้น' }])
+                                                }
+                                                className="px-2 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-200 border border-emerald-500/40 text-[10px] font-bold flex items-center gap-1"
+                                            >
+                                                <Plus size={11} /> เพิ่มสิ่งของ
+                                            </button>
+                                        </div>
+
+                                        {formDonatedItems.map((it, idx) => (
+                                            <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                                                <input
+                                                    type="text"
+                                                    value={it.name}
+                                                    onChange={(e) =>
+                                                        setFormDonatedItems((prev) =>
+                                                            prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
+                                                        )
+                                                    }
+                                                    placeholder="เช่น พัดลม (จากพวงหรีด)"
+                                                    className="col-span-6 bg-black border border-white/15 rounded-lg px-2 py-1.5 text-white outline-none focus:border-emerald-400"
+                                                />
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="any"
+                                                    value={it.qty}
+                                                    onChange={(e) =>
+                                                        setFormDonatedItems((prev) =>
+                                                            prev.map((row, i) => (i === idx ? { ...row, qty: e.target.value } : row))
+                                                        )
+                                                    }
+                                                    placeholder="จำนวน"
+                                                    className="col-span-2 bg-black border border-white/15 rounded-lg px-1.5 py-1.5 text-center font-mono text-emerald-200 outline-none focus:border-emerald-400"
+                                                />
+                                                <input
+                                                    type="text"
+                                                    value={it.unit}
+                                                    onChange={(e) =>
+                                                        setFormDonatedItems((prev) =>
+                                                            prev.map((row, i) => (i === idx ? { ...row, unit: e.target.value } : row))
+                                                        )
+                                                    }
+                                                    placeholder="หน่วย"
+                                                    className="col-span-3 bg-black border border-white/15 rounded-lg px-2 py-1.5 text-white outline-none focus:border-emerald-400"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setFormDonatedItems((prev) =>
+                                                            prev.length > 1
+                                                                ? prev.filter((_, i) => i !== idx)
+                                                                : [{ name: '', qty: '1', unit: 'ตัว' }]
+                                                        )
+                                                    }
+                                                    className="col-span-1 flex justify-center text-slate-400 hover:text-red-400 p-1"
+                                                    title="ลบแถว"
+                                                >
+                                                    <Trash2 size={13} />
+                                                </button>
+                                            </div>
+                                        ))}
                                     </div>
                                 </div>
                             )}

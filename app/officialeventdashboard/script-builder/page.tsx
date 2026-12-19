@@ -238,7 +238,7 @@ function ScriptBuilderContent() {
       const payload = cues.map(cue => ({ ...cue, event_id: activeEventId }));
       const { error } = await supabase.from('event_agenda_items').upsert(payload, { onConflict: 'id' });
       if (error) throw error;
-      
+
       setIsSaved(true);
       setIsPreviewMode(false); // 🌟 ปิดแถบ Preview เมื่อบันทึกสำเร็จ
       setTimeout(() => setIsSaved(false), 3000);
@@ -324,7 +324,7 @@ function ScriptBuilderContent() {
 
       // ลบของเก่าในงานนี้ก่อน แล้ว Insert ชุดใหม่เข้าไป
       await supabase.from('event_agenda_items').delete().eq('event_id', eventId);
-      
+
       const newPayload = oldCues.map((c) => {
         const { id, event_id, created_at, ...rest } = c;
         return { ...rest, event_id: eventId };
@@ -362,7 +362,7 @@ function ScriptBuilderContent() {
     if (cues.length > 0 && cues[0].main_script !== '' && !window.confirm('สคริปต์เดิมบนหน้าจอจะถูกแทนที่ชั่วคราว ต้องการดูตัวอย่างเทมเพลตนี้หรือไม่?')) {
       return;
     }
-    
+
     if (templateChunks && Array.isArray(templateChunks)) {
       // สร้าง id ใหม่จำลองให้คิวที่ดึงมา
       const previewCues = templateChunks.map((c: any, index: number) => ({
@@ -384,7 +384,7 @@ function ScriptBuilderContent() {
       {/* 🌟 ปรับปรุง Header ให้แสดงข้อมูล Event */}
       <header className="bg-gray-900 border-b border-purple-900/50 sticky top-0 z-40 shadow-md print:hidden flex flex-col justify-center min-h-[5rem] py-3">
         <div className="max-w-[1400px] w-full mx-auto px-4 md:px-6 flex flex-col gap-2">
-          
+
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               {source === 'dashboard' && (
@@ -435,13 +435,13 @@ function ScriptBuilderContent() {
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-1 sm:pl-[4.5rem] text-xs text-gray-400">
               <span className="font-bold text-purple-300 text-sm flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5" /> {eventFullData.title}</span>
               {eventFullData.event_date && (
-                <span className="flex items-center gap-1.5 bg-gray-800/50 px-2 py-0.5 rounded-md"><Calendar className="w-3.5 h-3.5 text-blue-400"/> {new Date(eventFullData.event_date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}</span>
+                <span className="flex items-center gap-1.5 bg-gray-800/50 px-2 py-0.5 rounded-md"><Calendar className="w-3.5 h-3.5 text-blue-400" /> {new Date(eventFullData.event_date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}</span>
               )}
               {eventFullData.brand_name && (
-                <span className="flex items-center gap-1.5 bg-gray-800/50 px-2 py-0.5 rounded-md"><Building2 className="w-3.5 h-3.5 text-yellow-400"/> {eventFullData.brand_name}</span>
+                <span className="flex items-center gap-1.5 bg-gray-800/50 px-2 py-0.5 rounded-md"><Building2 className="w-3.5 h-3.5 text-yellow-400" /> {eventFullData.brand_name}</span>
               )}
               {eventFullData.location_hotel && (
-                <span className="flex items-center gap-1.5 bg-gray-800/50 px-2 py-0.5 rounded-md"><MapPin className="w-3.5 h-3.5 text-amber-500"/> {eventFullData.location_hotel}</span>
+                <span className="flex items-center gap-1.5 bg-gray-800/50 px-2 py-0.5 rounded-md"><MapPin className="w-3.5 h-3.5 text-amber-500" /> {eventFullData.location_hotel}</span>
               )}
             </div>
           )}
@@ -458,7 +458,21 @@ function ScriptBuilderContent() {
             <button onClick={() => setViewMode('preview')} className={`flex-1 md:flex-none px-6 py-2.5 rounded-lg text-sm font-bold transition-all flex items-center justify-center ${viewMode === 'preview' ? 'bg-gray-200 text-black shadow-md' : 'text-gray-500 hover:text-white'}`}>
               <Printer className="w-4 h-4 mr-2" /> ตัวอย่างก่อนพิมพ์
             </button>
-            
+            <Link
+              href={eventId ? `/officialeventdashboard/script-builder/print?event_id=${encodeURIComponent(eventId)}` : '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                if (!eventId) {
+                  e.preventDefault();
+                  alert('ไม่พบรหัสงาน (event_id) กรุณากลับไปเลือกงานใหม่อีกครั้ง');
+                }
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600/25 hover:bg-teal-600/45 text-teal-200 border border-cyan-400/40 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0"
+              title="เปิดหน้าจัดรูปแบบและพิมพ์สคริปต์ขนาด A4 (แนะนำให้กดบันทึกข้อมูลก่อนเปิด)"
+            >
+              <Printer size={14} /> เตรียมสคริปต์ A4
+            </Link>
             {/* 🌟 ปุ่มเลือก Template กลางระบบ */}
             <button
               onClick={() => {
@@ -514,7 +528,7 @@ function ScriptBuilderContent() {
                 <span className="text-xs text-amber-200/80 sm:ml-2 block sm:inline mt-1 sm:mt-0">ข้อมูลยังไม่ถูกบันทึก คุณสามารถปรับแก้และกดปุ่ม "บันทึกข้อมูล" ด้านบนเพื่อยืนยันการใช้งานจริง</span>
               </div>
             </div>
-            <button 
+            <button
               onClick={() => window.location.reload()}
               className="text-xs font-bold bg-black/40 hover:bg-black/60 px-4 py-2 rounded-lg border border-amber-500/50 transition-colors shrink-0"
             >
@@ -800,8 +814,8 @@ function ScriptBuilderContent() {
                       key={evt.id}
                       onClick={() => setSelectedImportEventId(evt.id)}
                       className={`p-4 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${selectedImportEventId === evt.id
-                          ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
-                          : 'bg-zinc-900 border-white/10 hover:border-blue-500/50 hover:bg-zinc-800'
+                        ? 'bg-blue-900/30 border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
+                        : 'bg-zinc-900 border-white/10 hover:border-blue-500/50 hover:bg-zinc-800'
                         }`}
                     >
                       <div className={`p-2 rounded-full ${selectedImportEventId === evt.id ? 'bg-blue-500 text-black' : 'bg-zinc-800 text-zinc-400'}`}>

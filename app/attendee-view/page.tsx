@@ -101,8 +101,13 @@ const buildRoleExtraLine = (roleType?: string, extra?: any): string | undefined 
     return `พวงหรีด: ${extra.wreath_style}`;
   }
   if (roleType === 'donation_recipient') {
-    const parts = [extra.cash_amount && `เงินบริจาค ${extra.cash_amount}`, extra.items].filter(Boolean);
-    return parts.length > 0 ? parts.join(' • ') : undefined;
+    if (Array.isArray(extra.donated_items) && extra.donated_items.length > 0) {
+      return extra.donated_items
+        .filter((it: any) => it?.name && Number(it?.qty) > 0)
+        .map((it: any) => `${it.name} ${Number(it.qty).toLocaleString('th-TH')} ${it.unit || 'ชิ้น'}`)
+        .join(' • ');
+    }
+    return extra.items || undefined;
   }
   if (roleType === 'performance_group' && extra.act_name) {
     return `ชุดการแสดง: ${extra.act_name}`;

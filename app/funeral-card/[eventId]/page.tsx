@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import {
     Flame, Calendar, MapPin, Clock, Heart, Users, Flower2,
-    Camera, Upload, CheckCircle2, Share2, Loader2, Send,ExternalLink,
+    Camera, Upload, CheckCircle2, Share2, Loader2, Send, ExternalLink,
     Building2, Phone, MessageSquareHeart, Sparkles, ChevronLeft, ChevronRight, X, ZoomIn
 } from 'lucide-react';
 
@@ -103,7 +103,7 @@ export default function FuneralPublicCardPage() {
         () => sessions.filter(s => s.ceremony_type === 'chanting'),
         [sessions]
     );
-
+    const autoPublishCondolence = eventData?.meta_data?.condolence_auto_publish !== false;
     const handleShareCard = async () => {
         const shareUrl = window.location.href;
         const shareTitle = eventData?.title || 'การ์ดเชิญร่วมพิธีบำเพ็ญกุศล';
@@ -154,24 +154,48 @@ export default function FuneralPublicCardPage() {
                 payload.wreath_style = wreathStyle;
             }
 
+            const submittedName = senderName.trim();
+            const submittedOrg = organization.trim();
+            const submittedMessage = message.trim();
+            const nextStatus =
+                activeTab === 'condolence'
+                    ? (autoPublishCondolence ? 'approved' : 'pending')
+                    : 'pending';
+
             const { error } = await supabase.from('funeral_guest_portal').insert([{
                 event_id: eventId,
                 submission_type: activeTab,
-                sender_name: senderName.trim(),
-                organization: organization.trim() || null,
+                sender_name: submittedName,
+                organization: submittedOrg || null,
                 contact_phone: contactPhone.trim() || null,
                 target_session_id: activeTab === 'co_host_booking' ? (targetSessionId || null) : null,
-                message: message.trim() || null,
+                message: submittedMessage || null,
                 image_url: uploadedImageUrl,
                 payload,
-                status: 'pending' // รอเจ้าภาพตรวจสอบและอนุมัติเข้าคิว
+                status: nextStatus // Trigger ใน DB จะยืนยันค่าตามการตั้งค่าล่าสุดของเจ้าภาพให้อีกชั้น
             }]);
 
             if (error) throw error;
 
+            // ไม่ต่อ .select() หลัง insert เพื่อกันติด RLS กรณีโหมดรออนุมัติ
+            if (activeTab === 'condolence' && autoPublishCondolence && submittedMessage) {
+                setCondolences((prev) => [
+                    {
+                        id: `local-${Date.now()}`,
+                        sender_name: submittedName,
+                        organization: submittedOrg || undefined,
+                        message: submittedMessage,
+                        created_at: new Date().toISOString(),
+                    },
+                    ...prev,
+                ]);
+            }
+
             const successText =
                 activeTab === 'condolence'
-                    ? 'ส่งคำไว้อาลัยเรียบร้อยแล้ว ขอบพระคุณในความปรารถนาดีครับ'
+                    ? (autoPublishCondolence
+                        ? 'ส่งคำไว้อาลัยเรียบร้อยแล้ว ข้อความของคุณแสดงบนการ์ดและหน้าจอในพิธีทันทีครับ'
+                        : 'ส่งคำไว้อาลัยเรียบร้อยแล้ว รอเจ้าภาพตรวจสอบก่อนแสดงผลครับ')
                     : activeTab === 'co_host_booking'
                         ? 'ส่งข้อมูลแจ้งความประสงค์เป็นเจ้าภาพสวดพระอภิธรรมเรียบร้อยแล้ว เจ้าภาพจะติดต่อกลับเพื่อยืนยันครับ'
                         : 'ส่งข้อมูลและภาพพวงหรีดเคารพศพเรียบร้อยแล้ว ขอบพระคุณเป็นอย่างสูงครับ';
