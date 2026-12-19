@@ -6,11 +6,18 @@ import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import RouteGuard from '@/components/RouteGuard';
 import ImportAttendeesModal from '@/components/ImportAttendeesModal';
+import DonationSummaryCard, {
+    type DonatedItemEntry,
+    parseCashAmount,
+    parseDonatedItems,
+    formatDonationItemsSummary,
+} from '@/components/DonationSummaryCard';
 import {
     ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3, Search,
     Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock,
     Unlock, MonitorPlay, FileText, Share2, Loader2, X, UserPlus,
-    Flower2, Camera, Image as ImageIcon, Upload, ExternalLink, MapPin
+    Flower2, Camera, Image as ImageIcon, Upload, ExternalLink, MapPin, LayoutGrid,
+    ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown
 } from 'lucide-react';
 
 interface FuneralSession {
@@ -53,8 +60,15 @@ interface RoleAssignment {
     note?: string;
     extra_details?: {
         org_name?: string;
+        org_type?: string;
+        affiliation?: string;
+        district?: string;
+        province?: string;
         cash_amount?: string;
+        cash_amount_num?: number;
         items?: string;
+        donated_items?: DonatedItemEntry[];
+        source_note?: string;
         act_name?: string;
         performers?: string;
         trainers?: string;
@@ -156,6 +170,15 @@ const ROLE_DEFINITIONS = [
         headerBg: 'bg-amber-900/30 border-b border-amber-400/20',
         ceremonies: ['cremation']
     },
+];
+const ORG_TYPE_OPTIONS = [
+    'โรงเรียน',
+    'วัด / สำนักสงฆ์',
+    'ศูนย์พัฒนาเด็กเล็ก',
+    'โรงพยาบาล / รพ.สต.',
+    'มูลนิธิ / สมาคม',
+    'หน่วยงานราชการ / อปท.',
+    'อื่นๆ',
 ];
 
 function FuneralRolesContent() {
@@ -373,8 +396,31 @@ function FuneralRolesContent() {
         setFormImagePreview(getItemImageUrl(item));
 
         setFormWreathStyle(extra.wreath_style || '');
-        setFormCashAmount(extra.cash_amount || '');
-        setFormItems(extra.items || '');
+
+        // ข้อมูลเฉพาะบทบาท: หน่วยงานรับมอบเงินบริจาค / สิ่งของ
+        setFormOrgType(extra.org_type || 'โรงเรียน');
+        setFormAffiliation(extra.affiliation || '');
+        setFormDistrict(extra.district || '');
+        setFormProvince(extra.province || '');
+
+        const parsedCash = parseCashAmount(extra);
+        setFormCashAmount(parsedCash > 0 ? String(parsedCash) : '');
+
+        const parsedItems = parseDonatedItems(extra);
+        setFormDonatedItems(
+            parsedItems.length > 0
+                ? parsedItems.map((it) => ({
+                    name: it.name,
+                    qty: String(it.qty),
+                    unit: it.unit || 'ชิ้น',
+                }))
+                : [{ name: '', qty: '1', unit: 'ตัว' }]
+        );
+        // ล้างข้อความเก่าเมื่อแปลงเข้าแถวรายการได้แล้ว กันเผลอคืนค่าเดิมตอนกดลบแถวจนว่าง
+        setFormItems(parsedItems.length > 0 ? '' : (extra.items || ''));
+        setFormSourceNote(extra.source_note || '');
+
+        // ข้อมูลเฉพาะบทบาท: ชุดการแสดง
         setFormActName(extra.act_name || '');
         setFormPerformers(extra.performers || '');
         setFormTrainers(extra.trainers || '');
@@ -397,7 +443,76 @@ function FuneralRolesContent() {
     const [formPerformers, setFormPerformers] = useState('');
     const [formTrainers, setFormTrainers] = useState('');
     const [formDirector, setFormDirector] = useState('');
+    // พับ / กางการ์ดบทบาท (ไม่แตะฐานข้อมูล)
+    const [collapsedRoles, setCollapsedRoles] = useState<Record<string, boolean>>({});
+    const toggleRoleCollapse = (roleId: string) => {
+        setCollapsedRoles((prev) => ({ ...prev, [roleId]: !prev[roleId] }));
+    };
+    const collapseAllRoles = () => {
+        const next: Record<string, boolean> = {};
+        visibleRoles.forEach((r) => { next[r.id] = true; });
+        setCollapsedRoles(next);
+    };
+    const expandAllRoles = () => setCollapsedRoles({});
 
+    // ข้อมูลสรุปการรับมอบทุน/สิ่งของ (รวมทั้งงาน หรือเฉพาะรอบนี้)
+    const [allEventDonations, setAllEventDonations] = useState<RoleAssignment[]>([]);
+    const [donationSummaryScope, setDonationSummaryScope] = useState<'all' | 'session'>('all');
+    const [isSavingCashVisibility, setIsSavingCashVisibility] = useState(false);
+
+    // ฟิลด์เพิ่มเติมเฉพาะ donation_recipient
+    const [formOrgType, setFormOrgType] = useState('โรงเรียน');
+    const [formAffiliation, setFormAffiliation] = useState('');
+    const [formDistrict, setFormDistrict] = useState('');
+    const [formProvince, setFormProvince] = useState('');
+    const [formDonatedItems, setFormDonatedItems] = useState<{ name: string; qty: string; unit: string }[]>([
+        { name: '', qty: '1', unit: 'ตัว' },
+    ]);
+    const [formSourceNote, setFormSourceNote] = useState('');
+
+    const showCashOnMc = eventData?.meta_data?.show_donation_cash_on_mc === true;
+
+    const handleToggleShowCashOnMc = async () => {
+        if (!eventId || isSavingCashVisibility) return;
+        setIsSavingCashVisibility(true);
+        try {
+            const { data: latestEvt, error: fetchErr } = await supabase
+                .from('events')
+                .select('meta_data')
+                .eq('id', eventId)
+                .single();
+            if (fetchErr) throw fetchErr;
+
+            const nextVal = !showCashOnMc;
+            const updatedMeta = {
+                ...(latestEvt?.meta_data || eventData?.meta_data || {}),
+                show_donation_cash_on_mc: nextVal,
+            };
+
+            const { error: updateErr } = await supabase
+                .from('events')
+                .update({ meta_data: updatedMeta })
+                .eq('id', eventId);
+            if (updateErr) throw updateErr;
+
+            setEventData((prev: any) => (prev ? { ...prev, meta_data: updatedMeta } : prev));
+        } catch (err: any) {
+            alert(`บันทึกการตั้งค่าไม่สำเร็จ: ${err?.message || ''}`);
+        } finally {
+            setIsSavingCashVisibility(false);
+        }
+    };
+
+    const fetchAllEventDonations = async () => {
+        if (!eventId) return;
+        const { data } = await supabase
+            .from('funeral_role_assignments')
+            .select(`*, event_attendees (*, global_profiles (profile_image_url))`)
+            .eq('event_id', eventId)
+            .eq('role_type', 'donation_recipient')
+            .order('sequence_order', { ascending: true });
+        if (data) setAllEventDonations(data as RoleAssignment[]);
+    };
     const fetchAllData = async () => {
         if (!eventId) {
             setIsLoading(false);
@@ -997,6 +1112,13 @@ function FuneralRolesContent() {
                     >
                         <Plus size={14} /> เพิ่มรอบพิธี / วันใหม่
                     </button>
+                    <a
+                        href={`/events/event-dashboard/${eventId}`}
+                        className="group flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-teal-500/10 text-slate-400 hover:text-teal-400 rounded-xl transition-all duration-300 border border-slate-700 hover:border-teal-500/50 shrink-0"
+                    >
+                        <LayoutGrid className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                        <span className="text-sm font-bold whitespace-nowrap">กลับหน้าศูนย์กลาง</span>
+                    </a>
                 </div>
             </header>
 
@@ -1378,8 +1500,8 @@ function FuneralRolesContent() {
                                                         setExistingDisplayLimit(60);
                                                     }}
                                                     className={`px-2.5 py-1 rounded-md transition-all ${existingFilterMode === tab.id
-                                                            ? 'bg-cyan-600 text-white'
-                                                            : 'text-slate-400 hover:text-white'
+                                                        ? 'bg-cyan-600 text-white'
+                                                        : 'text-slate-400 hover:text-white'
                                                         }`}
                                                 >
                                                     {tab.label}
@@ -1438,10 +1560,10 @@ function FuneralRolesContent() {
                                                     <label
                                                         key={a.id}
                                                         className={`flex items-start gap-3 p-2.5 transition-colors ${isAlreadyAssigned
-                                                                ? 'opacity-45 cursor-not-allowed bg-black/30'
-                                                                : isChecked
-                                                                    ? 'bg-cyan-950/45 hover:bg-cyan-950/60 cursor-pointer'
-                                                                    : 'hover:bg-white/5 cursor-pointer'
+                                                            ? 'opacity-45 cursor-not-allowed bg-black/30'
+                                                            : isChecked
+                                                                ? 'bg-cyan-950/45 hover:bg-cyan-950/60 cursor-pointer'
+                                                                : 'hover:bg-white/5 cursor-pointer'
                                                             }`}
                                                     >
                                                         <input
