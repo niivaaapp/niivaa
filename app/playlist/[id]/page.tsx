@@ -1713,14 +1713,46 @@ export default function SmartKaraokePage({ params }: { params: any }) {
         .shadow-neon { box-shadow: 0 0 15px rgba(34,211,238,0.4); }
         .drop-shadow-neon { filter: drop-shadow(0 0 8px rgba(34,211,238,0.8)); }
         
-        /* Custom Scrollbar */
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(34,211,238,0.3); border-radius: 10px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(34,211,238,0.6); }
-        
-        ::-webkit-scrollbar { width: 8px; }
-        ::-webkit-scrollbar-track { background: #000a12; }
-        ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 10px; border: 2px solid #000a12; }
+        /* 🌟 Custom Scrollbar สำหรับคิวเพลงและกล่องค้นหา (ใหญ่ขึ้น จับง่าย สีฟ้าอมเขียวเรืองแสง) */
+        .custom-scrollbar {
+          scrollbar-width: auto;
+          scrollbar-color: #06b6d4 #061326;
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 11px;
+          height: 11px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: #061326;
+          border-radius: 10px;
+          border-left: 1px solid rgba(34, 211, 238, 0.15);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: linear-gradient(180deg, #22d3ee 0%, #0284c7 100%);
+          border-radius: 10px;
+          border: 2px solid #061326;
+          box-shadow: inset 0 0 6px rgba(255, 255, 255, 0.3);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: linear-gradient(180deg, #67e8f9 0%, #38bdf8 100%);
+        }
+
+        /* 🌟 Scrollbar หลักขอบขวาสุดของหน้าจอรวม */
+        ::-webkit-scrollbar {
+          width: 12px;
+          height: 12px;
+        }
+        ::-webkit-scrollbar-track {
+          background: #030b17;
+        }
+        ::-webkit-scrollbar-thumb {
+          background: #0891b2;
+          border-radius: 10px;
+          border: 2px solid #030b17;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+          background: #22d3ee;
+        }
       `}</style>
 
       <div className={`flex-1 bg-[#000a12] text-white flex flex-col overflow-hidden relative ${isFullscreen ? 'p-0' : 'p-2'}`}>
