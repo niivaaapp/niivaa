@@ -102,25 +102,184 @@ interface PairingConfig {
   defaultSize: number;
   setSizes: number[];
   repeatMonks: boolean;
+  hasPresidingSet?: boolean; // undefined = อัตโนมัติตาม ceremony_type ของรอบพิธี (cremation = มี)
+  skipPresidingMonk?: boolean; // true = ชุดที่ 1 (ชุดเปิด) เริ่มจับคู่พระตั้งแต่รูปที่ 2
 }
 
 interface PairingRow {
   guest: RoleAssignment;
   monk: RoleAssignment | null;
-  globalIndex: number;
+  globalIndex: number; // index 0-based ภายในกลุ่มชุดปกติ (หลังหักชุดประธาน)
   subIndex: number;
 }
 
 interface PairingSet {
-  setNumber: number;
+  setNumber: number; // 1 = ชุดที่ 1 (ชุดเปิด), 2 = ชุดที่ 2, ...
   size: number;
   rows: PairingRow[];
 }
 
+interface SetVisualStyle {
+  dotClass: string;
+  badgeClass: string;
+  borderClass: string;
+  leftAccentClass: string;
+  rowBgClass: string;
+  seqTextClass: string;
+}
+
+const PRESIDING_SET_VISUAL: SetVisualStyle = {
+  dotClass: 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.85)]',
+  badgeClass: 'bg-amber-400 text-black',
+  borderClass: 'border-amber-400/70',
+  leftAccentClass: 'border-l-amber-400',
+  rowBgClass: 'bg-amber-950/20',
+  seqTextClass: 'text-amber-300',
+};
+
+// ชุดสีจุดและขอบเน้นสำหรับชุดที่ 1 (ชุดเปิด), 2, 3, ... (เลี่ยงสีชมพู/ม่วง)
+const REGULAR_SET_PALETTE: SetVisualStyle[] = [
+  {
+    dotClass: 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.8)]',
+    badgeClass: 'bg-cyan-400 text-black',
+    borderClass: 'border-cyan-400/50',
+    leftAccentClass: 'border-l-cyan-400',
+    rowBgClass: 'bg-cyan-950/15',
+    seqTextClass: 'text-cyan-300',
+  },
+  {
+    dotClass: 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]',
+    badgeClass: 'bg-emerald-400 text-black',
+    borderClass: 'border-emerald-400/45',
+    leftAccentClass: 'border-l-emerald-400',
+    rowBgClass: 'bg-emerald-950/15',
+    seqTextClass: 'text-emerald-300',
+  },
+  {
+    dotClass: 'bg-sky-400 shadow-[0_0_10px_rgba(96,165,250,0.8)]',
+    badgeClass: 'bg-sky-400 text-black',
+    borderClass: 'border-sky-400/45',
+    leftAccentClass: 'border-l-sky-400',
+    rowBgClass: 'bg-sky-950/15',
+    seqTextClass: 'text-sky-300',
+  },
+  {
+    dotClass: 'bg-orange-400 shadow-[0_0_10px_rgba(251,146,60,0.8)]',
+    badgeClass: 'bg-orange-400 text-black',
+    borderClass: 'border-orange-400/45',
+    leftAccentClass: 'border-l-orange-400',
+    rowBgClass: 'bg-orange-950/15',
+    seqTextClass: 'text-orange-300',
+  },
+  {
+    dotClass: 'bg-lime-400 shadow-[0_0_10px_rgba(163,230,53,0.8)]',
+    badgeClass: 'bg-lime-400 text-black',
+    borderClass: 'border-lime-400/45',
+    leftAccentClass: 'border-l-lime-400',
+    rowBgClass: 'bg-lime-950/15',
+    seqTextClass: 'text-lime-300',
+  },
+  {
+    dotClass: 'bg-teal-400 shadow-[0_0_10px_rgba(45,212,191,0.8)]',
+    badgeClass: 'bg-teal-400 text-black',
+    borderClass: 'border-teal-400/45',
+    leftAccentClass: 'border-l-teal-400',
+    rowBgClass: 'bg-teal-950/15',
+    seqTextClass: 'text-teal-300',
+  },
+];
+
+function getRegularSetVisual(setNumber: number): SetVisualStyle {
+  return REGULAR_SET_PALETTE[Math.max(0, setNumber - 1) % REGULAR_SET_PALETTE.length];
+}
+
+function getRegularSetSizes(config: PairingConfig, hasPresiding: boolean): number[] {
+  const safeDefault = Math.max(1, Number(config.defaultSize) || 4);
+  const raw =
+    Array.isArray(config.setSizes) && config.setSizes.length > 0
+      ? config.setSizes.map((n) => Math.max(1, Number(n) || 1))
+      : [];
+
+  if (hasPresiding) {
+    // โหมดมีชุดประธาน: index 0 = 1 (ชุดประธาน), index 1+ = ชุดที่ 1 (ชุดเปิด), ชุดที่ 2, ...
+    const rest = raw.slice(1);
+    return rest.length > 0 ? rest : [safeDefault];
+  }
+
+  // โหมดไม่มีชุดประธาน: ข้ามเลข [1] เก่าเฉพาะกรณีที่ยังไม่เคยบันทึก hasPresidingSet
+  if (config.hasPresidingSet === undefined && raw.length === 1 && raw[0] === 1 && safeDefault > 1) {
+    return [safeDefault];
+  }
+  return raw.length > 0 ? raw : [safeDefault];
+}
+
+function isSameAttendee(a?: RoleAssignment | null, b?: RoleAssignment | null): boolean {
+  if (!a || !b) return false;
+  if (a.attendee_id && b.attendee_id && a.attendee_id === b.attendee_id) return true;
+  const norm = (s?: string) => (s || '').replace(/\s+/g, '').trim().toLowerCase();
+  const fullA = norm(`${a.event_attendees?.prefix || ''}${a.event_attendees?.fullname || ''}`);
+  const fullB = norm(`${b.event_attendees?.prefix || ''}${b.event_attendees?.fullname || ''}`);
+  if (fullA && fullB && fullA === fullB) return true;
+  const rawA = norm(a.event_attendees?.fullname);
+  const rawB = norm(b.event_attendees?.fullname);
+  return Boolean(rawA && rawB && rawA === rawB);
+}
+
+function buildPangsukulSets(
+  guests: RoleAssignment[],
+  monks: RoleAssignment[],
+  config: PairingConfig,
+  regularSizesOverride?: number[]
+): PairingSet[] {
+  if (guests.length === 0) return [];
+  const safeDefault = Math.max(1, Number(config.defaultSize) || 4);
+  const sizeList =
+    regularSizesOverride && regularSizesOverride.length > 0
+      ? regularSizesOverride
+      : [safeDefault];
+
+  const sets: PairingSet[] = [];
+  let cursor = 0;
+  let setIdx = 0;
+
+  while (cursor < guests.length) {
+    const rawSize = sizeList[setIdx] ?? safeDefault;
+    const size = Math.max(1, Number(rawSize) || 1);
+    const chunk = guests.slice(cursor, cursor + size);
+
+    const rows: PairingRow[] = chunk.map((guest, localIdx) => {
+      const globalIndex = cursor + localIdx;
+      const monk =
+        monks.length === 0
+          ? null
+          : config.repeatMonks
+            ? monks[globalIndex % monks.length]
+            : (monks[globalIndex] || null);
+
+      return {
+        guest,
+        monk,
+        globalIndex,
+        subIndex: localIdx + 1,
+      };
+    });
+
+    sets.push({
+      setNumber: setIdx + 1,
+      size,
+      rows,
+    });
+
+    cursor += size;
+    setIdx += 1;
+  }
+
+  return sets;
+}
 const ROLE_ORDER = [
   'incense_buddha',
-  'incense_deceased',
   'incense_dhamma',
+  'incense_deceased',
   'monk_chanting',
   'co_host_group',
   'wreath_giver',
@@ -241,54 +400,6 @@ const isControllerMsg = (role?: string) =>
 const isGuestMsg = (role?: string) =>
   (role || '').toLowerCase() === 'guest';
 
-function buildPangsukulSets(
-  guests: RoleAssignment[],
-  monks: RoleAssignment[],
-  config: PairingConfig
-): PairingSet[] {
-  if (guests.length === 0) return [];
-  const sets: PairingSet[] = [];
-  let cursor = 0;
-  let setIdx = 0;
-
-  while (cursor < guests.length) {
-    const rawSize =
-      setIdx === 0
-        ? (config.setSizes[0] ?? 1)
-        : (config.setSizes[setIdx] ?? config.defaultSize);
-    const size = Math.max(1, Number(rawSize) || 1);
-    const chunk = guests.slice(cursor, cursor + size);
-
-    const rows: PairingRow[] = chunk.map((guest, localIdx) => {
-      const globalIndex = cursor + localIdx;
-      const monk =
-        monks.length === 0
-          ? null
-          : config.repeatMonks
-            ? monks[globalIndex % monks.length]
-            : (monks[globalIndex] || null);
-
-      return {
-        guest,
-        monk,
-        globalIndex,
-        subIndex: localIdx + 1,
-      };
-    });
-
-    sets.push({
-      setNumber: setIdx + 1,
-      size,
-      rows,
-    });
-
-    cursor += size;
-    setIdx += 1;
-  }
-
-  return sets;
-}
-
 function FuneralMcLiveContent() {
   const supabase = useMemo(() => createClient(), []);
   const searchParams = useSearchParams();
@@ -403,7 +514,10 @@ function FuneralMcLiveContent() {
     defaultSize: 4,
     setSizes: [1],
     repeatMonks: false,
+    hasPresidingSet: undefined,
+    skipPresidingMonk: true,
   });
+  const [isMovingSet, setIsMovingSet] = useState<boolean>(false);
   const [customDefaultSize, setCustomDefaultSize] = useState<string>('4');
   const [isSavingPairing, setIsSavingPairing] = useState<boolean>(false);
 
@@ -528,6 +642,11 @@ function FuneralMcLiveContent() {
               ? savedPair.setSizes.map((n: any) => Math.max(1, Number(n) || 1))
               : [1],
             repeatMonks: !!savedPair.repeatMonks,
+            hasPresidingSet:
+              typeof savedPair.hasPresidingSet === 'boolean'
+                ? savedPair.hasPresidingSet
+                : undefined,
+            skipPresidingMonk: savedPair.skipPresidingMonk !== false,
           });
           setCustomDefaultSize(String(savedPair.defaultSize || 4));
         }
@@ -912,7 +1031,9 @@ function FuneralMcLiveContent() {
       mode: 'funeral_formal',
       media_url: firstImg,
       payload: {
-        role_label: `ผู้ทอดผ้าบังสุกุล • ชุดที่ ${setObj.setNumber} (${setObj.rows.length} คู่)`,
+        role_label: `ผู้ทอดผ้าบังสุกุล • ${
+          setObj.setNumber === 1 ? 'ชุดที่ 1 (ชุดเปิด)' : `ชุดที่ ${setObj.setNumber}`
+        } (${setObj.rows.length} คู่)`,
         fullname: summaryNames,
         position: 'พิธีทอดผ้าบังสุกุล',
         organization: '',
@@ -929,6 +1050,68 @@ function FuneralMcLiveContent() {
     }
     setOnAirItemId(null);
     setOnAirSetNumber(setObj.setNumber);
+  };
+
+  const handleSendChairPairOnAir = async (
+    chairGuest: RoleAssignment,
+    chairMonk: RoleAssignment | null
+  ) => {
+    if (!eventId) return;
+    if (onAirSetNumber === 0) {
+      await handleStopStage();
+      return;
+    }
+    if (!chairGuest.is_revealed) {
+      alert('รายชื่อชุดประธานยังไม่ได้เปิดเผยครับ');
+      return;
+    }
+
+    setIsSlideshowRunning(false);
+    const gAtt = chairGuest.event_attendees;
+    const mAtt = chairMonk?.event_attendees;
+    const gImg = getItemImageUrl(chairGuest) || '';
+    const gName = `${gAtt?.prefix || ''}${gAtt?.fullname || ''}`.trim();
+
+    const { error } = await supabase.from('screen_state').upsert({
+      id: eventId,
+      mode: 'funeral_formal',
+      media_url: gImg,
+      payload: {
+        role_label: 'ชุดประธาน • ประธานพิธีทอดผ้าบังสุกุล',
+        fullname: gName,
+        position: 'พิธีทอดผ้าบังสุกุล (เชิญท้ายสุด)',
+        organization: gAtt?.organization || '',
+        pair_mode: true,
+        set_number: 0,
+        pair_items: [
+          {
+            sub_index: 1,
+            guest: {
+              fullname: gName,
+              position: gAtt?.position || '',
+              organization: gAtt?.organization || '',
+              image_url: gImg,
+            },
+            monk: chairMonk?.is_revealed
+              ? {
+                fullname: `${mAtt?.prefix || ''}${mAtt?.fullname || ''}`.trim(),
+                position: mAtt?.position || '',
+                organization: mAtt?.organization || '',
+                image_url: getItemImageUrl(chairMonk) || '',
+              }
+              : null,
+          },
+        ],
+        transition: 'fade',
+      },
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      alert(`ส่งชุดประธานขึ้นจอไม่สำเร็จ: ${error.message}`);
+      return;
+    }
+    setOnAirItemId(null);
+    setOnAirSetNumber(0);
   };
 
   // Continuous Smooth Slideshow (ไม่รีเซ็ตตัวนับเวลาเมื่อมีการติ๊กเชิญแขกระหว่างฉาย)
@@ -1087,7 +1270,52 @@ function FuneralMcLiveContent() {
       fetchAssignments(activeSessionId);
     }
   };
+// Jump Sequence Order to exact 1-based rank inside same role group (re-indexes 1..N)
+  const handleJumpSequence = async (roleType: string, itemId: string, rawVal: string | number) => {
+    const group = groupedRoles[roleType] || [];
+    if (group.length === 0) return;
+    const parsed = typeof rawVal === 'number' ? rawVal : parseInt(rawVal, 10);
+    if (Number.isNaN(parsed)) return;
 
+    const currentIdx = group.findIndex((row) => row.id === itemId);
+    if (currentIdx === -1) return;
+    const targetIdx = Math.max(0, Math.min(parsed - 1, group.length - 1));
+    if (currentIdx === targetIdx) return;
+
+    const reordered = [...group];
+    const [moved] = reordered.splice(currentIdx, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    const updates = reordered.map((row, i) => ({
+      id: row.id,
+      sequence_order: i + 1,
+    }));
+
+    setSavingSeqId(itemId);
+    setAssignments((prev) =>
+      prev.map((a) => {
+        const hit = updates.find((u) => u.id === a.id);
+        return hit ? { ...a, sequence_order: hit.sequence_order } : a;
+      })
+    );
+    if (roleType === 'pangsukul' && onAirSetNumber !== null) {
+      setOnAirSetNumber(null);
+    }
+
+    const results = await Promise.all(
+      updates.map((u) =>
+        supabase
+          .from('funeral_role_assignments')
+          .update({ sequence_order: u.sequence_order, updated_at: new Date().toISOString() })
+          .eq('id', u.id)
+      )
+    );
+    setSavingSeqId(null);
+    if (results.some((r) => r.error)) {
+      alert('จัดลำดับบางรายการไม่สำเร็จ กำลังโหลดข้อมูลล่าสุด');
+      fetchAssignments(activeSessionId);
+    }
+  };
   // Toggle Completed (tick crossed out)
   const handleToggleCompleted = async (item: RoleAssignment) => {
     const nextVal = !item.is_completed;
@@ -1119,41 +1347,199 @@ function FuneralMcLiveContent() {
   };
 
   // Pairing Config Controls
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) || null,
+    [sessions, activeSessionId]
+  );
   const pangsukulGuests = useMemo(() => groupedRoles['pangsukul'] || [], [groupedRoles]);
   const pangsukulMonks = useMemo(() => groupedRoles['monk_chanting'] || [], [groupedRoles]);
-  const pangsukulSets = useMemo(
-    () => buildPangsukulSets(pangsukulGuests, pangsukulMonks, pairingConfig),
-    [pangsukulGuests, pangsukulMonks, pairingConfig]
+  const cremationChairItem = useMemo(
+    () => (groupedRoles['cremation_chair'] || [])[0] || null,
+    [groupedRoles]
   );
 
-  const handleSetSizeOverride = (setIdx: number, nextSize: number) => {
+  // กำหนดโหมดชุดประธาน: ใช้ค่าที่บันทึกไว้ก่อน ถ้ายังไม่เคยระบุใช้ตามรอบพิธี (cremation = มี, chanting/watering = ไม่มี)
+  const effectiveHasPresiding = useMemo(() => {
+    if (typeof pairingConfig.hasPresidingSet === 'boolean') {
+      return pairingConfig.hasPresidingSet;
+    }
+    return activeSession?.ceremony_type === 'cremation' || Boolean(cremationChairItem);
+  }, [pairingConfig.hasPresidingSet, activeSession?.ceremony_type, cremationChairItem]);
+
+  const presidingGuest = useMemo(
+    () => (effectiveHasPresiding ? pangsukulGuests[0] || null : null),
+    [effectiveHasPresiding, pangsukulGuests]
+  );
+  const presidingMonk = useMemo(
+    () => (presidingGuest ? pangsukulMonks[0] || null : null),
+    [presidingGuest, pangsukulMonks]
+  );
+  const effectiveSkipPresiding = Boolean(
+    presidingGuest && pairingConfig.skipPresidingMonk !== false
+  );
+  const monkOffset = effectiveSkipPresiding ? 1 : 0;
+  const monksForSets = useMemo(
+    () => (effectiveSkipPresiding ? pangsukulMonks.slice(1) : pangsukulMonks),
+    [effectiveSkipPresiding, pangsukulMonks]
+  );
+  const regularGuests = useMemo(
+    () => (presidingGuest ? pangsukulGuests.slice(1) : pangsukulGuests),
+    [presidingGuest, pangsukulGuests]
+  );
+  const guestOrderOffset = presidingGuest ? 1 : 0;
+  const regularSetSizes = useMemo(
+    () => getRegularSetSizes(pairingConfig, effectiveHasPresiding),
+    [pairingConfig, effectiveHasPresiding]
+  );
+  const pangsukulSets = useMemo(
+    () => buildPangsukulSets(regularGuests, monksForSets, pairingConfig, regularSetSizes),
+    [regularGuests, monksForSets, pairingConfig, regularSetSizes]
+  );
+
+  const isChairMatchingGuest = useMemo(
+    () => Boolean(cremationChairItem && presidingGuest && isSameAttendee(cremationChairItem, presidingGuest)),
+    [cremationChairItem, presidingGuest]
+  );
+
+  const handleToggleHasPresiding = (nextEnabled: boolean) => {
+    setPairingConfig((prev) => {
+      const currentRegular = getRegularSetSizes(prev, effectiveHasPresiding);
+      return {
+        ...prev,
+        hasPresidingSet: nextEnabled,
+        setSizes: nextEnabled ? [1, ...currentRegular] : currentRegular,
+      };
+    });
+    if (onAirSetNumber !== null) setOnAirSetNumber(null);
+  };
+
+  const handleSetSizeOverride = (regularSetIdx: number, nextSize: number) => {
     const clamped = Math.max(1, nextSize);
     setPairingConfig((prev) => {
-      const copy = [...prev.setSizes];
-      while (copy.length <= setIdx) {
-        copy.push(copy.length === 0 ? 1 : prev.defaultSize);
+      const nextRegular = [...getRegularSetSizes(prev, effectiveHasPresiding)];
+      while (nextRegular.length <= regularSetIdx) {
+        nextRegular.push(prev.defaultSize);
       }
-      copy[setIdx] = clamped;
-      return { ...prev, setSizes: copy };
+      nextRegular[regularSetIdx] = clamped;
+      return {
+        ...prev,
+        hasPresidingSet: effectiveHasPresiding,
+        setSizes: effectiveHasPresiding ? [1, ...nextRegular] : nextRegular,
+      };
     });
   };
 
-  const handleApplyDefaultSizeFromSet2 = (size: number) => {
+  const handleApplyDefaultSize = (size: number) => {
     const clamped = Math.max(1, size);
     setCustomDefaultSize(String(clamped));
     setPairingConfig((prev) => ({
       ...prev,
       defaultSize: clamped,
-      setSizes: [prev.setSizes[0] ?? 1],
+      hasPresidingSet: effectiveHasPresiding,
+      setSizes: effectiveHasPresiding ? [1, clamped] : [clamped],
     }));
+  };
+
+  // สลับ / เลื่อนตำแหน่งทั้งชุด (ย้ายแขกทั้งก้อนและขนาดชุดไปด้วย ส่วนพระสงฆ์คงลำดับเดิม)
+  const handleMoveSet = async (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= pangsukulSets.length ||
+      toIdx >= pangsukulSets.length
+    ) {
+      return;
+    }
+
+    const reorderedSets = [...pangsukulSets];
+    const [movedSet] = reorderedSets.splice(fromIdx, 1);
+    reorderedSets.splice(toIdx, 0, movedSet);
+
+    const newRegularSizes = reorderedSets.map((s) => s.rows.length);
+    const reorderedRegularGuests = reorderedSets.flatMap((s) => s.rows.map((r) => r.guest));
+    const newAllGuests = presidingGuest
+      ? [presidingGuest, ...reorderedRegularGuests]
+      : reorderedRegularGuests;
+
+    const updates = newAllGuests.map((row, i) => ({
+      id: row.id,
+      sequence_order: i + 1,
+    }));
+
+    const nextConfig: PairingConfig = {
+      ...pairingConfig,
+      hasPresidingSet: effectiveHasPresiding,
+      skipPresidingMonk: pairingConfig.skipPresidingMonk !== false,
+      setSizes: effectiveHasPresiding ? [1, ...newRegularSizes] : newRegularSizes,
+    };
+
+    setIsMovingSet(true);
+    setAssignments((prev) =>
+      prev.map((a) => {
+        const hit = updates.find((u) => u.id === a.id);
+        return hit ? { ...a, sequence_order: hit.sequence_order } : a;
+      })
+    );
+    setPairingConfig(nextConfig);
+    if (onAirSetNumber !== null && onAirSetNumber > 0) {
+      setOnAirSetNumber(null);
+    }
+
+    try {
+      const results = await Promise.all(
+        updates.map((u) =>
+          supabase
+            .from('funeral_role_assignments')
+            .update({ sequence_order: u.sequence_order, updated_at: new Date().toISOString() })
+            .eq('id', u.id)
+        )
+      );
+      if (results.some((r) => r.error)) {
+        throw new Error('อัปเดตลำดับบางรายชื่อไม่สำเร็จ');
+      }
+      await mergeEventMetaData({ pangsukul_pairing: nextConfig });
+    } catch (err: any) {
+      alert(`ย้ายสลับชุดไม่สำเร็จ: ${err.message || ''}`);
+      fetchAssignments(activeSessionId);
+    } finally {
+      setIsMovingSet(false);
+    }
   };
 
   const handleSavePairingConfig = async () => {
     if (!eventId) return;
     setIsSavingPairing(true);
     try {
-      await mergeEventMetaData({ pangsukul_pairing: pairingConfig });
-      alert('✅ บันทึกการจัดชุดทอดผ้าบังสุกุลเรียบร้อยแล้ว');
+      // จัดเลข sequence_order ของ pangsukul ให้เรียง 1..N ไม่ซ้ำกันก่อนบันทึก
+      const normalizedUpdates = pangsukulGuests.map((g, i) => ({
+        id: g.id,
+        sequence_order: i + 1,
+      }));
+      const dirtyUpdates = normalizedUpdates.filter((u, idx) => {
+        const cur = pangsukulGuests[idx];
+        return cur && cur.sequence_order !== u.sequence_order;
+      });
+      if (dirtyUpdates.length > 0) {
+        await Promise.all(
+          dirtyUpdates.map((u) =>
+            supabase
+              .from('funeral_role_assignments')
+              .update({ sequence_order: u.sequence_order, updated_at: new Date().toISOString() })
+              .eq('id', u.id)
+          )
+        );
+      }
+
+      const normalizedConfig: PairingConfig = {
+        ...pairingConfig,
+        hasPresidingSet: effectiveHasPresiding,
+        skipPresidingMonk: pairingConfig.skipPresidingMonk !== false,
+        setSizes: effectiveHasPresiding ? [1, ...regularSetSizes] : regularSetSizes,
+      };
+      await mergeEventMetaData({ pangsukul_pairing: normalizedConfig });
+      setPairingConfig(normalizedConfig);
+      alert('✅ บันทึกการจัดชุดและลำดับทอดผ้าบังสุกุลเรียบร้อยแล้ว');
     } catch (err: any) {
       alert(`บันทึกการจัดชุดไม่สำเร็จ: ${err.message}`);
     } finally {
@@ -2370,7 +2756,7 @@ function FuneralMcLiveContent() {
       )}
 
       {/* ========================================================
-          MODAL: จัดชุดคู่ขนาน ทอดผ้าบังสุกุล (แขก ↔ พระสงฆ์)
+          MODAL: จัดชุดคู่ขนาน ทอดผ้าบังสุกุล (ชุดประธาน -> ชุดที่ 1 (ชุดเปิด) -> ชุดที่ 2...)
           ======================================================== */}
       {showPairingModal && (
         <div
@@ -2381,19 +2767,32 @@ function FuneralMcLiveContent() {
             className="bg-[#060d20] border border-cyan-500/40 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header & Totals */}
-            <div className="px-5 py-4 bg-[#0b1430] border-b border-white/10 space-y-3">
+            {/* Header & Controls */}
+            <div className="px-4 sm:px-5 py-4 bg-[#0b1430] border-b border-white/10 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base md:text-lg font-black text-white flex items-center gap-2">
-                  <Layers className="text-cyan-400" size={20} />
-                  จัดชุดคู่ขนาน ทอดผ้าบังสุกุล (แขก ↔ พระสงฆ์)
-                </h2>
+                <div>
+                  <h2 className="text-base md:text-lg font-black text-white flex items-center gap-2">
+                    <Layers className="text-cyan-400" size={20} />
+                    จัดชุดคู่ขนาน ทอดผ้าบังสุกุล (แขก ↔ พระสงฆ์)
+                  </h2>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {effectiveHasPresiding
+                      ? 'คู่ที่ 1 = ชุดประธาน (เชิญลำดับท้ายสุด) • คู่ที่ 2 เป็นต้นไป = ชุดที่ 1 (ชุดเปิด), ชุดที่ 2, ...'
+                      : 'ไม่มีชุดประธาน (เหมาะกับพิธีบำเพ็ญกุศล) • คู่ที่ 1 เริ่มเป็น ชุดที่ 1 (ชุดเปิด) ทันที'}
+                  </p>
+                </div>
+
                 <div className="flex items-center gap-2">
+                  {isMovingSet && (
+                    <span className="text-[11px] text-cyan-300 font-bold flex items-center gap-1">
+                      <Loader2 size={13} className="animate-spin" /> กำลังย้ายชุด...
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={handleSavePairingConfig}
-                    disabled={isSavingPairing}
-                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5"
+                    disabled={isSavingPairing || isMovingSet}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1.5"
                   >
                     {isSavingPairing ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
                     บันทึกการจัดชุด
@@ -2408,7 +2807,7 @@ function FuneralMcLiveContent() {
                 </div>
               </div>
 
-              {/* แถบสรุปจำนวนรวม (เห็นได้ตลอด) */}
+              {/* แถบสรุปจำนวนรวม */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                 <div className="px-3 py-2 rounded-xl bg-cyan-950/40 border border-cyan-500/30 flex justify-between items-center">
                   <span className="text-cyan-200/80">แขกทอดผ้า</span>
@@ -2419,8 +2818,14 @@ function FuneralMcLiveContent() {
                   <span className="font-mono font-black text-amber-300 text-base">{pangsukulMonks.length} รูป</span>
                 </div>
                 <div className="px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/30 flex justify-between items-center">
-                  <span className="text-emerald-200/80">รวมทั้งหมด</span>
-                  <span className="font-mono font-black text-emerald-300 text-base">{pangsukulSets.length} ชุด</span>
+                  <span className="text-emerald-200/80">จำนวนชุด</span>
+                  <span className="font-mono font-black text-emerald-300 text-sm sm:text-base">
+                    {presidingGuest
+                      ? pangsukulSets.length > 0
+                        ? `ประธาน + ${pangsukulSets.length} ชุด`
+                        : 'ชุดประธาน 1 ชุด'
+                      : `${pangsukulSets.length} ชุด`}
+                  </span>
                 </div>
                 <div className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 flex justify-between items-center">
                   <span className="text-slate-400">เชิญแล้ว</span>
@@ -2430,17 +2835,44 @@ function FuneralMcLiveContent() {
                 </div>
               </div>
 
-              {/* Preset รูปแบบการจัดชุด */}
-              <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
-                <span className="text-slate-400 font-bold">ชุดที่ 1 = {pairingConfig.setSizes[0] ?? 1} คู่</span>
-                <span className="text-slate-600">|</span>
-                <span className="text-slate-300 font-bold">ชุดที่ 2 เป็นต้นไป ชุดละ:</span>
+              {/* แถบตั้งค่า: โหมดชุดประธาน + ขนาดชุด + พระสงฆ์ */}
+              <div className="flex flex-wrap items-center gap-2.5 text-xs pt-1">
+                <label className="flex items-center gap-2 cursor-pointer text-amber-200 bg-amber-950/40 border border-amber-400/45 px-2.5 py-1.5 rounded-lg font-bold">
+                  <input
+                    type="checkbox"
+                    checked={effectiveHasPresiding}
+                    onChange={(e) => handleToggleHasPresiding(e.target.checked)}
+                    className="accent-amber-400"
+                  />
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
+                  <span>มีชุดประธาน (คู่แรก • เชิญท้ายสุด)</span>
+                </label>
+
+                {effectiveHasPresiding && (
+                  <label className="flex items-center gap-1.5 cursor-pointer text-cyan-200 bg-cyan-950/35 border border-cyan-500/35 px-2.5 py-1.5 rounded-lg font-bold">
+                    <input
+                      type="checkbox"
+                      checked={pairingConfig.skipPresidingMonk !== false}
+                      onChange={(e) =>
+                        setPairingConfig((prev) => ({ ...prev, skipPresidingMonk: e.target.checked }))
+                      }
+                      className="accent-cyan-400"
+                    />
+                    ชุดที่ 1 เริ่มจากพระรูปที่ 2
+                  </label>
+                )}
+
+                <span className="text-slate-600 hidden sm:inline">|</span>
+
+                <span className="text-slate-300 font-bold">
+                  ชุดที่ 1 (ชุดเปิด) เป็นต้นไป ชุดละ:
+                </span>
                 <div className="flex items-center gap-1">
                   {PANGSUKUL_PRESETS.map((n) => (
                     <button
                       key={n}
                       type="button"
-                      onClick={() => handleApplyDefaultSizeFromSet2(n)}
+                      onClick={() => handleApplyDefaultSize(n)}
                       className={`px-2.5 py-1 rounded-lg font-mono font-black border transition-all ${pairingConfig.defaultSize === n
                         ? 'bg-cyan-500 text-black border-cyan-400'
                         : 'bg-black/50 text-slate-300 border-white/15 hover:border-cyan-400'
@@ -2449,436 +2881,608 @@ function FuneralMcLiveContent() {
                       {n}
                     </button>
                   ))}
-                  <div className="flex items-center gap-1 ml-1">
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      value={customDefaultSize}
-                      onChange={(e) => setCustomDefaultSize(e.target.value)}
-                      className="w-12 bg-black border border-white/15 rounded-lg px-1.5 py-1 text-center font-mono text-white outline-none focus:border-cyan-400"
-                      title="ระบุจำนวนต่อชุดเอง"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleApplyDefaultSizeFromSet2(parseInt(customDefaultSize, 10) || 1)}
-                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg font-bold border border-white/10"
-                    >
-                      ใช้ค่านี้
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={customDefaultSize}
+                    onChange={(e) => setCustomDefaultSize(e.target.value)}
+                    className="w-12 ml-1 bg-black border border-white/15 rounded-lg px-1.5 py-1 text-center font-mono text-white outline-none focus:border-cyan-400"
+                    title="ระบุจำนวนต่อชุดเอง"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleApplyDefaultSize(parseInt(customDefaultSize, 10) || 1)}
+                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg font-bold border border-white/10"
+                  >
+                    ใช้ค่านี้
+                  </button>
                 </div>
 
-                <label className="ml-auto flex items-center gap-1.5 cursor-pointer text-amber-200 bg-amber-950/30 border border-amber-500/30 px-2.5 py-1 rounded-lg font-bold">
+                <label className="ml-auto flex items-center gap-1.5 cursor-pointer text-amber-200 bg-amber-950/30 border border-amber-500/30 px-2.5 py-1.5 rounded-lg font-bold">
                   <input
                     type="checkbox"
                     checked={pairingConfig.repeatMonks}
                     onChange={(e) => setPairingConfig((prev) => ({ ...prev, repeatMonks: e.target.checked }))}
                     className="accent-amber-400"
                   />
-                  วนรายชื่อพระสงฆ์ซ้ำ (กรณีพระน้อยกว่าแขก)
+                  วนรายชื่อพระสงฆ์ซ้ำ
                 </label>
               </div>
+
+              {/* แถบสีจุดสัญลักษณ์ชุด */}
+              {pangsukulGuests.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-300 pt-0.5">
+                  <span className="text-slate-500 font-bold">สัญลักษณ์สีชุด:</span>
+                  {presidingGuest && (
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-950/50 border border-amber-400/40 text-amber-200 font-bold">
+                      <span className={`w-2.5 h-2.5 rounded-full ${PRESIDING_SET_VISUAL.dotClass}`} />
+                      ชุดประธาน (เชิญท้ายสุด)
+                    </span>
+                  )}
+                  {pangsukulSets.map((s) => {
+                    const v = getRegularSetVisual(s.setNumber);
+                    return (
+                      <span
+                        key={`legend-${s.setNumber}`}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/45 border border-white/10 text-slate-200 font-bold"
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${v.dotClass}`} />
+                        {s.setNumber === 1 ? 'ชุดที่ 1 (ชุดเปิด)' : `ชุดที่ ${s.setNumber}`}
+                      </span>
+                    );
+                  })}
+                  <span className="ml-auto text-[10px] text-slate-400">
+                    * ย้ายสลับชุดจะย้ายรายชื่อแขกพร้อมขนาดชุดไปด้วย ส่วนฝั่งพระสงฆ์คงลำดับเดิม
+                  </span>
+                </div>
+              )}
+
+              {/* แจ้งเตือนเบาๆ กรณี cremation_chair ไม่ตรงกับคู่ที่ 1 */}
+              {cremationChairItem && presidingGuest && !isChairMatchingGuest && (
+                <div className="px-3 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-[11px]">
+                  หมายเหตุ: บทบาทประธานพิธีฌาปนกิจ ({cremationChairItem.event_attendees?.prefix}{cremationChairItem.event_attendees?.fullname}) ไม่ตรงกับลำดับที่ 1 ของผู้ทอดผ้าบังสุกุล — Modal นี้ใช้คู่ที่ 1 ของผู้ทอดผ้าฯ เป็น &ldquo;ชุดประธาน&rdquo;
+                </div>
+              )}
             </div>
 
-            {/* เนื้อหาคู่ขนาน แขก (ซ้าย: ฟ้า) ↔ พระสงฆ์ (ขวา: อำพัน) */}
+            {/* รายการชุดคู่ขนาน */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4">
-              {pangsukulSets.length === 0 ? (
+              {pangsukulGuests.length === 0 ? (
                 <div className="py-16 text-center text-slate-400 text-sm">
                   ยังไม่มีรายชื่อผู้ทอดผ้าบังสุกุลในรอบพิธีนี้
                 </div>
               ) : (
-                pangsukulSets.map((setObj, sIdx) => {
-                  const isSetDone = setObj.rows.every((r) => r.guest.is_completed);
-                  const isSetLive = onAirSetNumber === setObj.setNumber;
+                <>
+                  {/* ================= การ์ดชุดประธาน (บนสุด • เชิญลำดับท้ายสุด) ================= */}
+                  {presidingGuest && (() => {
+                    const g = presidingGuest;
+                    const m = presidingMonk;
+                    const gAtt = g.event_attendees;
+                    const mAtt = m?.event_attendees;
+                    const gImg = getItemImageUrl(g);
+                    const mImg = m ? getItemImageUrl(m) : null;
+                    const isChairLive = onAirSetNumber === 0;
 
-                  return (
-                    <div
-                      key={setObj.setNumber}
-                      className={`rounded-2xl border overflow-hidden ${isSetLive ? 'border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.2)]' : 'border-white/10 bg-[#0b1329]'
-                        }`}
-                    >
-                      <div className="px-4 py-2.5 bg-black/50 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-3">
-                          <span className="px-3 py-1 rounded-lg bg-cyan-500 text-black font-black text-xs">
-                            ชุดที่ {setObj.setNumber}
-                          </span>
-                          <span className="text-xs font-bold text-slate-300">
-                            จำนวนในชุดนี้: {setObj.rows.length} คู่
-                          </span>
-                          <select
-                            value={setObj.size}
-                            onChange={(e) => handleSetSizeOverride(sIdx, parseInt(e.target.value, 10))}
-                            className="bg-black border border-white/15 rounded-md px-2 py-0.5 text-[11px] font-bold text-amber-300 outline-none"
-                            title="ปรับจำนวนแขกเฉพาะชุดนี้"
-                          >
-                            {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((sz) => (
-                              <option key={sz} value={sz}>
-                                กำหนด {sz} คู่
-                              </option>
-                            ))}
-                          </select>
+                    return (
+                      <div
+                        className={`rounded-2xl border-2 overflow-hidden ${isChairLive
+                          ? 'border-emerald-400 shadow-[0_0_22px_rgba(16,185,129,0.28)]'
+                          : `${PRESIDING_SET_VISUAL.borderClass} bg-[#0b1329]`
+                          }`}
+                      >
+                        <div className="px-4 py-2.5 bg-[#0a1128] border-b border-amber-400/40 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className={`w-3.5 h-3.5 rounded-full shrink-0 ${PRESIDING_SET_VISUAL.dotClass}`} />
+                            <span className={`px-3 py-1 rounded-lg font-black text-xs flex items-center gap-1 ${PRESIDING_SET_VISUAL.badgeClass}`}>
+                              <Sparkles size={12} /> ชุดประธาน
+                            </span>
+                            <span className="text-xs font-bold text-amber-200">
+                              คู่ที่ 1 ในรายชื่อ • เชิญทอดผ้าลำดับท้ายสุด
+                            </span>
+                            {isChairMatchingGuest && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">
+                                ตรงกับประธานพิธีฌาปนกิจ
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCompleted(g)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 ${g.is_completed
+                                ? 'bg-slate-800 text-slate-400'
+                                : 'bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40'
+                                }`}
+                            >
+                              <CheckCircle2 size={13} /> {g.is_completed ? 'เชิญแล้ว' : 'ติ๊กเชิญแล้ว'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSendChairPairOnAir(g, m)}
+                              className={`px-3 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 ${isChairLive
+                                ? 'bg-[#00E676] text-black'
+                                : 'bg-slate-800 hover:bg-slate-700 text-white border border-white/15'
+                                }`}
+                            >
+                              {isChairLive ? <MonitorUp size={13} /> : <MonitorOff size={13} />}
+                              {isChairLive ? 'ON AIR ชุดประธาน' : 'ส่งชุดประธานขึ้นจอ'}
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleCompleteSet(setObj, !isSetDone)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 ${isSetDone
-                              ? 'bg-slate-800 text-slate-400'
-                              : 'bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40'
-                              }`}
-                          >
-                            <CheckCircle2 size={13} /> {isSetDone ? 'ยกเลิกเชิญชุดนี้' : 'เชิญแล้วทั้งชุด'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleSendSetOnAir(setObj)}
-                            className={`px-3 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 ${isSetLive
-                              ? 'bg-[#00E676] text-black'
-                              : 'bg-slate-800 hover:bg-slate-700 text-white border border-white/15'
-                              }`}
-                          >
-                            {isSetLive ? <MonitorUp size={13} /> : <MonitorOff size={13} />}
-                            {isSetLive ? 'ON AIR ทั้งชุด' : 'ส่งทั้งชุดขึ้นจอ'}
-                          </button>
+                        <div className="grid grid-cols-1 md:grid-cols-2 border-b border-white/10 text-[11px] font-black">
+                          <div className="px-4 py-1.5 bg-amber-950/35 text-amber-200 border-b md:border-b-0 md:border-r border-white/10">
+                            ฝั่งซ้าย • ประธานพิธีทอดผ้าบังสุกุล (แก้ลำดับได้)
+                          </div>
+                          <div className="px-4 py-1.5 bg-amber-950/45 text-amber-300">
+                            ฝั่งขวา • ประธานฝ่ายสงฆ์ (พระรูปที่ 1)
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 border-b border-white/10 text-[11px] font-black">
-                        <div className="px-4 py-1.5 bg-cyan-950/40 text-cyan-300 border-b md:border-b-0 md:border-r border-white/10">
-                          ฝั่งซ้าย • แขกผู้ขึ้นทอดผ้าบังสุกุล
-                        </div>
-                        <div className="px-4 py-1.5 bg-amber-950/40 text-amber-300">
-                          ฝั่งขวา • พระสงฆ์พิจารณาชักผ้าบังสุกุล
-                        </div>
-                      </div>
-
-                      <div className="divide-y divide-white/5">
-                        {setObj.rows.map((row) => {
-                          const g = row.guest;
-                          const m = row.monk;
-                          const gAtt = g.event_attendees;
-                          const mAtt = m?.event_attendees;
-                          const gImg = getItemImageUrl(g);
-                          const mImg = m ? getItemImageUrl(m) : null;
-
-                          return (
-                            <div key={g.id} className="grid grid-cols-1 md:grid-cols-2">
-                              <div className={`p-3 flex items-center gap-3 md:border-r border-white/10 border-l-[4px] border-l-cyan-400 ${g.is_completed ? 'opacity-45 bg-black/25' : 'bg-cyan-950/15'}`}>
-                                <div className="flex flex-col items-center shrink-0 w-10">
-                                  <span className="text-[11px] font-mono font-black text-cyan-300">
-                                    {setObj.setNumber}.{row.subIndex}
-                                  </span>
-                                  <span className="text-[9px] text-slate-400">#{row.globalIndex + 1}</span>
-                                </div>
-
-                                {g.is_revealed ? (
-                                  <>
-                                    {gImg ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setEnlargedPhoto({
-                                            url: gImg,
-                                            title: `${gAtt?.prefix || ''}${gAtt?.fullname || ''}`.trim(),
-                                            subtitle: [gAtt?.position, gAtt?.organization].filter(Boolean).join(' • '),
-                                            bio: gAtt?.bio_note,
-                                          })
-                                        }
-                                        className="w-11 h-12 rounded-lg overflow-hidden border border-cyan-400/40 shrink-0 bg-black"
-                                      >
-                                        <img src={gImg} alt={gAtt?.fullname} className="w-full h-full object-cover" />
-                                      </button>
-                                    ) : (
-                                      <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-slate-600 shrink-0">
-                                        <ImageIcon size={15} />
-                                      </div>
-                                    )}
-                                    <div className="min-w-0 flex-1">
-                                      <div className={`text-sm font-black text-cyan-100 ${g.is_completed ? 'line-through' : ''}`}>
-                                        {gAtt?.prefix}{gAtt?.fullname}
-                                      </div>
-                                      {(gAtt?.position || gAtt?.organization) && (
-                                        <div className="text-[11px] text-cyan-300/80 truncate">
-                                          {gAtt?.position} {gAtt?.organization && `• ${gAtt.organization}`}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </>
-                                ) : (
-                                  <div className="flex items-center gap-2 text-cyan-300/60 text-xs font-bold">
-                                    <Lock size={13} /> รอยืนยันรายชื่อแขกหน้างาน
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className={`p-3 flex items-center gap-3 border-l-[4px] border-l-amber-400 md:border-l-amber-400/60 ${m?.is_completed ? 'opacity-45 bg-black/25' : 'bg-amber-950/15'}`}>
-                                <div className="flex flex-col items-center shrink-0 w-10">
-                                  <span className="text-[11px] font-mono font-black text-amber-300">
-                                    พระ {setObj.setNumber}.{row.subIndex}
-                                  </span>
-                                  <span className="text-[9px] text-amber-200/60">
-                                    {m && pangsukulMonks.length > 0 && pairingConfig.repeatMonks
-                                      ? `#${(row.globalIndex % pangsukulMonks.length) + 1}`
-                                      : `#${row.globalIndex + 1}`}
-                                  </span>
-                                </div>
-
-                                {!m ? (
-                                  <div className="text-xs text-slate-500 italic">
-                                    (ยังไม่มีรายชื่อพระสงฆ์จับคู่ในลำดับนี้)
-                                  </div>
-                                ) : m.is_revealed ? (
-                                  <>
-                                    {mImg ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setEnlargedPhoto({
-                                            url: mImg,
-                                            title: `${mAtt?.prefix || ''}${mAtt?.fullname || ''}`.trim(),
-                                            subtitle: [mAtt?.position, mAtt?.organization].filter(Boolean).join(' • '),
-                                            bio: mAtt?.bio_note,
-                                          })
-                                        }
-                                        className="w-11 h-12 rounded-lg overflow-hidden border border-amber-400/40 shrink-0 bg-black"
-                                      >
-                                        <img src={mImg} alt={mAtt?.fullname} className="w-full h-full object-cover" />
-                                      </button>
-                                    ) : (
-                                      <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-amber-500/40 shrink-0">
-                                        <Sparkles size={15} />
-                                      </div>
-                                    )}
-                                    <div className="min-w-0 flex-1">
-                                      <div className={`text-sm font-black text-amber-200 ${m.is_completed ? 'line-through' : ''}`}>
-                                        {mAtt?.prefix}{mAtt?.fullname}
-                                      </div>
-                                      {(mAtt?.position || mAtt?.organization) && (
-                                        <div className="text-[11px] text-amber-300/80 truncate">
-                                          {mAtt?.position} {mAtt?.organization && `• ${mAtt.organization}`}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </>
-                                ) : (
-                                  <div className="flex items-center gap-2 text-amber-300/60 text-xs font-bold">
-                                    <Lock size={13} /> รอยืนยันรายชื่อพระสงฆ์หน้างาน
-                                  </div>
-                                )}
-                              </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2">
+                          {/* แขกชุดประธาน */}
+                          <div className={`p-3 flex items-center gap-2.5 md:border-r border-white/10 border-l-[5px] ${PRESIDING_SET_VISUAL.leftAccentClass} ${g.is_completed ? 'opacity-45 bg-black/25' : PRESIDING_SET_VISUAL.rowBgClass}`}>
+                            <div className="flex flex-col items-center gap-1 shrink-0 w-12">
+                              <input
+                                type="number"
+                                min={1}
+                                max={pangsukulGuests.length}
+                                key={`chair-seq-${g.id}-${g.sequence_order}`}
+                                defaultValue={1}
+                                onBlur={(e) => handleJumpSequence('pangsukul', g.id, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                                }}
+                                className="w-11 bg-black/70 border border-amber-400/50 rounded px-1 py-0.5 text-center text-[11px] font-mono font-black text-amber-300 outline-none focus:border-amber-300"
+                                title="พิมพ์เลขลำดับใหม่แล้วกด Enter เพื่อสลับคนในชุดประธาน"
+                              />
+                              <button
+                                type="button"
+                                disabled={pangsukulGuests.length <= 1}
+                                onClick={() => handleMoveSequence('pangsukul', 0, 1)}
+                                className="w-11 py-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300 flex items-center justify-center"
+                                title="เลื่อนลงไปสลับกับคู่ถัดไป"
+                              >
+                                <ArrowDown size={11} />
+                              </button>
                             </div>
-                          );
-                        })}
+
+                            {g.is_revealed ? (
+                              <>
+                                {gImg ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEnlargedPhoto({
+                                        url: gImg,
+                                        title: `${gAtt?.prefix || ''}${gAtt?.fullname || ''}`.trim(),
+                                        subtitle: [gAtt?.position, gAtt?.organization].filter(Boolean).join(' • '),
+                                        bio: gAtt?.bio_note,
+                                      })
+                                    }
+                                    className="w-11 h-12 rounded-lg overflow-hidden border border-amber-400/50 shrink-0 bg-black"
+                                  >
+                                    <img src={gImg} alt={gAtt?.fullname} className="w-full h-full object-cover" />
+                                  </button>
+                                ) : (
+                                  <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-slate-600 shrink-0">
+                                    <ImageIcon size={15} />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className={`text-sm font-black text-amber-100 ${g.is_completed ? 'line-through' : ''}`}>
+                                    {gAtt?.prefix}{gAtt?.fullname}
+                                  </div>
+                                  {(gAtt?.position || gAtt?.organization) && (
+                                    <div className="text-[11px] text-amber-200/80 truncate">
+                                      {gAtt?.position} {gAtt?.organization && `• ${gAtt.organization}`}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="flex items-center gap-2 text-amber-300/70 text-xs font-bold">
+                                <Lock size={13} /> รอยืนยันรายชื่อชุดประธานหน้างาน
+                              </div>
+                            )}
+                          </div>
+
+                          {/* ประธานฝ่ายสงฆ์ */}
+                          <div className={`p-3 flex items-center gap-2.5 border-l-[4px] border-l-amber-400/70 ${m?.is_completed ? 'opacity-45 bg-black/25' : 'bg-amber-950/15'}`}>
+                            <div className="flex flex-col items-center gap-1 shrink-0 w-12">
+                              <span className="text-[10px] font-mono font-black text-amber-300">พระ #1</span>
+                              {m && pangsukulMonks.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveSequence('monk_chanting', 0, 1)}
+                                  className="w-10 py-0.5 bg-white/5 hover:bg-white/15 rounded text-slate-300 flex items-center justify-center"
+                                  title="เลื่อนพระรูปนี้ลง"
+                                >
+                                  <ArrowDown size={11} />
+                                </button>
+                              )}
+                            </div>
+
+                            {!m ? (
+                              <div className="text-xs text-slate-500 italic">
+                                (ยังไม่มีรายชื่อประธานฝ่ายสงฆ์ในรอบพิธีนี้)
+                              </div>
+                            ) : m.is_revealed ? (
+                              <>
+                                {mImg ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEnlargedPhoto({
+                                        url: mImg,
+                                        title: `${mAtt?.prefix || ''}${mAtt?.fullname || ''}`.trim(),
+                                        subtitle: [mAtt?.position, mAtt?.organization].filter(Boolean).join(' • '),
+                                        bio: mAtt?.bio_note,
+                                      })
+                                    }
+                                    className="w-11 h-12 rounded-lg overflow-hidden border border-amber-400/50 shrink-0 bg-black"
+                                  >
+                                    <img src={mImg} alt={mAtt?.fullname} className="w-full h-full object-cover" />
+                                  </button>
+                                ) : (
+                                  <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-amber-500/40 shrink-0">
+                                    <Sparkles size={15} />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className={`text-sm font-black text-amber-200 ${m.is_completed ? 'line-through' : ''}`}>
+                                    {mAtt?.prefix}{mAtt?.fullname}
+                                  </div>
+                                  {(mAtt?.position || mAtt?.organization) && (
+                                    <div className="text-[11px] text-amber-300/80 truncate">
+                                      {mAtt?.position} {mAtt?.organization && `• ${mAtt.organization}`}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="flex items-center gap-2 text-amber-300/60 text-xs font-bold">
+                                <Lock size={13} /> รอยืนยันรายชื่อประธานฝ่ายสงฆ์หน้างาน
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                    );
+                  })()}
 
-      {/* ================= แบนเนอร์แดงแจ้งเตือนด่วนจากผู้ควบคุมงาน ================= */}
-      {urgentAlertMsg && (
-        <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="bg-red-700 w-full max-w-3xl rounded-3xl p-8 shadow-[0_0_80px_rgba(220,38,38,0.6)] text-center border-4 border-red-400">
-            <h2 className="text-xl md:text-2xl font-black text-amber-300 flex items-center justify-center gap-3 mb-4">
-              <AlertTriangle className="w-7 h-7 animate-pulse" />
-              ข้อความด่วนจากผู้ควบคุมการรันงาน
-              <AlertTriangle className="w-7 h-7 animate-pulse" />
-            </h2>
-            <p className="text-3xl md:text-5xl font-black text-white leading-tight mb-8">
-              {urgentAlertMsg.message_text}
-            </p>
-            <button
-              type="button"
-              onClick={() => setUrgentAlertMsg(null)}
-              className="bg-white text-red-700 hover:bg-slate-100 px-8 py-3 rounded-full text-base font-black shadow-xl"
-            >
-              รับทราบและปิดข้อความ
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ================= กล่อง INBOX รับข้อความผู้ควบคุมงาน ================= */}
-      <div className="fixed bottom-5 right-5 z-[140] flex flex-col items-end">
-        {isInboxOpen && (
-          <div className="bg-[#0f172a] border border-amber-500/40 rounded-2xl shadow-2xl w-80 mb-3 overflow-hidden">
-            <div className="bg-[#0b1430] px-4 py-2.5 flex justify-between items-center border-b border-white/10">
-              <h3 className="text-white font-bold text-xs flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-amber-400" />
-                กล่องข้อความผู้ควบคุมงาน ({controllerMessages.length})
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsInboxOpen(false)}
-                className="text-slate-400 hover:text-white p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-3 max-h-[300px] overflow-y-auto custom-scrollbar space-y-2">
-              {controllerMessages.length === 0 ? (
-                <p className="text-center text-slate-500 text-xs py-6">ยังไม่มีข้อความจากผู้ควบคุมงาน</p>
-              ) : (
-                controllerMessages.map((msg) => (
-                  <div key={msg.id} className="bg-amber-950/25 border border-amber-500/25 p-2.5 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between text-[10px] text-slate-400">
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {new Date(msg.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}
+                  {/* เส้นคั่นลำดับการเชิญขึ้นทอดผ้าจริง */}
+                  {presidingGuest && pangsukulSets.length > 0 && (
+                    <div className="flex items-center gap-3 text-[11px] font-black text-cyan-300 px-1">
+                      <span className="h-px flex-1 bg-cyan-500/30" />
+                      <span>
+                        {pangsukulSets.length > 1
+                          ? `ลำดับการเชิญจริง: ชุดที่ 1 (ชุดเปิด) → ชุดที่ ${pangsukulSets.length} (ก่อนเชิญชุดประธานท้ายสุด)`
+                          : 'ลำดับการเชิญจริง: ชุดที่ 1 (ชุดเปิด) (ก่อนเชิญชุดประธานท้ายสุด)'}
                       </span>
-                      <span className="text-amber-300 font-bold">{msg.sender_name || 'SM'}</span>
+                      <span className="h-px flex-1 bg-cyan-500/30" />
                     </div>
-                    <p className="text-white text-xs font-bold leading-relaxed">{msg.message_text}</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAllMessages((prev) =>
-                          prev.map((m) =>
-                            m.id === msg.id ? { ...m, pinnedOnMarquee: !m.pinnedOnMarquee } : m
-                          )
-                        );
-                      }}
-                      className={`w-full py-1 rounded text-[10px] font-bold ${msg.pinnedOnMarquee !== false
-                        ? 'bg-amber-500/25 text-amber-300'
-                        : 'bg-slate-800 text-slate-400'
-                        }`}
-                    >
-                      {msg.pinnedOnMarquee !== false ? 'แสดงบนแถบ Marquee อยู่ (แตะเพื่อซ่อน)' : 'นำไปแสดงบนแถบ Marquee'}
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+                  )}
 
-        <button
-          type="button"
-          onClick={() => {
-            setIsInboxOpen((o) => !o);
-            setUnreadControllerCount(0);
-          }}
-          className="w-12 h-12 bg-amber-500 hover:bg-amber-400 text-black rounded-full shadow-[0_0_20px_rgba(245,158,11,0.45)] flex items-center justify-center relative transition-transform hover:scale-105 border-2 border-[#020617]"
-          title="กล่องข้อความจากผู้ควบคุมการรันงาน"
-        >
-          <MessageSquare className="w-5 h-5" />
-          {unreadControllerCount > 0 && (
-            <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-black w-5 h-5 flex items-center justify-center rounded-full border-2 border-[#020617] animate-bounce">
-              {unreadControllerCount}
-            </span>
-          )}
-        </button>
-      </div>
+                  {/* ================= การ์ดชุดที่ 1 (ชุดเปิด), ชุดที่ 2, ... ================= */}
+                  {pangsukulSets.map((setObj, sIdx) => {
+                    const isSetDone = setObj.rows.every((r) => r.guest.is_completed);
+                    const isSetLive = onAirSetNumber === setObj.setNumber;
+                    const isOpeningSet = setObj.setNumber === 1;
+                    const visual = getRegularSetVisual(setObj.setNumber);
+                    const setTitle = isOpeningSet ? 'ชุดที่ 1 (ชุดเปิด)' : `ชุดที่ ${setObj.setNumber}`;
 
-      {/* ================= MODAL: ส่ง SOS แจ้งขอความช่วยเหลือ ================= */}
-      {showSosModal && (
-        <div
-          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-          onClick={() => setShowSosModal(false)}
-        >
-          <div
-            className="bg-[#0f172a] border border-red-500/50 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-red-950/50 px-5 py-3.5 flex justify-between items-center border-b border-red-900/40">
-              <h3 className="text-base font-black text-red-400 flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 animate-pulse" /> แจ้งขอความช่วยเหลือ (SOS) ถึงผู้ควบคุมงาน
-              </h3>
-              <button type="button" onClick={() => setShowSosModal(false)} className="text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleSendSos} className="p-5 space-y-4">
-              <div>
-                <p className="text-[11px] font-bold text-slate-400 mb-2">ข้อความด่วน (แตะเพื่อเลือก)</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    'ขอรายชื่อและประวัติเพิ่มเติม',
-                    'แขกยังไม่พร้อม ขอคั่นเวลา',
-                    'ขอปรับลำดับคิว',
-                    'ช่วยตรวจสอบเสียงไมค์',
-                    'ขอสัญญาณคิวต่อไป',
-                    'ต้องการทีมงานประสานบนเวที',
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setSosMessage(preset)}
-                      className="px-2.5 py-1 bg-slate-800 hover:bg-red-900/50 border border-white/10 hover:border-red-500/40 text-slate-200 rounded-lg text-xs"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                    return (
+                      <div
+                        key={`set-${setObj.setNumber}`}
+                        className={`rounded-2xl border overflow-hidden ${isSetLive
+                          ? 'border-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.22)]'
+                          : `${visual.borderClass} bg-[#0b1329]`
+                          }`}
+                      >
+                        <div className="px-4 py-2.5 bg-black/50 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`w-3 h-3 rounded-full shrink-0 ${visual.dotClass}`} />
+                            <span className={`px-3 py-1 rounded-lg font-black text-xs ${visual.badgeClass}`}>
+                              {setTitle}
+                            </span>
 
-              <div className="relative">
-                <textarea
-                  rows={3}
-                  value={sosMessage}
-                  onChange={(e) => setSosMessage(e.target.value)}
-                  placeholder="พิมพ์หรือพูดข้อความที่ต้องการแจ้งผู้ควบคุมงาน..."
-                  className="w-full bg-black/70 border border-white/15 rounded-xl p-3.5 pr-12 text-sm text-white outline-none focus:border-red-400 resize-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSosSpeech}
-                  className={`absolute right-2.5 bottom-2.5 p-2 rounded-full transition-all ${isListeningSos ? 'bg-red-600 text-white animate-pulse' : 'bg-slate-800 text-slate-300 hover:text-white'
-                    }`}
-                  title="พูดข้อความ (ภาษาไทย)"
-                >
-                  <Mic size={16} />
-                </button>
-              </div>
-              {isListeningSos && (
-                <p className="text-[11px] text-red-400 animate-pulse">กำลังรับฟังเสียงภาษาไทย...</p>
-              )}
+                            {/* ย้ายสลับตำแหน่งทั้งชุด */}
+                            {pangsukulSets.length > 1 && (
+                              <div className="flex items-center gap-1 bg-black/60 border border-white/15 rounded-lg px-1.5 py-0.5">
+                                <span className="text-[10px] text-slate-400 font-bold">ย้ายเป็น:</span>
+                                <select
+                                  value={setObj.setNumber}
+                                  disabled={isMovingSet}
+                                  onChange={(e) =>
+                                    handleMoveSet(sIdx, parseInt(e.target.value, 10) - 1)
+                                  }
+                                  className="bg-transparent text-[11px] font-black text-cyan-300 outline-none cursor-pointer"
+                                  title="เลือกเลขชุดปลายทางเพื่อเลื่อนสลับทั้งชุด"
+                                >
+                                  {pangsukulSets.map((opt) => (
+                                    <option key={opt.setNumber} value={opt.setNumber} className="bg-[#0b1430] text-white">
+                                      {opt.setNumber === 1 ? 'ชุดที่ 1 (ชุดเปิด)' : `ชุดที่ ${opt.setNumber}`}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={sIdx === 0 || isMovingSet}
+                                  onClick={() => handleMoveSet(sIdx, sIdx - 1)}
+                                  className="p-0.5 text-slate-300 hover:text-white disabled:opacity-25"
+                                  title="เลื่อนชุดนี้ขึ้น"
+                                >
+                                  <ArrowUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sIdx === pangsukulSets.length - 1 || isMovingSet}
+                                  onClick={() => handleMoveSet(sIdx, sIdx + 1)}
+                                  className="p-0.5 text-slate-300 hover:text-white disabled:opacity-25"
+                                  title="เลื่อนชุดนี้ลง"
+                                >
+                                  <ArrowDown size={12} />
+                                </button>
+                              </div>
+                            )}
 
-              <button
-                type="submit"
-                disabled={isSendingSos || !sosMessage.trim()}
-                className="w-full py-3 bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white rounded-xl font-black text-sm flex items-center justify-center gap-2"
-              >
-                {isSendingSos ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-                ยืนยันส่ง SOS ไปยังผู้ควบคุมงาน
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+                            <span className="text-xs font-bold text-slate-300">
+                              {setObj.rows.length} คู่
+                            </span>
 
-      {/* ================= POPUP ขยายรูปภาพใหญ่แบบลอยตัว ================= */}
-      {enlargedPhoto && (
-        <div
-          className="fixed inset-0 z-[220] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => setEnlargedPhoto(null)}
-        >
-          <div
-            className="relative max-w-2xl w-full bg-[#0b1430] border-2 border-amber-400/50 rounded-2xl overflow-hidden shadow-[0_0_60px_rgba(0,0,0,0.9)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setEnlargedPhoto(null)}
-              className="absolute top-4 right-4 z-10 p-2.5 bg-black/70 hover:bg-red-600 text-white rounded-full border border-white/20 transition-colors"
-            >
-              <X size={22} />
-            </button>
-            <div className="bg-black flex items-center justify-center max-h-[65vh] overflow-hidden">
-              <img src={enlargedPhoto.url} alt={enlargedPhoto.title} className="w-full max-h-[65vh] object-contain" />
-            </div>
-            <div className="p-5 bg-gradient-to-t from-[#060d20] to-[#0b1430] border-t border-white/10 text-center space-y-1">
-              <h3 className="text-xl md:text-2xl font-black text-amber-400">{enlargedPhoto.title}</h3>
-              {enlargedPhoto.subtitle && <p className="text-sm font-bold text-cyan-300">{enlargedPhoto.subtitle}</p>}
-              {enlargedPhoto.bio && (
-                <p className="text-xs text-slate-300 pt-2 max-w-xl mx-auto leading-relaxed">{enlargedPhoto.bio}</p>
+                            <select
+                              value={setObj.size}
+                              onChange={(e) => handleSetSizeOverride(sIdx, parseInt(e.target.value, 10))}
+                              className="bg-black border border-white/15 rounded-md px-2 py-0.5 text-[11px] font-bold text-amber-300 outline-none"
+                              title="ปรับจำนวนแขกเฉพาะชุดนี้"
+                            >
+                              {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((sz) => (
+                                <option key={sz} value={sz}>
+                                  กำหนด {sz} คู่
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCompleteSet(setObj, !isSetDone)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 ${isSetDone
+                                ? 'bg-slate-800 text-slate-400'
+                                : 'bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40'
+                                }`}
+                            >
+                              <CheckCircle2 size={13} /> {isSetDone ? 'ยกเลิกเชิญชุดนี้' : 'เชิญแล้วทั้งชุด'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSendSetOnAir(setObj)}
+                              className={`px-3 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 ${isSetLive
+                                ? 'bg-[#00E676] text-black'
+                                : 'bg-slate-800 hover:bg-slate-700 text-white border border-white/15'
+                                }`}
+                            >
+                              {isSetLive ? <MonitorUp size={13} /> : <MonitorOff size={13} />}
+                              {isSetLive ? 'ON AIR ทั้งชุด' : 'ส่งทั้งชุดขึ้นจอ'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 border-b border-white/10 text-[11px] font-black">
+                          <div className="px-4 py-1.5 bg-cyan-950/35 text-cyan-300 border-b md:border-b-0 md:border-r border-white/10">
+                            ฝั่งซ้าย • แขกผู้ขึ้นทอดผ้าบังสุกุล
+                          </div>
+                          <div className="px-4 py-1.5 bg-amber-950/35 text-amber-300">
+                            ฝั่งขวา • พระสงฆ์พิจารณาชักผ้าบังสุกุล
+                          </div>
+                        </div>
+
+                        <div className="divide-y divide-white/5">
+                          {setObj.rows.map((row) => {
+                            const g = row.guest;
+                            const m = row.monk;
+                            const gAtt = g.event_attendees;
+                            const mAtt = m?.event_attendees;
+                            const gImg = getItemImageUrl(g);
+                            const mImg = m ? getItemImageUrl(m) : null;
+
+                            const realGuestIdx = guestOrderOffset + row.globalIndex;
+                            const realGuestOrder = realGuestIdx + 1;
+                            const realMonkIdx =
+                              monksForSets.length > 0 && pairingConfig.repeatMonks
+                                ? (row.globalIndex % monksForSets.length) + monkOffset
+                                : row.globalIndex + monkOffset;
+
+                            return (
+                              <div key={g.id} className="grid grid-cols-1 md:grid-cols-2">
+                                {/* ฝั่งซ้าย: แขก + ตัวแก้ไขลำดับ + ปุ่มตั้งเป็นชุดประธาน */}
+                                <div className={`p-3 flex items-center gap-2.5 md:border-r border-white/10 border-l-[4px] ${visual.leftAccentClass} ${g.is_completed ? 'opacity-45 bg-black/25' : visual.rowBgClass}`}>
+                                  <div className="flex flex-col items-center gap-1 shrink-0 w-12">
+                                    <div className="flex items-center gap-1">
+                                      <span className={`w-2 h-2 rounded-full ${visual.dotClass}`} />
+                                      <span className={`text-[10.5px] font-mono font-black ${visual.seqTextClass}`}>
+                                        {setObj.setNumber}.{row.subIndex}
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={pangsukulGuests.length}
+                                      key={`p-seq-${g.id}-${realGuestOrder}`}
+                                      defaultValue={realGuestOrder}
+                                      onBlur={(e) => handleJumpSequence('pangsukul', g.id, e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                                      }}
+                                      className={`w-11 rounded px-1 py-0.5 text-center text-[10.5px] font-mono font-black outline-none border ${savingSeqId === g.id
+                                        ? 'border-amber-400 bg-amber-950/60 text-amber-300'
+                                        : 'border-white/15 bg-black/70 text-white focus:border-cyan-400'
+                                        }`}
+                                      title="พิมพ์ลำดับรวม (#) ใหม่แล้วกด Enter"
+                                    />
+                                    <div className="flex gap-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={realGuestIdx === 0}
+                                        onClick={() => handleMoveSequence('pangsukul', realGuestIdx, -1)}
+                                        className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                        title="เลื่อนขึ้น 1 ลำดับ"
+                                      >
+                                        <ArrowUp size={10} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={realGuestIdx >= pangsukulGuests.length - 1}
+                                        onClick={() => handleMoveSequence('pangsukul', realGuestIdx, 1)}
+                                        className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                        title="เลื่อนลง 1 ลำดับ"
+                                      >
+                                        <ArrowDown size={10} />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {g.is_revealed ? (
+                                    <>
+                                      {gImg ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEnlargedPhoto({
+                                              url: gImg,
+                                              title: `${gAtt?.prefix || ''}${gAtt?.fullname || ''}`.trim(),
+                                              subtitle: [gAtt?.position, gAtt?.organization].filter(Boolean).join(' • '),
+                                              bio: gAtt?.bio_note,
+                                            })
+                                          }
+                                          className="w-11 h-12 rounded-lg overflow-hidden border border-cyan-400/40 shrink-0 bg-black"
+                                        >
+                                          <img src={gImg} alt={gAtt?.fullname} className="w-full h-full object-cover" />
+                                        </button>
+                                      ) : (
+                                        <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-slate-600 shrink-0">
+                                          <ImageIcon size={15} />
+                                        </div>
+                                      )}
+                                      <div className="min-w-0 flex-1">
+                                        <div className={`text-sm font-black text-slate-100 ${g.is_completed ? 'line-through' : ''}`}>
+                                          {gAtt?.prefix}{gAtt?.fullname}
+                                        </div>
+                                        {(gAtt?.position || gAtt?.organization) && (
+                                          <div className="text-[11px] text-cyan-200/80 truncate">
+                                            {gAtt?.position} {gAtt?.organization && `• ${gAtt.organization}`}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div className="flex-1 flex items-center gap-2 text-cyan-300/60 text-xs font-bold">
+                                      <Lock size={13} /> รอยืนยันรายชื่อแขกหน้างาน
+                                    </div>
+                                  )}
+
+                                  {effectiveHasPresiding && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleJumpSequence('pangsukul', g.id, 1)}
+                                      className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-400 hover:text-black text-amber-300 border border-amber-400/35 shrink-0 transition-colors"
+                                      title="ตั้งท่านนี้เป็นชุดประธาน (ย้ายขึ้นลำดับที่ 1)"
+                                    >
+                                      <Sparkles size={13} />
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* ฝั่งขวา: พระสงฆ์ + ปุ่มสลับลำดับพระ */}
+                                <div className={`p-3 flex items-center gap-2.5 border-l-[4px] border-l-amber-400/60 ${m?.is_completed ? 'opacity-45 bg-black/25' : 'bg-amber-950/15'}`}>
+                                  <div className="flex flex-col items-center gap-1 shrink-0 w-12">
+                                    <span className="text-[10.5px] font-mono font-black text-amber-300">
+                                      พระ {setObj.setNumber}.{row.subIndex}
+                                    </span>
+                                    <span className="text-[9px] text-amber-200/60">
+                                      #{realMonkIdx + 1}
+                                    </span>
+                                    {m && pangsukulMonks.length > 1 && (
+                                      <div className="flex gap-0.5">
+                                        <button
+                                          type="button"
+                                          disabled={realMonkIdx <= 0}
+                                          onClick={() => handleMoveSequence('monk_chanting', realMonkIdx, -1)}
+                                          className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                          title="เลื่อนพระรูปนี้ขึ้น"
+                                        >
+                                          <ArrowUp size={10} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={realMonkIdx >= pangsukulMonks.length - 1}
+                                          onClick={() => handleMoveSequence('monk_chanting', realMonkIdx, 1)}
+                                          className="p-0.5 bg-white/5 hover:bg-white/15 rounded disabled:opacity-25 text-slate-300"
+                                          title="เลื่อนพระรูปนี้ลง"
+                                        >
+                                          <ArrowDown size={10} />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {!m ? (
+                                    <div className="text-xs text-slate-500 italic">
+                                      (ยังไม่มีรายชื่อพระสงฆ์จับคู่ในลำดับนี้)
+                                    </div>
+                                  ) : m.is_revealed ? (
+                                    <>
+                                      {mImg ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEnlargedPhoto({
+                                              url: mImg,
+                                              title: `${mAtt?.prefix || ''}${mAtt?.fullname || ''}`.trim(),
+                                              subtitle: [mAtt?.position, mAtt?.organization].filter(Boolean).join(' • '),
+                                              bio: mAtt?.bio_note,
+                                            })
+                                          }
+                                          className="w-11 h-12 rounded-lg overflow-hidden border border-amber-400/40 shrink-0 bg-black"
+                                        >
+                                          <img src={mImg} alt={mAtt?.fullname} className="w-full h-full object-cover" />
+                                        </button>
+                                      ) : (
+                                        <div className="w-11 h-12 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-amber-500/40 shrink-0">
+                                          <Sparkles size={15} />
+                                        </div>
+                                      )}
+                                      <div className="min-w-0 flex-1">
+                                        <div className={`text-sm font-black text-amber-200 ${m.is_completed ? 'line-through' : ''}`}>
+                                          {mAtt?.prefix}{mAtt?.fullname}
+                                        </div>
+                                        {(mAtt?.position || mAtt?.organization) && (
+                                          <div className="text-[11px] text-amber-300/80 truncate">
+                                            {mAtt?.position} {mAtt?.organization && `• ${mAtt.organization}`}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div className="flex items-center gap-2 text-amber-300/60 text-xs font-bold">
+                                      <Lock size={13} /> รอยืนยันรายชื่อพระสงฆ์หน้างาน
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
               )}
             </div>
           </div>

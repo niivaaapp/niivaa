@@ -15,7 +15,7 @@ import DonationSummaryCard, {
 import CondolenceApprovalCard from '@/components/CondolenceApprovalCard';
 import {
     ArrowLeft, Calendar, Plus, Eye, EyeOff, Trash2, Users, Edit3, Search,
-    Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock,
+    Flame, Sparkles, Gift, Music, Copy, CheckCircle2, Lock, Printer,
     Unlock, MonitorPlay, FileText, Share2, Loader2, X, UserPlus,
     Flower2, Camera, Image as ImageIcon, Upload, ExternalLink, MapPin, LayoutGrid,
     ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown
@@ -1155,17 +1155,18 @@ function FuneralRolesContent() {
                             </button>
                         </div>
                     )}
-                    <a
-                        href={`/events/event-dashboard/${eventId}`}
-                        className="group flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-teal-500/10 text-slate-400 hover:text-teal-400 rounded-xl transition-all duration-300 border border-slate-700 hover:border-teal-500/50 shrink-0"
+
+                    <Link
+                        href={`/funeraleventdashboard/print-center?event_id=${encodeURIComponent(eventId)}${activeSessionId ? `&session_id=${encodeURIComponent(activeSessionId)}` : ''}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600/25 hover:bg-teal-600/45 text-teal-200 border border-cyan-400/40 rounded-xl text-xs font-bold transition-all"
                     >
-                        <LayoutGrid className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                        <span className="text-sm font-bold whitespace-nowrap">กลับหน้าศูนย์กลาง</span>
-                    </a>
+                        <Printer size={14} /> ศูนย์การพิมพ์ (A4)
+                    </Link>
                 </div>
             </header>
 
-            {/* ================= MAIN WORKSPACE ================= */}
             {/* ================= MAIN WORKSPACE ================= */}
             <main className="max-w-7xl mx-auto px-4 md:px-6 py-6">
                 {isLoading ? (
@@ -1298,6 +1299,15 @@ function FuneralRolesContent() {
                                                         {allRevealed ? 'ซ่อนทั้งหมด' : 'เปิดเผยทั้งหมด'}
                                                     </button>
                                                 )}
+                                                <Link
+                                                    href={`/funeraleventdashboard/print-center?event_id=${encodeURIComponent(eventId)}&doc=${role.id}${activeSessionId ? `&session_id=${encodeURIComponent(activeSessionId)}` : ''}`}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="p-1.5 rounded-lg bg-black/35 hover:bg-teal-600/40 text-cyan-300 border border-white/10 transition-colors"
+                                                    title={`เปิดพิมพ์ A4: ${role.label}`}
+                                                >
+                                                    <Printer size={14} />
+                                                </Link>
                                                 <button
                                                     type="button"
                                                     onClick={() => { resetRoleForm(); setActiveRoleModal(role.id); }}
@@ -1432,6 +1442,7 @@ function FuneralRolesContent() {
                                                                         {item.is_revealed ? 'เปิดเผยแล้ว' : 'ซ่อนอยู่'}
                                                                     </button>
                                                                     <div className="flex items-center gap-1">
+
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => handleOpenEditModal(item)}
