@@ -4,10 +4,20 @@
 import { useState, useEffect, Suspense } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Mail, Lock, Eye, EyeOff, Loader2, LogIn, AlertCircle, CheckCircle2, ExternalLink } from 'lucide-react';
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogIn,
+  AlertCircle,
+  CheckCircle2,
+  ExternalLink,
+} from 'lucide-react';
 import Link from 'next/link';
 
-// 🌟 ปรับปรุง redirectUrl ให้ทุกแอปวิ่งผ่าน /welcome เพื่อเช็กสิทธิ์/เปิดทดลองใช้ฟรีอัตโนมัติ
+// ปรับปรุง redirectUrl ให้ทุกแอปวิ่งผ่าน /welcome เพื่อเช็กสิทธิ์/เปิดทดลองใช้ฟรีอัตโนมัติ
 const APP_CONFIGS = {
   media: {
     title: 'NiiVaa SmartMedia',
@@ -45,6 +55,15 @@ const APP_CONFIGS = {
     shadow: 'shadow-[0_0_20px_rgba(245,158,11,0.4)]',
     linkColor: 'text-amber-500 hover:text-amber-400',
   },
+  association: {
+    title: 'NiiVaa SmartAssociation',
+    redirectUrl: '/welcome?app=association',
+    gradientText: 'from-sky-400 to-teal-400',
+    buttonBg: 'from-sky-600 to-teal-600 hover:from-sky-500 hover:to-teal-500',
+    glowBg: 'bg-sky-500/20',
+    shadow: 'shadow-[0_0_20px_rgba(14,165,233,0.4)]',
+    linkColor: 'text-sky-400 hover:text-sky-300',
+  },
   default: {
     title: 'NiiVaa Workspace',
     redirectUrl: '/',
@@ -53,7 +72,7 @@ const APP_CONFIGS = {
     glowBg: 'bg-blue-600/20',
     shadow: 'shadow-[0_0_20px_rgba(59,130,246,0.4)]',
     linkColor: 'text-blue-400 hover:text-blue-300',
-  }
+  },
 };
 
 function LoginForm() {
@@ -76,7 +95,7 @@ function LoginForm() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   );
 
-  // 🌟 ตรวจจับ LINE In-App Browser
+  // ตรวจจับ LINE In-App Browser
   useEffect(() => {
     const ua = navigator.userAgent || '';
     if (/Line/i.test(ua)) {
@@ -84,7 +103,7 @@ function LoginForm() {
     }
   }, []);
 
-  // 🌟 บังคับเปิดในเบราว์เซอร์ภายนอก (Chrome / Safari) โดยเก็บ Query เดิมไว้ครบ
+  // บังคับเปิดในเบราว์เซอร์ภายนอก (Chrome / Safari) โดยเก็บ Query เดิมไว้ครบ
   const handleOpenExternalBrowser = () => {
     const url = new URL(window.location.href);
     url.searchParams.set('openExternalBrowser', '1');
@@ -115,7 +134,7 @@ function LoginForm() {
   };
 
   const handleGoogleLogin = async () => {
-    // 🌟 ถ้าเปิดใน LINE ให้เด้งออกเบราว์เซอร์ภายนอกก่อน ป้องกัน Error 403
+    // ถ้าเปิดใน LINE ให้เด้งออกเบราว์เซอร์ภายนอกก่อน ป้องกัน Error 403
     if (isLineBrowser) {
       handleOpenExternalBrowser();
       return;
@@ -123,12 +142,14 @@ function LoginForm() {
 
     setLoading(true);
 
-    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextUrl || currentApp.redirectUrl)}`;
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(
+      nextUrl || currentApp.redirectUrl
+    )}`;
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: redirectTo,
+        redirectTo,
       },
     });
 
@@ -140,10 +161,11 @@ function LoginForm() {
 
   return (
     <>
-      <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] h-[300px] md:w-[600px] md:h-[600px] rounded-full blur-[100px] pointer-events-none ${currentApp.glowBg}`}></div>
+      <div
+        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] h-[300px] md:w-[600px] md:h-[600px] rounded-full blur-[100px] pointer-events-none ${currentApp.glowBg}`}
+      ></div>
 
       <div className="w-full max-w-md p-8 sm:p-10 bg-zinc-950/80 backdrop-blur-2xl border border-white/10 rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.5)] z-10 relative animate-in fade-in zoom-in duration-500">
-
         <div className="text-center mb-8">
           {appParam === 'exam' ? (
             <img
@@ -152,7 +174,9 @@ function LoginForm() {
               className="h-14 mx-auto object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.1)]"
             />
           ) : (
-            <h2 className={`text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r ${currentApp.gradientText} tracking-tight`}>
+            <h2
+              className={`text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r ${currentApp.gradientText} tracking-tight`}
+            >
               {currentApp.title}
             </h2>
           )}
@@ -161,7 +185,7 @@ function LoginForm() {
           </p>
         </div>
 
-        {/* 🌟 แถบแจ้งเตือนเมื่อเปิดผ่าน LINE In-App Browser */}
+        {/* แถบแจ้งเตือนเมื่อเปิดผ่าน LINE In-App Browser */}
         {isLineBrowser && (
           <div className="mb-6 p-4 rounded-2xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs space-y-3">
             <div className="flex items-start gap-2.5">
@@ -182,11 +206,18 @@ function LoginForm() {
         )}
 
         {message.text && (
-          <div className={`flex items-center gap-2 p-3 rounded-xl mb-6 text-xs font-bold ${message.type === 'success'
-              ? 'bg-emerald-950/50 border border-emerald-500/50 text-emerald-400'
-              : 'bg-red-950/50 border border-red-500/50 text-red-400'
-            }`}>
-            {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <div
+            className={`flex items-center gap-2 p-3 rounded-xl mb-6 text-xs font-bold ${
+              message.type === 'success'
+                ? 'bg-emerald-950/50 border border-emerald-500/50 text-emerald-400'
+                : 'bg-red-950/50 border border-red-500/50 text-red-400'
+            }`}
+          >
+            {message.type === 'success' ? (
+              <CheckCircle2 size={16} />
+            ) : (
+              <AlertCircle size={16} />
+            )}
             <span>{message.text}</span>
           </div>
         )}
@@ -198,20 +229,31 @@ function LoginForm() {
             disabled={loading}
             className="w-full py-3.5 mb-5 bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm tracking-wide rounded-2xl flex justify-center items-center gap-3 transition-all shadow-md disabled:opacity-50"
           >
-            <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" className="w-5 h-5" />
+            <img
+              src="https://www.svgrepo.com/show/475656/google-color.svg"
+              alt="Google"
+              className="w-5 h-5"
+            />
             เข้าสู่ระบบด้วย Google
           </button>
 
           <div className="flex items-center gap-4 mb-5">
             <div className="h-px bg-white/10 flex-1"></div>
-            <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">หรือใช้อีเมล</span>
+            <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">
+              หรือใช้อีเมล
+            </span>
             <div className="h-px bg-white/10 flex-1"></div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[10px] text-zinc-400 font-black uppercase tracking-widest pl-1">อีเมลผู้ใช้งาน</label>
+            <label className="text-[10px] text-zinc-400 font-black uppercase tracking-widest pl-1">
+              อีเมลผู้ใช้งาน
+            </label>
             <div className="relative group">
-              <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 group-focus-within:text-white transition-colors" size={18} />
+              <Mail
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 group-focus-within:text-white transition-colors"
+                size={18}
+              />
               <input
                 required
                 type="email"
@@ -224,12 +266,17 @@ function LoginForm() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[10px] text-zinc-400 font-black uppercase tracking-widest pl-1">รหัสผ่าน</label>
+            <label className="text-[10px] text-zinc-400 font-black uppercase tracking-widest pl-1">
+              รหัสผ่าน
+            </label>
             <div className="relative group">
-              <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 group-focus-within:text-white transition-colors" size={18} />
+              <Lock
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 group-focus-within:text-white transition-colors"
+                size={18}
+              />
               <input
                 required
-                type={showPassword ? "text" : "password"}
+                type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -266,7 +313,6 @@ function LoginForm() {
             </Link>
           </p>
         </div>
-
       </div>
     </>
   );
@@ -275,12 +321,14 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#050b1a] via-[#0c1633] to-[#050b1a] flex items-center justify-center p-4 relative overflow-hidden font-sans">
-      <Suspense fallback={
-        <div className="flex flex-col items-center justify-center z-10">
-          <Loader2 className="w-10 h-10 text-white/50 animate-spin mb-4" />
-          <p className="text-white/50 text-sm">กำลังเตรียมระบบลงชื่อเข้าใช้...</p>
-        </div>
-      }>
+      <Suspense
+        fallback={
+          <div className="flex flex-col items-center justify-center z-10">
+            <Loader2 className="w-10 h-10 text-white/50 animate-spin mb-4" />
+            <p className="text-white/50 text-sm">กำลังเตรียมระบบลงชื่อเข้าใช้...</p>
+          </div>
+        }
+      >
         <LoginForm />
       </Suspense>
     </div>
