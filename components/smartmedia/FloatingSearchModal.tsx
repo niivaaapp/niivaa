@@ -39,10 +39,10 @@ export default function FloatingSearchModal({
   onBulkAction,
   onClose,
 }: FloatingSearchModalProps) {
-  // ตำแหน่งและขนาดเริ่มต้น (วางครึ่งล่างของจอ ไม่บังวิดีโอ)
-  const [pos, setPos] = useState({ x: 32, y: 380 });
-  const [size, setSize] = useState({ width: 720, height: 340 });
+  const [pos, setPos] = useState({ x: 32, y: 200 });
+  const [size, setSize] = useState({ width: 720, height: 320 });
   const [isExpanded, setIsExpanded] = useState(false);
+  const [anchorBottomOffset, setAnchorBottomOffset] = useState(110);
 
   const dragRef = useRef<{
     type: 'drag' | 'resize' | null;
@@ -62,19 +62,51 @@ export default function FloatingSearchModal({
     origH: 0,
   });
 
-  // จัดตำแหน่งเริ่มต้นให้อยู่ครึ่งล่างและพอดีกับขนาดหน้าจอจริง
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const initW = Math.min(760, Math.max(320, vw - 40));
-    const initH = Math.min(360, Math.max(260, Math.floor(vh * 0.44)));
-    const initX = Math.max(16, Math.floor((vw - initW) / 2) - (vw >= 1024 ? 160 : 0));
-    const initY = Math.max(80, vh - initH - 24);
+  const isOpen = results.length > 0;
 
-    setSize({ width: initW, height: initH });
-    setPos({ x: initX, y: initY });
-  }, []);
+  // คำนวณตำแหน่งให้ขอบล่างของ Modal อยู่เหนือขอบบนของแถบค้นหา (#playlist-search-bar) พอดี
+  useEffect(() => {
+    if (!isOpen) {
+      setIsExpanded(false);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+
+    const calculatePosition = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const topSafeMargin = 48; // เว้นพื้นที่ด้านบนให้แถบข้อความวิ่ง (Marquee)
+      const gap = 10;           // ระยะห่างระหว่างขอบล่าง Modal กับขอบบนแถบค้นหา
+
+      const searchBar = document.getElementById('playlist-search-bar');
+      if (searchBar) {
+        const rect = searchBar.getBoundingClientRect();
+        const maxBottomY = rect.top - gap;
+        const availableH = Math.max(180, maxBottomY - topSafeMargin);
+
+        const initW = Math.min(820, Math.max(320, Math.floor(rect.width)));
+        const initH = Math.min(340, availableH);
+        const initX = Math.max(12, Math.min(vw - initW - 12, Math.floor(rect.left)));
+        const initY = Math.max(topSafeMargin, maxBottomY - initH);
+
+        setSize({ width: initW, height: initH });
+        setPos({ x: initX, y: initY });
+        setAnchorBottomOffset(Math.max(80, Math.round(vh - maxBottomY)));
+      } else {
+        // Fallback กรณีหา #playlist-search-bar ไม่เจอ
+        const initW = Math.min(760, Math.max(320, vw - 40));
+        const initH = Math.min(340, Math.max(220, Math.floor(vh * 0.42)));
+        const initX = Math.max(16, Math.floor((vw - initW) / 2) - (vw >= 1024 ? 160 : 0));
+        const initY = Math.max(topSafeMargin, vh - initH - 110);
+
+        setSize({ width: initW, height: initH });
+        setPos({ x: initX, y: initY });
+        setAnchorBottomOffset(110);
+      }
+    };
+
+    calculatePosition();
+  }, [isOpen]);
 
   // จัดการลากย้าย (Drag) และปรับขนาด (Resize)
   useEffect(() => {
@@ -91,7 +123,7 @@ export default function FloatingSearchModal({
         setPos({ x: nextX, y: nextY });
       } else if (state.type === 'resize') {
         const nextW = Math.max(320, Math.min(window.innerWidth - state.origX - 12, state.origW + dx));
-        const nextH = Math.max(220, Math.min(window.innerHeight - state.origY - 12, state.origH + dy));
+        const nextH = Math.max(200, Math.min(window.innerHeight - state.origY - 12, state.origH + dy));
         setSize({ width: nextW, height: nextH });
       }
     };
@@ -108,7 +140,7 @@ export default function FloatingSearchModal({
     };
   }, []);
 
-  if (results.length === 0) return null;
+  if (!isOpen) return null;
 
   const startDrag = (e: React.MouseEvent) => {
     if (isExpanded) return;
@@ -141,7 +173,7 @@ export default function FloatingSearchModal({
     <div
       style={
         isExpanded
-          ? { left: 16, right: 16, bottom: 16, height: '55vh' }
+          ? { left: 16, right: 16, bottom: anchorBottomOffset, height: '50vh' }
           : { left: pos.x, top: pos.y, width: size.width, height: size.height }
       }
       className="fixed z-[9500] flex flex-col rounded-2xl bg-[#071124]/95 backdrop-blur-xl border border-cyan-400/50 shadow-[0_12px_45px_rgba(0,0,0,0.85),0_0_25px_rgba(34,211,238,0.2)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 select-none"
@@ -152,7 +184,7 @@ export default function FloatingSearchModal({
         className="flex items-center justify-between gap-3 px-4 py-2.5 bg-gradient-to-r from-[#0a1a35] via-[#0d2240] to-[#08162c] border-b border-cyan-500/25 cursor-move shrink-0"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <GripHorizontal className="text-cyan-400/70 shrink-0" size="{16}"/>
+          <GripHorizontal size={16} className="text-cyan-400/70 shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-xs sm:text-sm font-black text-white truncate">
@@ -162,10 +194,11 @@ export default function FloatingSearchModal({
                 {results.length} รายการ
               </span>
             </div>
-            {/* คำอธิบายเล็กๆ แจ้งว่าเลือกได้หลายรายการ */}
             <p className="text-[10px] text-amber-300/90 flex items-center gap-1 mt-0.5">
-              <Sparkles className="shrink-0" size="{10}"/>
-              <span>สามารถคลิกเลือกได้หลายรายการพร้อมกัน เพื่อแทรกเข้าคิวในครั้งเดียว (ลากแถบนี้เพื่อย้ายตำแหน่ง)</span>
+              <Sparkles size={11} className="shrink-0" />
+              <span className="truncate">
+                สามารถคลิกเลือกได้หลายรายการพร้อมกัน เพื่อแทรกเข้าคิวในครั้งเดียว (ลากแถบนี้เพื่อย้ายตำแหน่ง)
+              </span>
             </p>
           </div>
         </div>
@@ -178,9 +211,9 @@ export default function FloatingSearchModal({
               setIsExpanded(!isExpanded);
             }}
             className="p-1.5 rounded-lg bg-white/5 hover:bg-cyan-500/20 text-cyan-300 border border-white/10 transition-colors"
-            title={isExpanded ? 'ย่อกลับขนาดเดิม' : 'ขยายเต็มความกว้างครึ่งล่าง'}
+            title={isExpanded ? 'ย่อกลับขนาดเดิม' : 'ขยายกว้างเหนือแถบค้นหา'}
           >
-            {isExpanded ? <Minimize2 size="{14}"/> : <Maximize2 size="{14}"/>}
+            {isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
           <button
             type="button"
@@ -191,7 +224,7 @@ export default function FloatingSearchModal({
             className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/30 transition-colors"
             title="ปิดหน้าต่างค้นหา (Esc)"
           >
-            <X size="{14}"/>
+            <X size={14} />
           </button>
         </div>
       </div>
@@ -238,7 +271,7 @@ export default function FloatingSearchModal({
 
                 {isSelected ? (
                   <div className="flex items-center gap-1 shrink-0 bg-cyan-400 text-black font-black text-[10px] px-2 py-1 rounded-full">
-                    <CheckCircle2 size="{12}"/>
+                    <CheckCircle2 size={12} />
                     <span>{selectedIdx + 1}</span>
                   </div>
                 ) : (
@@ -270,7 +303,7 @@ export default function FloatingSearchModal({
               className="px-3 py-2 rounded-xl bg-white/5 hover:bg-red-500/20 text-gray-300 hover:text-red-300 border border-white/10 text-xs font-bold flex items-center gap-1.5 transition-all"
               title="ล้างรายการที่เลือก"
             >
-              <Trash2 size="{13}"/>
+              <Trash2 size={13} />
               <span className="hidden sm:inline">ล้างที่เลือก</span>
             </button>
           )}
@@ -281,7 +314,7 @@ export default function FloatingSearchModal({
             onClick={() => onBulkAction(false)}
             className="px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-black text-xs flex items-center gap-1.5 shadow-[0_0_15px_rgba(20,184,166,0.35)] transition-all active:scale-95"
           >
-            <ListPlus size="{15}"/>
+            <ListPlus size={15} />
             <span>แทรกเข้าคิว {selectedResults.length > 0 ? `(${selectedResults.length})` : ''}</span>
           </button>
 
@@ -291,7 +324,7 @@ export default function FloatingSearchModal({
             onClick={() => onBulkAction(true)}
             className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-black text-xs flex items-center gap-1.5 shadow-[0_0_15px_rgba(34,211,238,0.4)] transition-all active:scale-95"
           >
-            <Play fill="currentColor" size="{14}"/>
+            <Play size={14} fill="currentColor" />
             <span>แทรกเล่นทันที</span>
           </button>
         </div>

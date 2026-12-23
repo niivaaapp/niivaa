@@ -21,6 +21,7 @@ interface RegisterMeta {
   tracking_start_year_be: number | null;
   welfare_terms_note: string | null;
   public_reg_open: boolean;
+  application_clause_5?: string | null;
   theme: {
     bgPrimary: string;
     bgModal: string;

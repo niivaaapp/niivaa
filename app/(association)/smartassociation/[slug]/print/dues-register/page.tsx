@@ -35,10 +35,13 @@ interface ReceiptRow {
 }
 
 export default async function PrintDuesRegisterPage({
+  params,
   searchParams,
 }: {
+  params: Promise<{ slug: string }>;
   searchParams: Promise<{ year?: string; digits?: string }>;
 }) {
+  const { slug } = await params;
   const sp = await searchParams;
   const supabase = await createClient();
   const { data: userRes, error: authErr } = await supabase.auth.getUser();
@@ -55,7 +58,9 @@ export default async function PrintDuesRegisterPage({
     .maybeSingle();
 
   if (!membership?.association_id) redirect('/smartassociation/onboarding');
-  if (membership.role === 'MEMBER') redirect('/smartassociation/dashboard');
+  if (membership.role === 'MEMBER') {
+    redirect(`/smartassociation/${encodeURIComponent(slug)}/dashboard`);
+  }
 
   const currentYearBE = getCurrentBuddhistYear();
   const selectedYearBE =
@@ -153,7 +158,7 @@ export default async function PrintDuesRegisterPage({
   return (
     <A4PrintShell
       title={`รายงานการชำระ${duesLabel} ปี พ.ศ. ${selectedYearBE}`}
-      backHref="/smartassociation/members"
+      backHref={`/smartassociation/${encodeURIComponent(slug)}/members`}
       backLabel="กลับทะเบียนสมาชิก"
       digitMode={digitMode}
       yearOptions={yearOptions}

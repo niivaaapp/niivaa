@@ -9,9 +9,7 @@ import Confetti from 'react-confetti';
 import { createBrowserClient } from '@supabase/ssr';
 import { executeSilentOnboardingServer } from '@/app/actions/onboarding-actions';
 
-// 🌟 Configuration สำหรับทุกแอปพลิเคชันในระบบ NiiVaa
-// แทนที่เฉพาะส่วน APP_CONFIGS, checkAccessAndRedirect, executeSilentOnboarding และส่วน UI หน้าสำเร็จ
-
+// Configuration สำหรับทุกแอปพลิเคชันในระบบ NiiVaa
 const APP_CONFIGS = {
   media: {
     appId: 'a1111111-1111-1111-1111-111111111111',
@@ -49,6 +47,15 @@ const APP_CONFIGS = {
     themeColor: 'from-emerald-600 to-teal-600',
     trialDays: 45,
   },
+  association: {
+    appId: 'e5555555-5555-5555-5555-555555555555',
+    serviceCode: 'SMART_ASSOCIATION',
+    workspaceName: 'SmartAssociation Center',
+    title: 'NiiVaa SmartAssociation',
+    dashboardUrl: '/smartassociation',
+    themeColor: 'from-sky-500 to-teal-500',
+    trialDays: 3650,
+  },
 };
 
 type AccessStatus = 'existing' | 'new_free' | 'error' | 'normal' | 'payment_success' | 'returning_user';
@@ -61,7 +68,8 @@ function WelcomeContent() {
   const status = searchParams.get('status');
   const planId = searchParams.get('plan_id');
 
-  const appParam = searchParams.get('app') as keyof typeof APP_CONFIGS;
+  const rawAppParam = (searchParams.get('app') || '').trim().toLowerCase();
+  const appParam = rawAppParam as keyof typeof APP_CONFIGS;
   const eventIdFromUrl = searchParams.get('eventid') || '';
   const currentApp = APP_CONFIGS[appParam] || APP_CONFIGS.media;
 
@@ -70,8 +78,6 @@ function WelcomeContent() {
   const [accessStatus, setAccessStatus] = useState<AccessStatus>('normal');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
-
-  // State สำหรับเก็บรหัส Workspace/Event ที่เพิ่งสร้างสำเร็จ
   const [workspaceId, setWorkspaceId] = useState<string>('');
 
   const hasRun = useRef(false);
@@ -84,11 +90,9 @@ function WelcomeContent() {
   useEffect(() => {
     setWindowDimension({ width: window.innerWidth, height: window.innerHeight });
 
-    // 🌟 กรณีผู้ใช้มีแพ็กเกจอยู่แล้ว (มาจากหน้า Pricing ที่โดน Redirect มา)
     if (status === 'returning_user') {
       setAccessStatus('returning_user');
       setLoading(false);
-      // หน่วงเวลาให้เห็นข้อความต้อนรับ 2.5 วินาที แล้วเด้งเข้า Dashboard
       setTimeout(() => {
         router.push(getFinalDashboardUrl());
       }, 2500);
@@ -104,7 +108,6 @@ function WelcomeContent() {
       hasRun.current = true;
       executeSilentOnboarding();
     } else {
-      // 🌟 [จุดที่แก้ไข] เมื่อเข้ามาแบบปกติ (เช่น คลิกการ์ดจากหน้าหลัก) ให้เช็กสิทธิ์เลย
       if (hasRun.current) return;
       hasRun.current = true;
       checkAccessAndRedirect();
@@ -112,8 +115,6 @@ function WelcomeContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, status]);
 
-  // 🌟 [ฟังก์ชันใหม่] ตรวจสอบสิทธิ์จากตาราง Workspaces
-  // 🌟 ตรวจสอบสิทธิ์: ถ้ายังไม่มี Workspace ให้แอบเปิดสิทธิ์ฟรีเงียบๆ ทันทีสำหรับทุกแอป
   const checkAccessAndRedirect = async () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -132,7 +133,6 @@ function WelcomeContent() {
       if (wsError && wsError.code !== 'PGRST116') throw wsError;
 
       if (wsData) {
-        // 🟢 มี Workspace แล้ว -> ต้อนรับกลับแล้วเข้า Dashboard อัตโนมัติ
         setWorkspaceId(wsData.id);
         setAccessStatus('returning_user');
         setLoading(false);
@@ -140,7 +140,6 @@ function WelcomeContent() {
           router.push(getFinalDashboardUrl());
         }, 2000);
       } else {
-        // 🆕 ยังไม่มี Workspace -> แอบเปิดสิทธิ์ทดลองใช้ฟรีเงียบๆ ทันที (ทุกแอป)
         await executeSilentOnboarding();
       }
     } catch (error: any) {
@@ -151,7 +150,6 @@ function WelcomeContent() {
     }
   };
 
-  // 🌟 ฟังก์ชันคำนวณ URL ให้แม่นยำที่สุด
   const getFinalDashboardUrl = () => {
     let finalUrl = currentApp.dashboardUrl;
 
@@ -209,7 +207,6 @@ function WelcomeContent() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("ไม่พบข้อมูลเซสชัน กรุณาเข้าสู่ระบบใหม่");
 
-      // Smart Retry Logic รอ Profile Database Trigger ทำงาน
       let profileReady = false;
       for (let i = 0; i < 5; i++) {
         const { data: profile } = await supabase
@@ -229,7 +226,6 @@ function WelcomeContent() {
         throw new Error("ระบบเตรียมข้อมูลโปรไฟล์ล่าช้ากว่าปกติ (Timeout) กรุณากดปุ่มลองเชื่อมต่อใหม่อีกครั้ง");
       }
 
-      // ✅ จุดที่ 1: ส่ง user.id และ full_name ไปด้วย เพื่อกันเหนียวกรณีคุกกี้บนมือถือหลุด
       const result = await executeSilentOnboardingServer(
         currentApp,
         planId,
@@ -248,18 +244,15 @@ function WelcomeContent() {
       const resultingStatus = result.status as AccessStatus;
       setAccessStatus(resultingStatus);
 
-      // 🌟 หากพบว่ามีบัญชี/สิทธิ์เดิมอยู่แล้ว ให้เข้าสู่โหมด "ผู้ใช้เดิม" และ Redirect อัตโนมัติ
       if (resultingStatus === 'existing') {
         setTimeout(() => {
           router.push(getFinalDashboardUrl());
         }, 2500);
       }
-
     } catch (error: any) {
       console.error("Silent Onboarding Error Details:", error);
       if (error.message?.includes('กรุณาเข้าสู่ระบบ')) {
         const currentUrl = window.location.pathname + window.location.search;
-        // ✅ จุดที่ 2: แนบ appParam ไปด้วยเพื่อรักษาธีมสีของแอปบนหน้า Login
         const appQuery = appParam ? `app=${appParam}&` : '';
         window.location.href = `/login?${appQuery}next=${encodeURIComponent(currentUrl)}`;
         return;
@@ -271,21 +264,17 @@ function WelcomeContent() {
     }
   };
 
-  // --------------------------------------------------------
-  // ส่วนแสดงผล UI (Rendering Views)
-  // --------------------------------------------------------
-
-  // 1. หน้าโหลดข้อมูล
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center h-full min-h-[60vh] z-20 relative">
         <Loader2 className="w-14 h-14 text-cyan-400 animate-spin mb-6 drop-shadow-[0_0_15px_rgba(34,211,238,0.5)]" />
-        <p className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400 animate-pulse">กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...</p>
+        <p className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400 animate-pulse">
+          กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...
+        </p>
       </div>
     );
   }
 
-  // 2. หน้าเกิดข้อผิดพลาด
   if (accessStatus === 'error') {
     return (
       <div className="flex flex-col items-center justify-center h-full min-h-[60vh] z-20 relative px-4">
@@ -306,7 +295,6 @@ function WelcomeContent() {
     );
   }
 
-  // 3. หน้าต้อนรับผู้ใช้เก่า (Auto-redirect)
   if (accessStatus === 'returning_user' || accessStatus === 'existing') {
     return (
       <div className="flex flex-col items-center justify-center h-full min-h-[60vh] z-20 relative px-4 text-center">
@@ -323,10 +311,11 @@ function WelcomeContent() {
     );
   }
 
-  // 4. หน้าสำเร็จ (ผู้ใช้ใหม่ หรือ ชำระเงินเสร็จ)
   return (
     <>
-      {windowDimension.width > 0 && <Confetti width={windowDimension.width} height={windowDimension.height} recycle={false} numberOfPieces={300} />}
+      {windowDimension.width > 0 && (
+        <Confetti width={windowDimension.width} height={windowDimension.height} recycle={false} numberOfPieces={300} />
+      )}
       <div className="max-w-2xl w-full bg-[#111827]/80 backdrop-blur-2xl border border-white/10 p-10 md:p-12 rounded-[2.5rem] shadow-[0_20px_50px_rgba(0,0,0,0.5)] relative z-10">
         <div className="text-center mb-8">
           <CheckCircle size={70} className="text-emerald-400 mx-auto mb-4 drop-shadow-[0_0_15px_rgba(52,211,153,0.5)]" />

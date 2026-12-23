@@ -23,7 +23,7 @@ import {
   saveFinanceCategoryAction,
   toggleFinanceCategoryAction,
   updateAssociationDuesConfigAction,
-} from '@/app/(association)/smartassociation/finance/categories/actions';
+} from '@/app/(association)/smartassociation/[slug]/finance/categories/actions';
 import {
   FINANCE_GROUP_OPTIONS,
   type FinanceCategoryGroup,
@@ -48,6 +48,7 @@ export interface FinanceCategoryRow {
 interface FinanceCategoriesManagerProps {
   association: {
     id: string;
+    slug: string;
     name_th: string;
     logo_url: string | null;
     logo_bg_mode: LogoBgMode;
@@ -276,7 +277,7 @@ export function FinanceCategoriesManager({
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
-            href="/smartassociation/members"
+            href={`/smartassociation/${encodeURIComponent(association.slug)}/members`}
             className={[
               'inline-flex items-center gap-1.5 rounded-lg border border-white/20',
               'px-3 py-1.5 text-xs font-medium text-white hover:border-cyan-300',
@@ -286,7 +287,7 @@ export function FinanceCategoriesManager({
             ทะเบียนสมาชิก
           </Link>
           <Link
-            href="/smartassociation/print/dues-register"
+            href={`/smartassociation/${encodeURIComponent(association.slug)}/print/dues-register`}
             target="_blank"
             className={[
               'inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/60',

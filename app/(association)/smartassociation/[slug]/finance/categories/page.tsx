@@ -1,10 +1,10 @@
-// app/(association)/smartassociation/finance/categories/page.tsx
+// app/(association)/smartassociation/[slug]/finance/categories/page.tsx
 import { redirect } from 'next/navigation';
-import { createClient } from '@/utils/supabase/server';
 import {
   FinanceCategoriesManager,
   type FinanceCategoryRow,
 } from '@/components/association/FinanceCategoriesManager';
+import { requireAssociationTenant } from '@/lib/association/tenant';
 import { buildThemeCssVars } from '@/lib/association/theme-utils';
 import {
   THEME_PRESETS,
@@ -27,46 +27,33 @@ function ErrorBox({ message }: { message: string }) {
   );
 }
 
-export default async function FinanceCategoriesPage() {
-  const supabase = await createClient();
-  const { data: userRes, error: authErr } = await supabase.auth.getUser();
-  if (authErr || !userRes.user) redirect('/login');
-
-  const db = supabase.schema('assoc');
-  const { data: membership, error: memErr } = await db
-    .from('association_memberships')
-    .select('association_id, role')
-    .eq('user_id', userRes.user.id)
-    .eq('is_active', true)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (memErr) return <ErrorBox message={memErr.message} />;
-  if (!membership?.association_id) redirect('/smartassociation/onboarding');
-
-  const role = membership.role as AssocRole;
-  if (role === 'MEMBER') redirect('/smartassociation/dashboard');
+export default async function FinanceCategoriesPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+  const ctx = await requireAssociationTenant(slug);
 
   const [assocRes, themeRes, catRes] = await Promise.all([
-    db
+    ctx.db
       .from('associations')
       .select(
-        'id, name_th, logo_url, logo_bg_mode, entry_fee_label, dues_label, annual_dues_rate, tracking_start_year_be, tracking_start_date, welfare_terms_note, onboarding_completed_at'
+        'id, slug, name_th, logo_url, logo_bg_mode, entry_fee_label, dues_label, annual_dues_rate, tracking_start_year_be, tracking_start_date, welfare_terms_note, onboarding_completed_at'
       )
-      .eq('id', membership.association_id)
+      .eq('id', ctx.association.id)
       .maybeSingle(),
-    db
+    ctx.db
       .from('association_themes')
       .select('bg_primary, bg_modal, border_accent, btn_primary')
-      .eq('association_id', membership.association_id)
+      .eq('association_id', ctx.association.id)
       .maybeSingle(),
-    db
+    ctx.db
       .from('finance_categories')
       .select(
         'id, direction, category_group, code, name_th, description, is_system, is_active, sort_order'
       )
-      .eq('association_id', membership.association_id)
+      .eq('association_id', ctx.association.id)
       .order('sort_order', { ascending: true })
       .order('name_th', { ascending: true }),
   ]);
@@ -77,7 +64,9 @@ export default async function FinanceCategoriesPage() {
 
   const assoc = assocRes.data;
   if (!assoc || !assoc.onboarding_completed_at) {
-    redirect('/smartassociation/onboarding');
+    redirect(
+      `/smartassociation/onboarding?slug=${encodeURIComponent(ctx.association.slug)}`
+    );
   }
 
   const fallback = THEME_PRESETS[0];
@@ -95,6 +84,7 @@ export default async function FinanceCategoriesPage() {
         <FinanceCategoriesManager
           association={{
             id: assoc.id,
+            slug: assoc.slug || ctx.association.slug,
             name_th: assoc.name_th,
             logo_url: assoc.logo_url,
             logo_bg_mode: (assoc.logo_bg_mode ?? 'WHITE_CIRCLE') as LogoBgMode,
@@ -107,7 +97,7 @@ export default async function FinanceCategoriesPage() {
           }}
           theme={theme}
           categories={(catRes.data ?? []) as unknown as FinanceCategoryRow[]}
-          role={role}
+          role={ctx.role as AssocRole}
         />
       </div>
     </main>

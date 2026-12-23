@@ -53,10 +53,10 @@ export default async function PrintMemberWelfarePage({
   params,
   searchParams,
 }: {
-  params: Promise<{ memberId: string }>;
+  params: Promise<{ slug: string; memberId: string }>;
   searchParams: Promise<{ digits?: string }>;
 }) {
-  const { memberId } = await params;
+  const { slug,memberId } = await params;
   const sp = await searchParams;
 
   const supabase = await createClient();
@@ -167,7 +167,7 @@ export default async function PrintMemberWelfarePage({
   return (
     <A4PrintShell
       title={`รายงานรายบุคคล — ${fullName}`}
-      backHref="/smartassociation/members"
+      backHref={`/smartassociation/${encodeURIComponent(slug)}/members`}
       backLabel="กลับทะเบียนสมาชิก"
       digitMode={digitMode}
     >

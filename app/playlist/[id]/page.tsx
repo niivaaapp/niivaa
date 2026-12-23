@@ -1,5 +1,6 @@
 'use client'
 
+import FloatingSearchModal from '@/components/smartmedia/FloatingSearchModal';
 import ManualDrawer from '@/components/ManualDrawer';
 import Link from 'next/link';
 import React, { useState, useEffect, useCallback, useRef } from 'react'
@@ -132,6 +133,15 @@ export default function SmartKaraokePage({ params }: { params: any }) {
   const [queueMarqueeText, setQueueMarqueeText] = useState("");
   const marqueeTriggerRef = useRef(false);
   const marqueeTimeoutRef = useRef<any>(null); // 👈 [เพิ่มใหม่] ตัวจับเวลา
+const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [activeGuestMsg, setActiveGuestMsg] = useState<{
+    id: string;
+    sender_name: string;
+    message: string;
+  } | null>(null);
+  const guestMsgQueueRef = useRef<Array<{ id: string; sender_name: string; message: string }>>([]);
+  const isShowingGuestMsgRef = useRef(false);
+  const guestMsgTimerRef = useRef<any>(null);
 
   // 🌟 [เพิ่มใหม่] ตัวแปรสำหรับคำนวณเวลาตัดต่อ SME
   const [vidDuration, setVidDuration] = useState(0);
@@ -1924,6 +1934,7 @@ export default function SmartKaraokePage({ params }: { params: any }) {
                   </div>
 
                   {/* 🔍 แถวกลาง: กล่องค้นหา และปุ่มเพิ่มลิงก์สำรอง (จอคอม) */}
+      
                   <div className="flex items-center gap-3 w-full animate-in fade-in duration-500">
                     {/* ปุ่มเพิ่มลิงก์สำรอง (เฉพาะจอคอม) */}
                     <button
@@ -2045,53 +2056,7 @@ export default function SmartKaraokePage({ params }: { params: any }) {
                     </button>
                   </div>
 
-                  {/* [BULK ACTIONS] - ย้ายออกมาไว้อิสระนอกแถว เพื่อไม่ให้ถูกบีบ */}
-                  {selectedResults.length > 0 && (
-                    <div className="flex gap-2 w-full animate-in slide-in-from-top-2 duration-300">
-                      <button
-                        type="button"
-                        onClick={() => handleBulkAction(false)}
-                        className="flex-1 bg-teal-600 hover:bg-teal-500 py-3 rounded-xl font-bold text-[11px] sm:text-xs text-white"
-                      >
-                        เพิ่มเข้าคิว ({selectedResults.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleBulkAction(true)}
-                        className="flex-1 bg-blue-600 hover:bg-blue-500 py-3 rounded-xl font-bold text-[11px] sm:text-xs text-white"
-                      >
-                        แทรกเล่นทันที
-                      </button>
-                      <button type="button" onClick={() => setSelectedResults([])} className="bg-red-600 hover:bg-red-500 px-4 py-3 rounded-xl text-white shrink-0">
-                        <X size={18} />
-                      </button>
-                    </div>
-                  )}
-
-                  {/* SEARCH RESULTS GRID */}
-                  {results.length > 0 && (
-                    <div className="grid grid-cols-2 gap-2 max-h-[250px] overflow-y-auto custom-scrollbar p-2 bg-black/20 rounded-2xl w-full">
-                      {results.map((s) => {
-                        const isSelected = selectedResults.some(r => r.video_id === s.video_id);
-                        return (
-                          <div
-                            key={s.video_id}
-                            onClick={() => isSelected ? setSelectedResults(selectedResults.filter(r => r.video_id !== s.video_id)) : setSelectedResults([...selectedResults, s])}
-                            className={`flex items-center gap-2 sm:gap-3 p-2 sm:p-3 rounded-xl sm:rounded-2xl border transition-all cursor-pointer ${isSelected ? 'bg-blue-600/30 border-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.4)]' : 'bg-white/5 border-transparent hover:bg-white/10'}`}
-                          >
-                            <div className="relative shrink-0">
-                              <img src={s.thumbnail_url} className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg sm:rounded-xl object-cover" alt="" />
-                              <span className={`absolute -top-1.5 -right-1.5 px-1 rounded text-[7px] sm:text-[8px] font-black shadow-sm ${s.source === 'stock' ? 'bg-orange-500 text-black' : 'bg-red-600 text-white'}`}>
-                                {s.source === 'stock' ? 'STK' : 'YT'}
-                              </span>
-                            </div>
-                            <div className="flex-1 overflow-hidden text-[10px] sm:text-[11px] font-bold text-white line-clamp-2 leading-tight">{s.title}</div>
-                            {isSelected && <CheckCircle2 size={16} className="text-blue-400 shrink-0" />}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  
                 </div>
               </div>
             )}
@@ -2705,7 +2670,34 @@ export default function SmartKaraokePage({ params }: { params: any }) {
           isOpen={isManualOpen}
           onClose={() => setIsManualOpen(false)}
         />
+        {/* Drawer คู่มือการใช้งาน */}
+        <ManualDrawer
+          isOpen={isManualOpen}
+          onClose={() => setIsManualOpen(false)}
+        />
+
+        {/* กล่องผลการค้นหาแบบลอยตัว ลากย้ายและปรับขนาดได้ */}
+        <FloatingSearchModal
+          query={query}
+          results={results}
+          selectedResults={selectedResults}
+          onToggleSelect={(song) => {
+            const exists = selectedResults.some((r) => r.video_id === song.video_id);
+            if (exists) {
+              setSelectedResults(selectedResults.filter((r) => r.video_id !== song.video_id));
+            } else {
+              setSelectedResults([...selectedResults, song]);
+            }
+          }}
+          onClearSelection={() => setSelectedResults([])}
+          onBulkAction={(playNow) => handleBulkAction(playNow)}
+          onClose={() => {
+            setResults([]);
+            setSelectedResults([]);
+            setQuery('');
+          }}
+        />
       </div>
     </main>
-  );
+       );
 }

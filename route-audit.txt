@@ -1,0 +1,243 @@
+=== 1. ALL page.tsx & actions.ts RELATED TO a / smartassociation ===
+   2222 bytes  app\(association)\smartassociation\actions.ts
+  46152 bytes  app\(association)\smartassociation\page.tsx
+   6220 bytes  app\(association)\smartassociation\onboarding\actions.ts
+   1743 bytes  app\(association)\smartassociation\onboarding\page.tsx
+   7242 bytes  app\(association)\smartassociation\[slug]\dashboard\page.tsx
+   7971 bytes  app\(association)\smartassociation\[slug]\finance\categories\actions.ts
+   4549 bytes  app\(association)\smartassociation\[slug]\finance\categories\page.tsx
+  13760 bytes  app\(association)\smartassociation\[slug]\members\actions.ts
+   6219 bytes  app\(association)\smartassociation\[slug]\members\page.tsx
+  12802 bytes  app\(association)\smartassociation\[slug]\print\dues-register\page.tsx
+  20636 bytes  app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx
+   8998 bytes  app\(association)\smartassociation\[slug]\settings\actions.ts
+   8266 bytes  app\(association)\smartassociation\[slug]\settings\banners\actions.ts
+   4984 bytes  app\(association)\smartassociation\[slug]\settings\banners\page.tsx
+   2326 bytes  app\(association)\smartassociation\[slug]\settings\profile\page.tsx
+  20745 bytes  app\a\[slug]\page.tsx
+   5722 bytes  app\a\[slug]\register\actions.ts
+   2229 bytes  app\a\[slug]\register\page.tsx
+
+=== 2. DIRECTORIES NAMED 'a' UNDER app\ ===
+FOUND: app\a
+
+=== 3. ALL /a/, /smartassociation, AND .limit(1) REFERENCES ===
+app\(association)\smartassociation\actions.ts:1: // app/(association)/smartassociation/actions.ts
+app\(association)\smartassociation\page.tsx:1: // app/(association)/smartassociation/page.tsx
+app\(association)\smartassociation\page.tsx:30: import { SmartAssociationBrandLogo } from '@/components/association/SmartAssociationBrandLogo';
+app\(association)\smartassociation\page.tsx:39: } from '@/components/association/SmartAssociationGuideDrawer';
+app\(association)\smartassociation\page.tsx:75: desc: 'รับลิงก์เฉพาะองค์กร /a/[slug] พร้อมโลโก้ ธีมสี 4 สี และ Banner Studio สำหรับแชร์เข้ากลุ่ม LINE',
+app\(association)\smartassociation\page.tsx:115: linkUrl: '/smartassociation/pricing',
+app\(association)\smartassociation\page.tsx:122: 'สมาชิกสามารถสมัครผ่านลิงก์ /a/[slug]/register บนมือถือได้ทันที หากล็อกอิน Google ใน LINE ไม่ผ่านให้เปิดผ่าน Chrome หรือ Safari',
+app\(association)\smartassociation\page.tsx:433: href="/smartassociation/pricing"
+app\(association)\smartassociation\page.tsx:685: /a/{assoc.slug}
+app\(association)\smartassociation\page.tsx:765: href: `/smartassociation/${assoc.slug}/members`,
+app\(association)\smartassociation\page.tsx:770: href: `/smartassociation/${assoc.slug}/settings/profile`,
+app\(association)\smartassociation\page.tsx:775: href: `/smartassociation/${assoc.slug}/settings/banners`,
+app\(association)\smartassociation\page.tsx:780: href: `/smartassociation/${assoc.slug}/finance/categories`,
+app\(association)\smartassociation\page.tsx:785: href: `/smartassociation/${assoc.slug}/print/dues-register`,
+app\(association)\smartassociation\page.tsx:812: href={`/smartassociation/${assoc.slug}/dashboard`}
+app\(association)\smartassociation\page.tsx:823: href={`/a/${assoc.slug}`}
+app\(association)\smartassociation\page.tsx:831: path={`/a/${assoc.slug}/register`}
+app\(association)\smartassociation\page.tsx:838: href={`/smartassociation/onboarding?slug=${encodeURIComponent(
+app\(association)\smartassociation\page.tsx:867: href="/smartassociation/pricing"
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:1: // components/association/SmartAssociationGuideDrawer.tsx
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:108: const publicHomeHref = assocSlug ? `/a/${assocSlug}` : undefined;
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:109: const publicRegHref = assocSlug ? `/a/${assocSlug}/register` : undefined;
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:120: 'เข้า /smartassociation/onboarding กรอกชื่อสมาคมภาษาไทย, ภาษาอังกฤษ (ถ้ามี) และเลือกประเภทสมาคม/ชมรม',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:122: 'กดยืนยันสร้างสมาคม ระบบจะผูกกองทุนตั้งต้นและสร้างหน้าสาธารณะ /a/[slug] ให้อัตโนมัติ',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:128: ? '/smartassociation/dashboard'
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:129: : '/smartassociation/onboarding',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:138: 'เข้า /smartassociation/settings/profile แล้วเปิดแท็บ "โลโก้ & ธีม 4 สี"',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:145: ctaHref: hasCompletedAssoc ? '/smartassociation/settings/profile' : undefined,
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:150: title: 'Banner Studio และหน้าเว็บสาธารณะ /a/[slug]',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:154: 'เข้า /smartassociation/settings/banners เลือกใช้แม่แบบ "Banner Studio Template" หรือนำเข้าภาพสำเร็จรูป (แนะนำขนาด 1600×400 px หรือ 4:1)',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:157: 'คัดลอกลิงก์หน้า /a/[slug] ส่งเข้ากลุ่ม LINE สมาชิกเพื่อให้กดดูข่าวสารและสมัครออนไลน์ได้ทันที',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:160: ctaHref: hasCompletedAssoc ? '/smartassociation/settings/banners' : publicHomeHref,
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:169: 'แชร์ลิงก์ /a/[slug]/register ให้สมาชิกกรอกข้อมูลเอง ระบบจะตรวจสอบเลขบัตรประชาชน 13 หลักและบันทึกสถานะเป็น PENDING',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:172: 'นายทะเบียนเข้า /smartassociation/members เพื่อกด "อนุมัติ" ออกเลขที่สมาชิก และปรับปรุงข้อมูลผู้รับประโยชน์ได้ตลอดเวลา',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:176: ctaHref: hasCompletedAssoc ? '/smartassociation/members' : publicRegHref,
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:185: 'เข้า /smartassociation/finance/categories เพื่อกำหนดชื่อเรียกเงินรายปี เช่น "เงินฝากเพื่อสงเคราะห์ล่วงหน้า" หรือ "ค่าบำรุงสมาคม"',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:190: ctaHref: hasCompletedAssoc ? '/smartassociation/finance/categories' : undefined,
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:199: 'รายงานที่ 1 (/smartassociation/print/dues-register): ทะเบียนการชำระเงินรายปี แสดงโลโก้ เลขสมาชิก ชื่อ-สกุล โทรศัพท์ อายุปีปัจจุบัน ยอดชำระ และวันที่',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:200: 'รายงานที่ 2 (/smartassociation/print/member-welfare/[memberId]): กดปุ่ม "A4" ท้ายแถวสมาชิกในหน้า /smartassociation/members เพื่อดูเงินฝากแยกปี พ.ศ. และประวัติการรับสวัสดิการรายบุคคล',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:204: ctaHref: hasCompletedAssoc ? '/smartassociation/print/dues-register' : undefined,
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:219: ctaHref: '/smartassociation/pricing',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:228: 'หน้าขึ้น 404 หลังเพิ่งสร้างไฟล์ใหม่: เช็กพาธโฟลเดอร์ให้ตรง (เช่น app/(association)/smartassociation/...) แล้วหยุดเซิร์ฟเวอร์กด Ctrl+C และรัน npm run dev ใหม่',
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:428: { label: 'หน้าแรกสาธารณะ', path: `/a/${assocSlug}` },
+app\(association)\smartassociation\SmartAssociationGuideDrawer.tsx:429: { label: 'ฟอร์มสมัครออนไลน์', path: `/a/${assocSlug}/register` },
+app\(association)\smartassociation\onboarding\actions.ts:1: // src/app/(association)/smartassociation/onboarding/actions.ts
+app\(association)\smartassociation\onboarding\actions.ts:134: revalidatePath('/smartassociation', 'layout');
+app\(association)\smartassociation\onboarding\actions.ts:135: revalidatePath(`/a/${rpcResult.slug}`);
+app\(association)\smartassociation\onboarding\page.tsx:1: // src/app/(association)/smartassociation/onboarding/page.tsx
+app\(association)\smartassociation\onboarding\page.tsx:18: .limit(1)
+app\(association)\smartassociation\onboarding\page.tsx:30: redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\dashboard\page.tsx:1: // app/(association)/smartassociation/[slug]/dashboard/page.tsx
+app\(association)\smartassociation\[slug]\dashboard\page.tsx:25: const basePath = `/smartassociation/${encodeURIComponent(ctx.association.slug)}`;
+app\(association)\smartassociation\[slug]\dashboard\page.tsx:67: desc: `เปิดดูหน้าสมาชิก /a/${ctx.association.slug}`,
+app\(association)\smartassociation\[slug]\dashboard\page.tsx:68: href: `/a/${encodeURIComponent(ctx.association.slug)}`,
+app\(association)\smartassociation\[slug]\dashboard\page.tsx:84: href="/smartassociation"
+app\(association)\smartassociation\[slug]\dashboard\page.tsx:123: href={`/a/${encodeURIComponent(ctx.association.slug)}`}
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:1: // app/(association)/smartassociation/finance/categories/actions.ts
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:128: revalidatePath('/smartassociation/finance/categories');
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:151: revalidatePath('/smartassociation/finance/categories');
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:188: revalidatePath('/smartassociation/finance/categories');
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:222: revalidatePath('/smartassociation/finance/categories');
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:223: revalidatePath('/smartassociation/members');
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:224: revalidatePath('/smartassociation/print/dues-register');
+app\(association)\smartassociation\[slug]\finance\categories\actions.ts:225: revalidatePath('/a/[slug]', 'page');
+app\(association)\smartassociation\[slug]\finance\categories\page.tsx:1: // app/(association)/smartassociation/finance/categories/page.tsx
+app\(association)\smartassociation\[slug]\finance\categories\page.tsx:42: .limit(1)
+app\(association)\smartassociation\[slug]\finance\categories\page.tsx:46: if (!membership?.association_id) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\finance\categories\page.tsx:49: if (role === 'MEMBER') redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\finance\categories\page.tsx:80: redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\members\actions.ts:1: // app/(association)/smartassociation/members/actions.ts
+app\(association)\smartassociation\[slug]\members\actions.ts:177: revalidatePath('/smartassociation/members');
+app\(association)\smartassociation\[slug]\members\actions.ts:178: revalidatePath('/smartassociation/print/dues-register');
+app\(association)\smartassociation\[slug]\members\actions.ts:179: revalidatePath(`/smartassociation/print/member-welfare/${d.memberId}`);
+app\(association)\smartassociation\[slug]\members\actions.ts:206: revalidatePath('/smartassociation/members');
+app\(association)\smartassociation\[slug]\members\actions.ts:207: revalidatePath('/smartassociation/print/dues-register');
+app\(association)\smartassociation\[slug]\members\actions.ts:262: revalidatePath('/smartassociation/members');
+app\(association)\smartassociation\[slug]\members\actions.ts:263: revalidatePath('/smartassociation/print/dues-register');
+app\(association)\smartassociation\[slug]\members\actions.ts:264: revalidatePath(`/smartassociation/print/member-welfare/${d.memberId}`);
+app\(association)\smartassociation\[slug]\members\actions.ts:386: revalidatePath('/smartassociation/members');
+app\(association)\smartassociation\[slug]\members\actions.ts:387: revalidatePath(`/smartassociation/print/member-welfare/${d.memberId}`);
+app\(association)\smartassociation\[slug]\members\page.tsx:1: // app/(association)/smartassociation/members/page.tsx
+app\(association)\smartassociation\[slug]\members\page.tsx:92: .limit(1)
+app\(association)\smartassociation\[slug]\members\page.tsx:96: if (!membership?.association_id) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\members\page.tsx:99: if (role === 'MEMBER') redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\members\page.tsx:144: redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\print\dues-register\page.tsx:1: // app/(association)/smartassociation/print/dues-register/page.tsx
+app\(association)\smartassociation\[slug]\print\dues-register\page.tsx:54: .limit(1)
+app\(association)\smartassociation\[slug]\print\dues-register\page.tsx:57: if (!membership?.association_id) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\print\dues-register\page.tsx:58: if (membership.role === 'MEMBER') redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\print\dues-register\page.tsx:92: if (!assoc) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\print\dues-register\page.tsx:156: backHref="/smartassociation/members"
+app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx:1: // app/(association)/smartassociation/print/member-welfare/[memberId]/page.tsx
+app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx:73: .limit(1)
+app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx:76: if (!membership?.association_id) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx:77: if (membership.role === 'MEMBER') redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx:127: if (!assoc) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\print\member-welfare\[memberId]\page.tsx:170: backHref="/smartassociation/members"
+app\(association)\smartassociation\[slug]\settings\actions.ts:1: // src/app/(association)/smartassociation/settings/actions.ts
+app\(association)\smartassociation\[slug]\settings\actions.ts:107: revalidatePath('/smartassociation', 'layout');
+app\(association)\smartassociation\[slug]\settings\actions.ts:108: revalidatePath(`/a/${d.slug}`);
+app\(association)\smartassociation\[slug]\settings\actions.ts:158: revalidatePath('/smartassociation', 'layout');
+app\(association)\smartassociation\[slug]\settings\actions.ts:213: revalidatePath('/smartassociation/settings/profile');
+app\(association)\smartassociation\[slug]\settings\banners\actions.ts:1: // app/(association)/smartassociation/settings/banners/actions.ts
+app\(association)\smartassociation\[slug]\settings\banners\actions.ts:113: revalidatePath('/smartassociation/settings/banners');
+app\(association)\smartassociation\[slug]\settings\banners\actions.ts:114: revalidatePath('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\settings\banners\actions.ts:115: revalidatePath('/a/[slug]', 'page');
+app\(association)\smartassociation\[slug]\settings\banners\actions.ts:117: revalidatePath(`/a/${assoc.slug}`);
+app\(association)\smartassociation\[slug]\settings\banners\page.tsx:1: // app/(association)/smartassociation/settings/banners/page.tsx
+app\(association)\smartassociation\[slug]\settings\banners\page.tsx:68: .limit(1)
+app\(association)\smartassociation\[slug]\settings\banners\page.tsx:75: redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\settings\banners\page.tsx:80: redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\settings\banners\page.tsx:115: redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\settings\profile\page.tsx:1: // app/(association)/smartassociation/settings/profile/page.tsx
+app\(association)\smartassociation\[slug]\settings\profile\page.tsx:20: .limit(1)
+app\(association)\smartassociation\[slug]\settings\profile\page.tsx:23: if (!membership?.association_id) redirect('/smartassociation/onboarding');
+app\(association)\smartassociation\[slug]\settings\profile\page.tsx:26: if (role === 'MEMBER') redirect('/smartassociation/dashboard');
+app\(association)\smartassociation\[slug]\settings\profile\page.tsx:39: if (!assoc) redirect('/smartassociation/onboarding');
+components\association\AssociationSettingsTabs.tsx:24: } from '@/app/(association)/smartassociation/[slug]/settings/actions';
+components\association\AssociationSettingsTabs.tsx:209: const publicUrl = `https://niivaa.com/a/${profile.slug}`;
+components\association\AssociationSettingsTabs.tsx:332: href="/smartassociation/dashboard"
+components\association\AssociationSettingsTabs.tsx:341: href={`/a/${profile.slug}`}
+components\association\AssociationSettingsTabs.tsx:353: href="/smartassociation/settings/banners"
+components\association\AssociationSettingsTabs.tsx:512: niivaa.com/a/
+components\association\AssociationSettingsTabs.tsx:748: href="/smartassociation/settings/board-terms"
+components\association\AssociationSettingsTabs.tsx:1096: การเปิดเผยข้อมูลบนหน้าเว็บสาธารณะ (/a/{profile.slug})
+components\association\AssociationSettingsTabs.tsx:1126: href="/smartassociation/settings/documents"
+components\association\AssociationSettingsTabs.tsx:1135: href="/smartassociation/settings/roles"
+components\association\AssociationSettingsTabs.tsx:1144: href="/smartassociation/finance/settings/accounts"
+components\association\BannerStudioManager.tsx:30: } from '@/app/(association)/smartassociation/settings/banners/actions';
+components\association\BannerStudioManager.tsx:206: ctaUrl: `/a/${slug}/register`,
+components\association\BannerStudioManager.tsx:302: ctaUrl: `/a/${association.slug}#events`,
+components\association\BannerStudioManager.tsx:405: href="/smartassociation/settings/profile"
+components\association\BannerStudioManager.tsx:416: href={`/a/${association.slug}`}
+components\association\BannerStudioManager.tsx:683: เฉพาะหน้าเว็บสาธารณะ (/a/{association.slug})
+components\association\BannerStudioManager.tsx:763: ['กิจกรรม', `/a/${association.slug}#events`],
+components\association\BannerStudioManager.tsx:764: ['ติดต่อเรา', `/a/${association.slug}#contact`],
+components\association\BannerStudioManager.tsx:765: ['สมัครสมาชิก', `/a/${association.slug}/register`],
+components\association\BannerStudioManager.tsx:784: placeholder="/a/your-slug#events หรือ https://..."
+components\association\CreateAssociationTrigger.tsx:17: import { checkSlugAvailabilityAction } from '@/app/(association)/smartassociation/actions';
+components\association\CreateAssociationTrigger.tsx:129: const target = `/smartassociation/onboarding?${qs.toString()}`;
+components\association\CreateAssociationTrigger.tsx:236: สมาคมใหม่จะมีหน้าเว็บสาธารณะ <span className="font-mono text-cyan-300">/a/[slug]</span>{' '}
+components\association\CreateAssociationTrigger.tsx:342: <span className="font-mono text-cyan-300">/a/{previewSlug}</span>
+components\association\CreateAssociationTrigger.tsx:347: /smartassociation/{previewSlug}/dashboard
+components\association\CreateSlugCard.tsx:15: import { checkSlugAvailabilityAction } from '@/app/(association)/smartassociation/actions';
+components\association\CreateSlugCard.tsx:80: const target = `/smartassociation/onboarding?${qs.toString()}`;
+components\association\CreateSlugCard.tsx:196: /a/{previewSlug}
+components\association\CreateSlugCard.tsx:202: /smartassociation/{previewSlug}/dashboard
+components\association\FinanceCategoriesManager.tsx:26: } from '@/app/(association)/smartassociation/finance/categories/actions';
+components\association\FinanceCategoriesManager.tsx:279: href="/smartassociation/members"
+components\association\FinanceCategoriesManager.tsx:289: href="/smartassociation/print/dues-register"
+components\association\MembersManager.tsx:25: } from '@/app/(association)/smartassociation/members/actions';
+components\association\MembersManager.tsx:413: href="/smartassociation/dashboard"
+components\association\MembersManager.tsx:424: href="/smartassociation/finance/categories"
+components\association\MembersManager.tsx:435: href="/smartassociation/print/dues-register"
+components\association\MembersManager.tsx:521: href={`/a/${association.slug}/register`}
+components\association\MembersManager.tsx:655: href={`/smartassociation/print/member-welfare/${m.id}`}
+components\association\MembersManager.tsx:1210: href={`/smartassociation/print/member-welfare/${editTarget.id}`}
+components\association\OnboardingWizard.tsx:17: import { completeOnboardingAction, type OnboardingPayload } from '@/app/(association)/smartassociation/onboarding/actions';
+components\association\OnboardingWizard.tsx:190: router.push('/smartassociation/dashboard');
+components\association\OnboardingWizard.tsx:304: <span className="border-r border-white/15 px-3 text-xs text-cyan-200">niivaa.com/a/</span>
+components\association\PublicMemberRegisterForm.tsx:16: } from '@/app/a/[slug]/register/actions';
+components\association\PublicMemberRegisterForm.tsx:168: href={`/a/${meta.slug}`}
+components\association\PublicMemberRegisterForm.tsx:208: href={`/a/${meta.slug}`}
+components\association\SmartAssociationBrandLogo.tsx:1: // components/association/SmartAssociationBrandLogo.tsx
+components\association\SmartAssociationGuideDrawer.tsx:1: // components/association/SmartAssociationGuideDrawer.tsx
+components\association\SmartAssociationGuideDrawer.tsx:108: const publicHomeHref = assocSlug ? `/a/${assocSlug}` : undefined;
+components\association\SmartAssociationGuideDrawer.tsx:109: const publicRegHref = assocSlug ? `/a/${assocSlug}/register` : undefined;
+components\association\SmartAssociationGuideDrawer.tsx:120: 'เข้า /smartassociation/onboarding กรอกชื่อสมาคมภาษาไทย, ภาษาอังกฤษ (ถ้ามี) และเลือกประเภทสมาคม/ชมรม',
+components\association\SmartAssociationGuideDrawer.tsx:122: 'กดยืนยันสร้างสมาคม ระบบจะผูกกองทุนตั้งต้นและสร้างหน้าสาธารณะ /a/[slug] ให้อัตโนมัติ',
+components\association\SmartAssociationGuideDrawer.tsx:128: ? '/smartassociation/dashboard'
+components\association\SmartAssociationGuideDrawer.tsx:129: : '/smartassociation/onboarding',
+components\association\SmartAssociationGuideDrawer.tsx:138: 'เข้า /smartassociation/settings/profile แล้วเปิดแท็บ "โลโก้ & ธีม 4 สี"',
+components\association\SmartAssociationGuideDrawer.tsx:145: ctaHref: hasCompletedAssoc ? '/smartassociation/settings/profile' : undefined,
+components\association\SmartAssociationGuideDrawer.tsx:150: title: 'Banner Studio และหน้าเว็บสาธารณะ /a/[slug]',
+components\association\SmartAssociationGuideDrawer.tsx:154: 'เข้า /smartassociation/settings/banners เลือกใช้แม่แบบ "Banner Studio Template" หรือนำเข้าภาพสำเร็จรูป (แนะนำขนาด 1600×400 px หรือ 4:1)',
+components\association\SmartAssociationGuideDrawer.tsx:157: 'คัดลอกลิงก์หน้า /a/[slug] ส่งเข้ากลุ่ม LINE สมาชิกเพื่อให้กดดูข่าวสารและสมัครออนไลน์ได้ทันที',
+components\association\SmartAssociationGuideDrawer.tsx:164: ctaHref: hasCompletedAssoc ? '/smartassociation/settings/banners' : publicHomeHref,
+components\association\SmartAssociationGuideDrawer.tsx:173: 'แชร์ลิงก์ /a/[slug]/register ให้สมาชิกกรอกข้อมูลเอง ระบบจะตรวจสอบเลขบัตรประชาชน 13 หลักและบันทึกสถานะเป็น PENDING',
+components\association\SmartAssociationGuideDrawer.tsx:176: 'นายทะเบียนเข้า /smartassociation/members เพื่อกด "อนุมัติ" ออกเลขที่สมาชิก และปรับปรุงข้อมูลผู้รับประโยชน์ได้ตลอดเวลา',
+components\association\SmartAssociationGuideDrawer.tsx:184: ctaHref: hasCompletedAssoc ? '/smartassociation/members' : publicRegHref,
+components\association\SmartAssociationGuideDrawer.tsx:193: 'เข้า /smartassociation/finance/categories เพื่อกำหนดชื่อเรียกเงินรายปี เช่น "เงินฝากเพื่อสงเคราะห์ล่วงหน้า" หรือ "ค่าบำรุงสมาคม"',
+components\association\SmartAssociationGuideDrawer.tsx:198: ctaHref: hasCompletedAssoc ? '/smartassociation/finance/categories' : undefined,
+components\association\SmartAssociationGuideDrawer.tsx:207: 'รายงานที่ 1 (/smartassociation/print/dues-register): ทะเบียนการชำระเงินรายปี แสดงโลโก้ เลขสมาชิก ชื่อ-สกุล โทรศัพท์ อายุปีปัจจุบัน ยอดชำระ และวันที่',
+components\association\SmartAssociationGuideDrawer.tsx:208: 'รายงานที่ 2 (/smartassociation/print/member-welfare/[memberId]): กดปุ่ม "A4" ท้ายแถวสมาชิกในหน้า /smartassociation/members เพื่อดูเงินฝากแยกปี พ.ศ. และประวัติการรับสวัสดิการรายบุคคล',
+components\association\SmartAssociationGuideDrawer.tsx:212: ctaHref: hasCompletedAssoc ? '/smartassociation/print/dues-register' : undefined,
+components\association\SmartAssociationGuideDrawer.tsx:227: ctaHref: '/smartassociation/pricing',
+components\association\SmartAssociationGuideDrawer.tsx:236: 'หน้าขึ้น 404 หลังเพิ่งสร้างไฟล์ใหม่: เช็กพาธโฟลเดอร์ให้ตรง (เช่น app/(association)/smartassociation/...) แล้วหยุดเซิร์ฟเวอร์กด Ctrl+C และรัน npm run dev ใหม่',
+components\association\SmartAssociationGuideDrawer.tsx:436: { label: 'หน้าแรกสาธารณะ', path: `/a/${assocSlug}` },
+components\association\SmartAssociationGuideDrawer.tsx:437: { label: 'ฟอร์มสมัครออนไลน์', path: `/a/${assocSlug}/register` },
+lib\association\plans.ts:78: label: 'หน้าเว็บสาธารณะสมาคม /a/[slug] และ Banner Studio',
+lib\association\quota.ts:104: .limit(1)
+lib\association\quota.ts:225: 'กรุณาอัปเกรดเป็นแพ็กเกจ Pro ที่ /smartassociation/pricing เพื่อเพิ่มสมาชิกได้ไม่จำกัด',
+lib\association\routes.ts:75: path: '/smartassociation',
+lib\association\routes.ts:82: path: '/smartassociation/onboarding',
+lib\association\routes.ts:89: path: '/smartassociation/pricing',
+lib\association\routes.ts:124: path: '/a/[slug]',
+lib\association\routes.ts:135: path: '/a/[slug]/register',
+lib\association\routes.ts:153: path: '/smartassociation/[slug]/dashboard',
+lib\association\routes.ts:162: path: '/smartassociation/[slug]/settings/profile',
+lib\association\routes.ts:172: path: '/smartassociation/[slug]/settings/banners',
+lib\association\routes.ts:182: path: '/smartassociation/[slug]/members',
+lib\association\routes.ts:199: path: '/smartassociation/[slug]/finance/categories',
+lib\association\routes.ts:209: path: '/smartassociation/[slug]/dues/deposits',
+lib\association\routes.ts:218: path: '/smartassociation/[slug]/dues/welfare',
+lib\association\routes.ts:234: path: '/smartassociation/[slug]/print/dues-register',
+lib\association\routes.ts:244: path: '/smartassociation/[slug]/print/member-welfare/[memberId]',
+lib\association\routes.ts:254: path: '/smartassociation/[slug]/reports/overview',
+lib\association\routes.ts:263: path: '/smartassociation/[slug]/reports/annual-dues',
+lib\association\routes.ts:305: ? `/smartassociation/${options.slug}/members`
+lib\association\slug.ts:66: ? `/smartassociation/${encodeURIComponent(slug)}/${cleanSub}`
+lib\association\slug.ts:67: : `/smartassociation/${encodeURIComponent(slug)}`;
+lib\association\tenant.ts:34: `/smartassociation/${cleanSlug}/dashboard`
+lib\association\tenant.ts:68: redirect(`/smartassociation?denied=${encodeURIComponent(assoc.slug)}`);
+lib\association\tenant.ts:73: `/smartassociation/onboarding?slug=${encodeURIComponent(assoc.slug)}`
+lib\association\tenant.ts:79: redirect(`/smartassociation/${encodeURIComponent(assoc.slug)}/dashboard`);
+app\a\[slug]\page.tsx:1: // app/a/[slug]/page.tsx
+app\a\[slug]\page.tsx:209: href="/smartassociation/dashboard"
+app\a\[slug]\register\actions.ts:1: // app/a/[slug]/register/actions.ts
+app\a\[slug]\register\page.tsx:1: // app/a/[slug]/register/page.tsx

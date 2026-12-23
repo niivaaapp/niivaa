@@ -21,7 +21,7 @@ import {
   updateAssociationProfileAction,
   updateCurrentBoardTermAction,
   updateThemeAndLogoAction,
-} from '@/app/(association)/smartassociation/settings/actions';
+} from '@/app/(association)/smartassociation/[slug]/settings/actions';
 import {
   ASSOC_TYPE_OPTIONS,
   THEME_PRESETS,
@@ -329,7 +329,7 @@ export function AssociationSettingsTabs({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/smartassociation/dashboard"
+            href={`/smartassociation/${profile.slug}/dashboard`}
             className={[
               'rounded-lg border border-white/20 px-3 py-1.5 text-xs font-medium',
               'text-white hover:border-[var(--assoc-border,#98FB98)]',
@@ -350,7 +350,7 @@ export function AssociationSettingsTabs({
             <ExternalLink className="h-3.5 w-3.5" />
           </Link>
           <Link
-            href="/smartassociation/settings/banners"
+            href={`/smartassociation/${profile.slug}/settings/banners`}
             className={[
               'rounded-lg border border-[var(--assoc-border,#98FB98)]/60',
               'bg-[var(--assoc-btn,#008080)]/30 px-3 py-1.5 text-xs font-medium',

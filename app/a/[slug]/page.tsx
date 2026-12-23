@@ -206,7 +206,7 @@ export default async function PublicAssociationPage({
               ติดต่อเรา
             </a>
             <Link
-              href="/smartassociation/dashboard"
+              href={`/smartassociation/${encodeURIComponent(association.slug)}/dashboard`}
               style={{ backgroundColor: theme.btnPrimary, color: btnText }}
               className="rounded-lg px-3.5 py-1.5 text-xs font-semibold shadow hover:brightness-110"
             >
@@ -282,7 +282,7 @@ export default async function PublicAssociationPage({
             {
               title: 'สมัครสมาชิกออนไลน์',
               desc: 'ยื่นข้อมูลเข้าเป็นสมาชิกใหม่',
-              href: '#contact',
+              href: `/a/${encodeURIComponent(association.slug)}/register`,
               icon: Users,
             },
             {

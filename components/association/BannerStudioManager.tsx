@@ -27,7 +27,7 @@ import {
   saveBannerAction,
   toggleBannerActiveAction,
   type BannerPayload,
-} from '@/app/(association)/smartassociation/settings/banners/actions';
+} from '@/app/(association)/smartassociation/[slug]/settings/banners/actions';
 import {
   BANNER_TEMPLATES,
   type AssocRole,
@@ -402,7 +402,7 @@ export function BannerStudioManager({
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/smartassociation/settings/profile"
+            href={`/smartassociation/${association.slug}/settings/profile`}
             className={[
               'inline-flex items-center gap-1.5 rounded-lg border border-white/20',
               'px-3 py-1.5 text-xs font-medium text-white',
