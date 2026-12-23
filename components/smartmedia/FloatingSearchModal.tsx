@@ -74,6 +74,7 @@ export default function FloatingSearchModal({
 
     const calculatePosition = () => {
       const vw = window.innerWidth;
+      if (vw < 1024) return; // มือถือไม่ต้องคำนวณตำแหน่งจอลอย
       const vh = window.innerHeight;
       const topSafeMargin = 48; // เว้นพื้นที่ด้านบนให้แถบข้อความวิ่ง (Marquee)
       const gap = 10;           // ระยะห่างระหว่างขอบล่าง Modal กับขอบบนแถบค้นหา
@@ -169,14 +170,14 @@ export default function FloatingSearchModal({
     };
   };
 
-  return (
+ return (
     <div
       style={
         isExpanded
           ? { left: 16, right: 16, bottom: anchorBottomOffset, height: '50vh' }
           : { left: pos.x, top: pos.y, width: size.width, height: size.height }
       }
-      className="fixed z-[9500] flex flex-col rounded-2xl bg-[#071124]/95 backdrop-blur-xl border border-cyan-400/50 shadow-[0_12px_45px_rgba(0,0,0,0.85),0_0_25px_rgba(34,211,238,0.2)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 select-none"
+      className="hidden lg:flex fixed z-[9500] flex-col rounded-2xl bg-[#071124]/95 backdrop-blur-xl border border-cyan-400/50 shadow-[0_12px_45px_rgba(0,0,0,0.85),0_0_25px_rgba(34,211,238,0.2)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 select-none"
     >
       {/* 1. แถบหัวกล่อง (ลากเพื่อย้ายตำแหน่งได้) */}
       <div

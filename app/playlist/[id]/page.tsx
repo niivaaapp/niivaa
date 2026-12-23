@@ -133,7 +133,7 @@ export default function SmartKaraokePage({ params }: { params: any }) {
   const [queueMarqueeText, setQueueMarqueeText] = useState("");
   const marqueeTriggerRef = useRef(false);
   const marqueeTimeoutRef = useRef<any>(null); // 👈 [เพิ่มใหม่] ตัวจับเวลา
-const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [activeGuestMsg, setActiveGuestMsg] = useState<{
     id: string;
     sender_name: string;
@@ -177,8 +177,10 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
       const fetchVideoDuration = async () => {
         try {
-          const apiKey = "AIzaSyC3SFBRAazRzbkP1COhhkyQK2JTG6wHiTg"; // ⚠️ อย่าลืมใส่ API Key ของคุณครับ
-          const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?id=${editingTrack.video_id}&part=contentDetails&key=${apiKey}`);
+          const res = await fetch(
+            `/api/youtube?type=duration&videoId=${encodeURIComponent(editingTrack.video_id)}`
+          );
+
           const data = await res.json();
 
           if (data.items && data.items.length > 0) {
@@ -657,20 +659,17 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
       if (pool.length === 0 && targetCategory) {
         console.log(`[AutoDJ] ค้นหาจาก YouTube ล่วงหน้า...`);
 
-        // 🌟🌟 สร้างคำค้นหาอัจฉริยะแบบแยกโหมดชัดเจน 🌟🌟
         let query = '';
         if (isKaraokeMode) {
-          // โหมดคาราโอเกะ: บังคับหาคำว่า คาราโอเกะ
           query = `เพลง ${targetCategory} คาราโอเกะ`;
         } else {
-          // โหมดฟังเพลง: ใช้เครื่องหมายลบ (-) นำหน้าคำ เพื่อสั่งให้ YouTube ตัดคลิปคาราโอเกะทิ้ง!
           query = `เพลง ${targetCategory} Official Audio -karaoke -คาราโอเกะ`;
         }
 
         try {
-          const apiKey = "AIzaSyC3SFBRAazRzbkP1COhhkyQK2JTG6wHiTg";
-
-          const res = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${TARGET_AMOUNT}&q=${encodeURIComponent(query)}&type=video&videoCategoryId=10&key=${apiKey}`);
+          const res = await fetch(
+            `/api/youtube?type=search&q=${encodeURIComponent(query)}&maxResults=${TARGET_AMOUNT}&categoryId=10`
+          );
           const ytData = await res.json();
 
           if (ytData.items && ytData.items.length > 0) {
@@ -847,14 +846,12 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
       // 4. 🚀 [YOUTUBE FALLBACK] ถ้าในคลังไม่มีเพลงที่ตรงโหมด ให้เริ่มค้นหาใน YouTube
       console.log("ไม่พบในคลัง... กำลังค้นหาใน YouTube");
-
-      // ⚠️ ตรวจสอบ API KEY ตรงนี้ (ต้องเป็นคีย์จริงและไม่มีช่องว่าง)
-      const apiKey = "AIzaSyC3SFBRAazRzbkP1COhhkyQK2JTG6wHiTg";
       const searchSuffix = isKaraokeMode ? " คาราโอเกะ" : isListeningMode ? "" : "";
       const finalQuery = val + searchSuffix;
 
+      // ⚠️ ตรวจสอบ API KEY ตรงนี้ (ต้องเป็นคีย์จริงและไม่มีช่องว่าง)
       const res = await fetch(
-        `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=10&q=${encodeURIComponent(finalQuery)}&type=video&key=${apiKey}`
+        `/api/youtube?type=search&q=${encodeURIComponent(finalQuery)}&maxResults=10`
       );
 
       if (!res.ok) {
@@ -880,113 +877,8 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
     }
   };
 
-  const startSpeechRecognition = () => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) return alert("เบราว์เซอร์ไม่รองรับ");
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'th-TH';
-    recognition.onstart = () => setIsListening(true);
-    recognition.onresult = (event: any) => handleSearch(event.results[0][0].transcript);
-    recognition.onend = () => setIsListening(false);
-    recognition.start();
-  };
-
-  // --- [LOGIC - ระบบ SMART VOICE SEARCH (Mic 2)] ---
-  const processSmartCommand = async (transcript: string) => {
-    const command = transcript.trim().toLowerCase();
-    let action = "search";
-    let songName = command;
-
-    // 1. ตรวจจับคำสั่ง (Keywords)
-    const queueWords = /(ขอเพลง|เอาเพลง|จองเพลง|คิว|ต่อคิว)/;
-    const playWords = /(ร้องเลย|เปิดเลย|จัดมา|เล่นเลย|เล่นเดี๋ยวนี้)/;
-
-    if (queueWords.test(command)) {
-      action = "queue";
-      songName = command.replace(queueWords, "").trim();
-    } else if (playWords.test(command)) {
-      action = "play";
-      songName = command.replace(playWords, "").trim();
-    }
-
-    setQuery(songName); // โชว์ชื่อเพลงในช่องค้นหา
-
-    // 2. ค้นหาในคลัง (Stock) ก่อน
-    let targetSong = allMasterSongs.find(s => {
-      const isK = s.title.includes("คาราโอเกะ") || s.title.toLowerCase().includes("karaoke");
-      const match = s.title.toLowerCase().includes(songName);
-      if (isKaraokeMode) return match && isK;
-      if (isListeningMode) return match && !isK;
-      return match;
-    });
-
-    // 3. 🚀 [หัวใจสำคัญ] ถ้าในคลังไม่มี ให้ไปดึงจาก YouTube มา "เดี๋ยวนี้"
-    if (!targetSong) {
-      speakResponse(`กำลังค้นหา ${songName} จากยูทูปให้ครับ`);
-      const apiKey = "AIzaSyC3SFBRAazRzbkP1COhhkyQK2JTG6wHiTg"; // 🚩 ใส่ Key จริงของพี่
-      const searchSuffix = isKaraokeMode ? " karaoke" : "";
-
-      try {
-        const res = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=1&q=${encodeURIComponent(songName + searchSuffix)}&type=video&key=${apiKey}`);
-        const data = await res.json();
-
-        if (data.items && data.items.length > 0) {
-          const item = data.items[0];
-          // แปลงข้อมูล YouTube ให้เป็นรูปแบบเดียวกับ Master Song
-          targetSong = {
-            video_id: item.id.videoId,
-            title: item.snippet.title,
-            thumbnail_url: item.snippet.thumbnails.default.url
-          };
-
-          // 🚩 บันทึกลงคลัง Master_songs ก่อน เพื่อให้ Database ยอมให้เพิ่มคิว
-          await supabase.from('master_songs').upsert(targetSong, { onConflict: 'video_id' });
-        }
-      } catch (err) {
-        console.error("YouTube Smart Search Error:", err);
-      }
-    }
-
-    // 4. สั่งการ (Action)
-    if (targetSong) {
-      if (action === "queue") {
-        // สั่งเพิ่มคิว
-        const { data } = await supabase.from('tracks').insert({
-          playlist_id: playlistId,
-          video_id: targetSong.video_id
-        }).select();
-
-        if (data) {
-          speakResponse(`เพิ่มเพลง ${targetSong.title} ลงคิวเรียบร้อยครับ`);
-          fetchAllData(); // อัปเดตรายการคิวด้านข้าง
-        }
-      } else if (action === "play") {
-        // สั่งเล่นทันที
-        // 1. เพิ่มเข้าคิวแบบเงียบๆ ก่อน
-        await supabase.from('tracks').insert({ playlist_id: playlistId, video_id: targetSong.video_id });
-        // 2. สั่ง Player เริ่มเล่น
-        startApp(targetSong.video_id, true);
-        speakResponse(`จัดไปครับ ร้องเพลง ${targetSong.title} เลย`);
-        fetchAllData();
-      }
-
-      const handlePlaySong = async (song: any) => {
-        // 1. สั่งเล่นในหน้าจอตัวเอง (โค้ดเดิมของพี่)
-        setPlayingVideoId(song.video_id);
-
-        // 2. ⚡ แทรกคำสั่งส่งสัญญาณ (เพิ่มเข้าไปตรงนี้ครับพี่)
-        await syncCurrentPlaying(song.video_id, song.title);
-      };
-
-      // เคลียร์ UI การค้นหา (เลียนแบบปุ่ม Esc)
-      setResults([]);
-      setQuery('');
-    } else {
-      speakResponse(`หาเพลง ${songName} ไม่เจอจริงๆ ครับ ลองเปลี่ยนชื่อเพลงดูนะ`);
-    }
-  };
-
-  // วางฟังก์ชันนี้ไว้ก่อนบรรทัด return (...)
+  // Ref เก็บตัวดักเสียงปัจจุบัน (กันไมค์ชนกัน/ค้างเวลากดซ้ำบนมือถือ)
+  const recognitionRef = useRef<any>(null);
   const updateTrackSettings = async (id: string, updates: any, videoId?: string) => {
     console.log("🔥 เริ่มบันทึกข้อมูล:", { id, updates, videoId });
     if (!id) return;
@@ -1043,14 +935,177 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
     }
   };
 
-  const startSmartVoiceSearch = () => {
+
+  const createThaiRecognition = () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext && window.location.hostname !== 'localhost') {
+      alert("การสั่งงานด้วยเสียงบนมือถือต้องเปิดผ่าน HTTPS (เช่น https://niivaa.com) ครับ");
+      return null;
+    }
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
+    if (!SpeechRecognition) {
+      alert("เบราว์เซอร์นี้ไม่รองรับการสั่งงานด้วยเสียง (แนะนำเปิดผ่าน Chrome หรือ Safari โดยตรงครับ)");
+      return null;
+    }
+    try {
+      recognitionRef.current?.abort();
+    } catch {
+      // ignore
+    }
     const recognition = new SpeechRecognition();
     recognition.lang = 'th-TH';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognitionRef.current = recognition;
+    return recognition;
+  };
+
+  // 🎤 ไมค์ 1 (สีแดง): พูดชื่อเพลงเพื่อค้นหาและเปิดรายการเลือก
+  const startSpeechRecognition = () => {
+    const recognition = createThaiRecognition();
+    if (!recognition) return;
+
+    recognition.onstart = () => setIsListening(true);
+    recognition.onresult = (event: any) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      setIsListening(false);
+      if (transcript) handleSearch(transcript);
+    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
+    recognition.start();
+  };
+
+  // 🎤 ประมวลผลคำสั่งเสียงอัจฉริยะ (ใช้ร่วมกันทั้งไมค์สีส้มและสีเขียว)
+  const processSmartCommand = async (transcript: string) => {
+    const command = transcript.trim().toLowerCase();
+    if (!command) return;
+
+    let action: "search" | "queue" | "play" = "search";
+    let songName = command;
+
+    const queueWords = /(ขอเพลง|เอาเพลง|จองเพลง|ต่อคิว|คิว)/;
+    const playWords = /(ร้องเลย|เปิดเลย|จัดมา|เล่นเลย|เล่นเดี๋ยวนี้)/;
+
+    if (queueWords.test(command)) {
+      action = "queue";
+      songName = command.replace(queueWords, "").trim();
+    } else if (playWords.test(command)) {
+      action = "play";
+      songName = command.replace(playWords, "").trim();
+    }
+
+    if (!songName) {
+      speakResponse("กรุณาระบุชื่อเพลงด้วยครับ");
+      return;
+    }
+
+    // ถ้าพูดชื่อเพลงเฉยๆ โดยไม่ระบุคำสั่ง ให้เปิดรายการค้นหาตามปกติ
+    if (action === "search") {
+      await handleSearch(songName);
+      return;
+    }
+
+    setQuery(songName);
+
+    // 1. ค้นหาในคลัง (Stock) ก่อน โดยคัดกรองตามโหมดร้อง/ฟัง
+    let targetSong = allMasterSongs.find((s) => {
+      const titleLower = (s.title || '').toLowerCase();
+      return titleLower.includes(songName) && isValidMode(s.title);
+    });
+
+    // 2. ถ้าในคลังไม่มี ให้ค้นหาจาก YouTube ทันที
+    if (!targetSong) {
+      speakResponse(`กำลังค้นหา ${songName} จากยูทูปให้ครับ`);
+
+      const searchSuffix = isKaraokeMode ? " คาราโอเกะ" : "";
+
+      try {
+        const res = await fetch(
+          `/api/youtube?type=search&q=${encodeURIComponent(songName + searchSuffix)}&maxResults=1`
+        );
+        const data = await res.json();
+
+        if (data.items && data.items.length > 0) {
+          const item = data.items[0];
+          targetSong = {
+            video_id: item.id.videoId,
+            title: item.snippet.title,
+            thumbnail_url: item.snippet.thumbnails.default.url
+          };
+          await supabase.from('master_songs').upsert(targetSong, { onConflict: 'video_id' });
+        }
+      } catch (err) {
+        console.error("YouTube Smart Search Error:", err);
+      }
+    }
+
+    // 3. สั่งการเข้าคิว หรือ เล่นทันที
+    if (targetSong) {
+      const nextOrderIndex = tracks.length;
+
+      if (action === "queue") {
+        const { data } = await supabase
+          .from('tracks')
+          .insert({
+            playlist_id: playlistId,
+            video_id: targetSong.video_id,
+            order_index: nextOrderIndex,
+          })
+          .select();
+
+        if (data) {
+          speakResponse(`เพิ่มเพลง ${targetSong.title} ลงคิวเรียบร้อยครับ`);
+          fetchAllData();
+        }
+      } else if (action === "play") {
+        await supabase.from('tracks').insert({
+          playlist_id: playlistId,
+          video_id: targetSong.video_id,
+          order_index: nextOrderIndex,
+        });
+        startApp(targetSong.video_id, true);
+        await updateCurrentPlayingRoom(targetSong.video_id, targetSong.title);
+        speakResponse(`จัดไปครับ เล่นเพลง ${targetSong.title} เลย`);
+        fetchAllData();
+      }
+
+      setResults([]);
+      setSelectedResults([]);
+      setQuery('');
+    } else {
+      speakResponse(`หาเพลง ${songName} ไม่เจอครับ ลองเปลี่ยนชื่อเพลงดูนะ`);
+    }
+  };
+
+  // 🎤 ไมค์ 2 (สีส้ม): พูดสั่งเข้าคิว ("ขอเพลง...") หรือสั่งเล่น ("...เล่นเลย")
+  const startSmartVoiceSearch = () => {
+    const recognition = createThaiRecognition();
+    if (!recognition) return;
+
     recognition.onstart = () => setIsSmartListening(true);
-    recognition.onresult = (event: any) => processSmartCommand(event.results[0][0].transcript);
+    recognition.onresult = (event: any) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      setIsSmartListening(false);
+      if (transcript) processSmartCommand(transcript);
+    };
+    recognition.onerror = () => setIsSmartListening(false);
     recognition.onend = () => setIsSmartListening(false);
+    recognition.start();
+  };
+
+  // 🎤 ไมค์ 3 (สีเขียว): พูดชื่อเพลงแล้วเล่นทันที (ไม่ใช้ async เพื่อให้ iOS Safari อนุญาตไมค์ทันที)
+  const startInstantVoiceSearch = () => {
+    const recognition = createThaiRecognition();
+    if (!recognition) return;
+
+    recognition.onstart = () => setIsInstantListening(true);
+    recognition.onresult = (event: any) => {
+      const voiceText = event.results?.[0]?.[0]?.transcript?.trim();
+      setIsInstantListening(false);
+      if (voiceText) processSmartCommand(`${voiceText} เล่นเลย`);
+    };
+    recognition.onerror = () => setIsInstantListening(false);
+    recognition.onend = () => setIsInstantListening(false);
     recognition.start();
   };
 
@@ -1108,18 +1163,25 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
             {/* 🌟 แสดงข้อมูลความยาวรวมของคลิป (ช่วยให้ตัดสินใจง่ายขึ้น) */}
             <div className="bg-cyan-950/30 border border-cyan-900/50 p-3 rounded-xl flex items-center justify-between mb-4">
               <div>
-                <label className="text-[10px] text-cyan-400 block uppercase font-bold tracking-widest">ความยาวคลิปรวม (Total)</label>
-                <p className="text-[9px] text-cyan-600/70">ระบบดึงอัตโนมัติ / สามารถแก้ไขเองได้</p>
+                <label className="text-[10px] text-cyan-400 block uppercase font-bold tracking-widest">
+                  ความยาวคลิปรวม (Total)
+                </label>
+                <p className="text-[9px] text-cyan-600/70">
+                  ระบบดึงอัตโนมัติ / สามารถแก้ไขเองได้
+                </p>
               </div>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
-                  defaultValue={vidDuration} // 🌟 3. เปลี่ยนจาก value เป็น defaultValue
+                  min={0}
+                  value={vidDuration || ''}
+                  placeholder="0"
                   onChange={(e) => {
-                    setVidDuration(parseInt(e.target.value) || 0);
+                    const nextVal = Math.max(0, parseInt(e.target.value, 10) || 0);
+                    setVidDuration(nextVal);
                     setCutTail(0);
                   }}
-                  className="w-16 bg-black/60 border border-cyan-800 p-2 rounded-lg text-emerald-400 outline-none focus:border-cyan-500 text-center font-bold"
+                  className="w-20 bg-black/60 border border-cyan-800 p-2 rounded-lg text-emerald-400 outline-none focus:border-cyan-500 text-center font-bold"
                 />
                 <span className="text-[10px] text-cyan-500 font-bold">วินาที</span>
               </div>
@@ -1934,10 +1996,15 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
                   </div>
 
                   {/* 🔍 แถวกลาง: กล่องค้นหา และปุ่มเพิ่มลิงก์สำรอง (จอคอม) */}
-      
-                  <div className="flex items-center gap-3 w-full animate-in fade-in duration-500">
+
+                  {/* 🔍 แถวกลาง: กล่องค้นหา และปุ่มเพิ่มลิงก์สำรอง (จอคอม) */}
+                  <div
+                    id="playlist-search-bar"
+                    className="flex items-center gap-3 w-full animate-in fade-in duration-500"
+                  >
                     {/* ปุ่มเพิ่มลิงก์สำรอง (เฉพาะจอคอม) */}
                     <button
+                      type="button"
                       onClick={() => setIsManualModalOpen(true)}
                       className="hidden lg:flex p-3 bg-white/5 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400 rounded-2xl text-cyan-400 transition-all items-center justify-center gap-2 shrink-0 h-[60px]"
                       title="เพิ่มลิงก์ YouTube สำรอง"
@@ -1948,80 +2015,111 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
                     {/* 🔍 กล่องค้นหา */}
                     <div className="w-full relative group">
-                      <Search className={`absolute left-4 top-1/2 -translate-y-1/2 transition-colors ${isListening || isSmartListening || isInstantListening ? 'text-cyan-400 animate-pulse' : 'text-white/40'}`} size={20} />
+                      <Search
+                        className={`absolute left-4 top-1/2 -translate-y-1/2 transition-colors ${isListening || isSmartListening || isInstantListening ? 'text-cyan-400 animate-pulse' : 'text-white/40'}`}
+                        size={20}
+                      />
                       <input
                         value={query}
                         onChange={(e) => handleSearch(e.target.value)}
                         placeholder="ค้นหาชื่อเพลง หรือ ศิลปิน..."
-                        className="w-full bg-black/40 p-4 pl-12 pr-4 rounded-xl outline-none focus:border-cyan-400/50 border border-cyan-500/40 lg:border-white/10 shadow-[0_0_15px_rgba(34,211,238,0.15)] lg:shadow-inner transition-all font-bold text-sm md:text-lg text-white"
+                        className="w-full bg-black/40 p-4 pl-12 pr-10 rounded-xl outline-none focus:border-cyan-400/50 border border-cyan-500/40 lg:border-white/10 shadow-[0_0_15px_rgba(34,211,238,0.15)] lg:shadow-inner transition-all font-bold text-sm md:text-lg text-white"
                       />
+                      {query && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery('');
+                            setResults([]);
+                            setSelectedResults([]);
+                          }}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+                          title="ล้างคำค้นหา"
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
                     </div>
 
-                    {/* 💻 ปุ่มกลุ่มไมค์ (เฉพาะจอคอม) */}
+                    {/* 💻 ปุ่มกลุ่มไมค์ 3 สี (เฉพาะจอคอม) */}
                     <div className="hidden lg:flex items-center gap-2 shrink-0">
-                      <button onClick={startSpeechRecognition} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening ? 'border-red-500 text-white bg-red-500 animate-bounce shadow-[0_0_15px_#ef4444]' : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50 shadow-[0_0_10px_rgba(239,68,68,0.3)]'}`} style={{ height: '60px', minWidth: '60px' }} title="ค้นหาปกติ">
+                      <button
+                        type="button"
+                        onClick={startSpeechRecognition}
+                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening ? 'border-red-500 text-white bg-red-500 animate-bounce shadow-[0_0_15px_#ef4444]' : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50 shadow-[0_0_10px_rgba(239,68,68,0.3)]'}`}
+                        style={{ height: '60px', minWidth: '60px' }}
+                        title="ไมค์ 1: พูดชื่อเพลงเพื่อค้นหา"
+                      >
                         <Mic size={24} strokeWidth={2.5} />
                       </button>
-                      <button onClick={startSmartVoiceSearch} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening ? 'border-orange-500 text-white bg-orange-500 shadow-[0_0_20px_#f97316] scale-110' : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50 shadow-[0_0_10px_rgba(249,115,22,0.3)]'}`} style={{ height: '60px', minWidth: '60px' }} title="สั่งเข้าคิวหรือเล่นเลย">
+
+                      <button
+                        type="button"
+                        onClick={startSmartVoiceSearch}
+                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening ? 'border-orange-500 text-white bg-orange-500 shadow-[0_0_20px_#f97316] scale-110' : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50 shadow-[0_0_10px_rgba(249,115,22,0.3)]'}`}
+                        style={{ height: '60px', minWidth: '60px' }}
+                        title="ไมค์ 2: พูดสั่งเข้าคิว (ขอเพลง...) หรือเล่นเลย"
+                      >
                         <Mic size={24} strokeWidth={2.5} className={isSmartListening ? 'animate-pulse' : ''} />
                       </button>
-                      <button onClick={async () => {
-                        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-                        if (!SpeechRecognition) { alert("ไม่รองรับการสั่งงานด้วยเสียง"); return; }
-                        const recognition = new SpeechRecognition();
-                        recognition.lang = 'th-TH'; recognition.interimResults = false;
-                        recognition.onstart = () => setIsInstantListening(true);
-                        recognition.onresult = async (event: any) => {
-                          setIsInstantListening(false);
-                          const voiceText = event.results[0][0].transcript.trim();
-                          if (typeof processSmartCommand === 'function') processSmartCommand(voiceText + " เล่นเลย");
-                        };
-                        recognition.onerror = () => setIsInstantListening(false);
-                        recognition.onend = () => setIsInstantListening(false);
-                        recognition.start();
-                      }} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening ? 'border-green-500 text-white bg-green-500 shadow-[0_0_20px_#22c55e] scale-110' : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50 shadow-[0_0_10px_rgba(34,197,94,0.3)]'}`} style={{ height: '60px', minWidth: '60px' }} title="พูดชื่อเพลงแล้วเล่นทันที">
+
+                      <button
+                        type="button"
+                        onClick={startInstantVoiceSearch}
+                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening ? 'border-green-500 text-white bg-green-500 shadow-[0_0_20px_#22c55e] scale-110' : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50 shadow-[0_0_10px_rgba(34,197,94,0.3)]'}`}
+                        style={{ height: '60px', minWidth: '60px' }}
+                        title="ไมค์ 3: พูดชื่อเพลงแล้วเล่นทันที"
+                      >
                         <Mic size={24} strokeWidth={2.5} className={isInstantListening ? 'animate-pulse' : ''} />
                       </button>
                     </div>
                   </div>
 
-                  {/* 📱 แถวล่าง: ปุ่มเครื่องมือสำหรับมือถือ (เลื่อนซ้าย-ขวาได้) */}
+                  {/* 📱 แถวล่าง: ปุ่มเครื่องมือสำหรับมือถือ (ย้ายไมค์ 3 สีมาด้านหน้า กดได้ทันทีไม่ต้องปัด) */}
                   <div className="flex lg:hidden items-center justify-start gap-2 w-full overflow-x-auto pb-2 custom-scrollbar">
-                    {/* ปุ่มเพิ่มลิงก์สำรอง (จอมือถือ) */}
+                    {/* 🎤 กลุ่มไมค์ 3 สี (วางหน้าสุด) */}
                     <button
-                      onClick={() => setIsManualModalOpen(true)}
-                      className="p-3 rounded-xl border-2 border-cyan-500/50 text-cyan-400 bg-cyan-950/40 hover:bg-cyan-900/60 shadow-sm flex items-center justify-center shrink-0 transition-all"
-                      style={{ height: '48px' }}
+                      type="button"
+                      onClick={startSpeechRecognition}
+                      className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening ? 'border-red-500 text-white bg-red-500 animate-bounce shadow-[0_0_15px_#ef4444]' : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50'}`}
+                      style={{ height: '48px', minWidth: '48px' }}
+                      title="ไมค์ 1: พูดชื่อเพลงเพื่อค้นหา"
                     >
-                      <span className="text-[10px] font-black uppercase whitespace-nowrap">➕ เพิ่มลิงก์</span>
-                    </button>
-
-                    <button onClick={togglePiP} className="p-3 rounded-xl border-2 border-fuchsia-500 text-fuchsia-400 bg-fuchsia-950/40 hover:bg-fuchsia-900/60 shadow-[0_0_10px_#d946ef] flex items-center justify-center shrink-0 transition-all" style={{ height: '48px', minWidth: '48px' }}>
-                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="14" x="3" y="8" rx="2" ry="2" /><line x1="15" x2="21" y1="2" y2="8" /><line x1="21" x2="21" y1="2" y2="8" /><line x1="15" x2="15" y1="2" y2="2" /></svg>
+                      <Mic size={20} strokeWidth={2.5} />
                     </button>
 
                     <button
+                      type="button"
+                      onClick={startSmartVoiceSearch}
+                      className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening ? 'border-orange-500 text-white bg-orange-500 shadow-[0_0_20px_#f97316] scale-110' : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50'}`}
+                      style={{ height: '48px', minWidth: '48px' }}
+                      title="ไมค์ 2: สั่งเข้าคิว (ขอเพลง...) หรือเล่นเลย"
+                    >
+                      <Mic size={20} strokeWidth={2.5} className={isSmartListening ? 'animate-pulse' : ''} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={startInstantVoiceSearch}
+                      className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening ? 'border-green-500 text-white bg-green-500 shadow-[0_0_20px_#22c55e] scale-110' : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50'}`}
+                      style={{ height: '48px', minWidth: '48px' }}
+                      title="ไมค์ 3: พูดชื่อเพลงแล้วเล่นทันที"
+                    >
+                      <Mic size={20} strokeWidth={2.5} className={isInstantListening ? 'animate-pulse' : ''} />
+                    </button>
+
+                    {/* สลับโหมดร้อง/ฟัง */}
+                    <button
+                      type="button"
                       onClick={() => {
-                        setIsAutoDJ(!isAutoDJ);
-                        speakResponse(isAutoDJ ? "นีว่าปิดระบบออโต้ดีเจ" : "นีว่าเปิดระบบออโต้ดีเจ เตรียมสนุกต่อเนื่องครับ");
+                        if (isKaraokeMode) {
+                          setKaraokeMode(false);
+                          setListeningMode(true);
+                        } else {
+                          setKaraokeMode(true);
+                          setListeningMode(false);
+                        }
                       }}
-                      className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isAutoDJ ? 'border-amber-500 text-amber-400 bg-amber-950/50 shadow-[0_0_15px_#f59e0b]' : 'border-amber-500/50 text-amber-400/50 bg-amber-950/30'}`} style={{ height: '48px', minWidth: '48px' }}>
-                      <span className="text-[8px] font-black leading-tight text-center">AUTO<br />DJ</span>
-                    </button>
-                    {/* 🌟 ปุ่มเปิด-ปิด เสียง AI */}
-                    <button
-                      onClick={() => setIsDjVoiceOn(!isDjVoiceOn)}
-                      className={`p-2 rounded-xl transition-all shadow-md flex items-center gap-2 ${isDjVoiceOn
-                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-500/30'
-                        : 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
-                        }`}
-                      title={isDjVoiceOn ? "ปิดเสียงพูด AI (เปลี่ยนเป็นข้อความแทน)" : "เปิดเสียงพูด AI"}
-                    >
-                      {isDjVoiceOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
-                    </button>
-
-                    <button
-                      onClick={() => { isKaraokeMode ? (setKaraokeMode(false), setListeningMode(true)) : (setKaraokeMode(true), setListeningMode(false)) }}
                       className={`relative p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isKaraokeMode ? 'border-cyan-400 text-cyan-300 shadow-[0_0_15px_#22d3ee] bg-cyan-950/30' : 'border-blue-500 text-blue-400 shadow-[0_0_15px_#3b82f6] bg-blue-950/30'}`}
                       style={{ height: '48px', minWidth: '48px' }}
                     >
@@ -2029,34 +2127,148 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
                       <RefreshCw size={8} className="absolute top-1 right-1 opacity-60" />
                     </button>
 
-                    <button onClick={startSpeechRecognition} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening ? 'border-red-500 text-white bg-red-500 animate-bounce shadow-[0_0_15px_#ef4444]' : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50'}`} style={{ height: '48px', minWidth: '48px' }}>
-                      <Mic size={20} strokeWidth={2.5} />
+                    {/* ปุ่มเพิ่มลิงก์สำรอง */}
+                    <button
+                      type="button"
+                      onClick={() => setIsManualModalOpen(true)}
+                      className="p-3 rounded-xl border-2 border-cyan-500/50 text-cyan-400 bg-cyan-950/40 hover:bg-cyan-900/60 shadow-sm flex items-center justify-center shrink-0 transition-all"
+                      style={{ height: '48px' }}
+                    >
+                      <span className="text-[10px] font-black uppercase whitespace-nowrap">➕ เพิ่มลิงก์</span>
                     </button>
 
-                    <button onClick={startSmartVoiceSearch} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening ? 'border-orange-500 text-white bg-orange-500 shadow-[0_0_20px_#f97316] scale-110' : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50'}`} style={{ height: '48px', minWidth: '48px' }}>
-                      <Mic size={20} strokeWidth={2.5} className={isSmartListening ? 'animate-pulse' : ''} />
+                    {/* ปุ่ม Auto DJ */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAutoDJ(!isAutoDJ);
+                        speakResponse(isAutoDJ ? "นีว่าปิดระบบออโต้ดีเจ" : "นีว่าเปิดระบบออโต้ดีเจ เตรียมสนุกต่อเนื่องครับ");
+                      }}
+                      className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isAutoDJ ? 'border-amber-500 text-amber-400 bg-amber-950/50 shadow-[0_0_15px_#f59e0b]' : 'border-amber-500/50 text-amber-400/50 bg-amber-950/30'}`}
+                      style={{ height: '48px', minWidth: '48px' }}
+                    >
+                      <span className="text-[8px] font-black leading-tight text-center">AUTO<br />DJ</span>
                     </button>
 
-                    <button onClick={async () => {
-                      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-                      if (!SpeechRecognition) { alert("ไม่รองรับการสั่งงานด้วยเสียง"); return; }
-                      const recognition = new SpeechRecognition();
-                      recognition.lang = 'th-TH'; recognition.interimResults = false;
-                      recognition.onstart = () => setIsInstantListening(true);
-                      recognition.onresult = async (event: any) => {
-                        setIsInstantListening(false);
-                        const voiceText = event.results[0][0].transcript.trim();
-                        if (typeof processSmartCommand === 'function') processSmartCommand(voiceText + " เล่นเลย");
-                      };
-                      recognition.onerror = () => setIsInstantListening(false);
-                      recognition.onend = () => setIsInstantListening(false);
-                      recognition.start();
-                    }} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening ? 'border-green-500 text-white bg-green-500 shadow-[0_0_20px_#22c55e] scale-110' : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50'}`} style={{ height: '48px', minWidth: '48px' }}>
-                      <Mic size={20} strokeWidth={2.5} className={isInstantListening ? 'animate-pulse' : ''} />
+                    {/* ปุ่มเปิด-ปิด เสียง AI */}
+                    <button
+                      type="button"
+                      onClick={() => setIsDjVoiceOn(!isDjVoiceOn)}
+                      className={`p-2 rounded-xl transition-all shadow-md flex items-center justify-center shrink-0 ${isDjVoiceOn
+                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-500/30'
+                        : 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
+                        }`}
+                      style={{ height: '48px', minWidth: '48px' }}
+                      title={isDjVoiceOn ? "ปิดเสียงพูด AI (เปลี่ยนเป็นข้อความแทน)" : "เปิดเสียงพูด AI"}
+                    >
+                      {isDjVoiceOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
+                    </button>
+
+                    {/* ปุ่ม PiP */}
+                    <button
+                      type="button"
+                      onClick={togglePiP}
+                      className="p-3 rounded-xl border-2 border-fuchsia-500 text-fuchsia-400 bg-fuchsia-950/40 hover:bg-fuchsia-900/60 shadow-[0_0_10px_#d946ef] flex items-center justify-center shrink-0 transition-all"
+                      style={{ height: '48px', minWidth: '48px' }}
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="14" x="3" y="8" rx="2" ry="2" /><line x1="15" x2="21" y1="2" y2="8" /><line x1="21" x2="21" y1="2" y2="8" /><line x1="15" x2="15" y1="2" y2="2" /></svg>
                     </button>
                   </div>
 
-                  
+                  {/* 📱 ผลการค้นหา + ปุ่มแทรกคิวแบบฝัง (แสดงเฉพาะมือถือ/แท็บเล็ต < 1024px) */}
+                  <div className="lg:hidden space-y-2.5 w-full">
+                    {selectedResults.length > 0 && (
+                      <div className="flex gap-2 w-full animate-in slide-in-from-top-2 duration-300">
+                        <button
+                          type="button"
+                          onClick={() => handleBulkAction(false)}
+                          className="flex-1 bg-teal-600 hover:bg-teal-500 py-3 rounded-xl font-bold text-[11px] sm:text-xs text-white"
+                        >
+                          แทรกเข้าคิว ({selectedResults.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleBulkAction(true)}
+                          className="flex-1 bg-blue-600 hover:bg-blue-500 py-3 rounded-xl font-bold text-[11px] sm:text-xs text-white"
+                        >
+                          แทรกเล่นทันที
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedResults([])}
+                          className="bg-red-600 hover:bg-red-500 px-4 py-3 rounded-xl text-white shrink-0"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                    )}
+
+                    {results.length > 0 && (
+                      <div className="space-y-1.5 w-full">
+                        <div className="flex items-center justify-between px-1">
+                          <p className="text-[10px] text-amber-300/90">
+                            ✨ แตะเลือกได้หลายรายการพร้อมกัน เพื่อแทรกเข้าคิวในครั้งเดียว
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResults([]);
+                              setSelectedResults([]);
+                            }}
+                            className="text-[10px] text-red-400 font-bold px-2 py-0.5 rounded bg-red-500/10"
+                          >
+                            ปิดผลค้นหา
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[260px] overflow-y-auto custom-scrollbar p-2 bg-black/30 border border-cyan-500/20 rounded-2xl w-full">
+                          {results.map((s) => {
+                            const selectedIdx = selectedResults.findIndex((r) => r.video_id === s.video_id);
+                            const isSelected = selectedIdx !== -1;
+                            return (
+                              <div
+                                key={s.video_id}
+                                onClick={() =>
+                                  isSelected
+                                    ? setSelectedResults(selectedResults.filter((r) => r.video_id !== s.video_id))
+                                    : setSelectedResults([...selectedResults, s])
+                                }
+                                className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer ${isSelected
+                                  ? 'bg-cyan-500/20 border-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.3)]'
+                                  : 'bg-white/5 border-transparent hover:bg-white/10'
+                                  }`}
+                              >
+                                <div className="relative shrink-0">
+                                  <img
+                                    src={s.thumbnail_url}
+                                    className="w-11 h-11 rounded-lg object-cover"
+                                    alt=""
+                                  />
+                                  <span
+                                    className={`absolute -top-1.5 -right-1.5 px-1 rounded text-[8px] font-black shadow-sm ${s.source === 'stock'
+                                      ? 'bg-amber-400 text-black'
+                                      : 'bg-red-600 text-white'
+                                      }`}
+                                  >
+                                    {s.source === 'stock' ? 'STK' : 'YT'}
+                                  </span>
+                                </div>
+                                <div className="flex-1 overflow-hidden text-xs font-bold text-white line-clamp-2 leading-tight">
+                                  {s.title}
+                                </div>
+                                {isSelected && (
+                                  <div className="flex items-center gap-1 shrink-0 bg-cyan-400 text-black font-black text-[10px] px-2 py-0.5 rounded-full">
+                                    <CheckCircle2 size={12} />
+                                    <span>{selectedIdx + 1}</span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -2699,5 +2911,5 @@ const [isQrModalOpen, setIsQrModalOpen] = useState(false);
         />
       </div>
     </main>
-       );
+  );
 }
