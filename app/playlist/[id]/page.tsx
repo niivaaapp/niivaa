@@ -1,5 +1,5 @@
 'use client'
-
+import GuestQrModal from '@/components/smartmedia/GuestQrModal';
 import FloatingSearchModal from '@/components/smartmedia/FloatingSearchModal';
 import ManualDrawer from '@/components/ManualDrawer';
 import Link from 'next/link';
@@ -8,7 +8,7 @@ import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   LayoutGrid,
-  Play, Search, Info, Mic, Trash2, Maximize, Settings, Music, Zap, Plus,
+  Play, Search, Info, Mic, Trash2, Maximize, Settings, Music, Zap, Plus, QrCode,
   CheckCircle2, ToggleLeft, ToggleRight, ListMusic, X, SkipForward,
   Headphones, Mic2, Minimize, ChevronDown, Save, Globe, User, RefreshCw, Volume2, VolumeX
 } from 'lucide-react';
@@ -163,7 +163,70 @@ export default function SmartKaraokePage({ params }: { params: any }) {
 
     return true; // ถ้าผ่านเงื่อนไข (หรือไม่ได้เปิดโหมดไหนเลย) ให้เอาเพลงนี้
   };
+// 💬 คิวข้อความวิ่งจากมือถือแขกร่วมงาน
+  const [guestMarqueeQueue, setGuestMarqueeQueue] = useState<
+    { id: string; sender: string; message: string }[]
+  >([]);
+  const [activeGuestMarquee, setActiveGuestMarquee] = useState<{
+    id: string;
+    sender: string;
+    message: string;
+  } | null>(null);
 
+  // 📡 ดักฟังข้อความใหม่แบบ Realtime จากตาราง guest_marquee_messages
+  useEffect(() => {
+    const targetPlaylistId = playlistId; // 👈 เช็กชื่อตัวแปรในไฟล์: ถ้าใช้ playlistId หรือ params?.id ให้แก้ตรงจุดนี้จุดเดียว
+    if (!targetPlaylistId) return;
+
+    const channel = supabase
+      .channel(`guest-marquee-${targetPlaylistId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'guest_marquee_messages',
+          filter: `playlist_id=eq.${targetPlaylistId}`,
+        },
+        (payload) => {
+          const row = payload.new as Record<string, any>;
+          const msgText = String(row.message || row.content || row.text || '').trim();
+          if (!msgText) return;
+
+          const senderName = String(
+            row.sender_name || row.guest_name || row.sender || ''
+          ).trim();
+
+          setGuestMarqueeQueue((prev) => [
+            ...prev,
+            {
+              id: String(row.id || Date.now()),
+              sender: senderName,
+              message: msgText,
+            },
+          ]);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [playlistId]); // 👈 ถ้าเปลี่ยนด้านบนเป็น playlistId อย่าลืมแก้ใน [ ] ตรงนี้ด้วย
+
+  // ⏱️ รันคิวแสดงข้อความแขกทีละข้อความ (ข้อความละ 45 วินาที แล้วกลับสู่ข้อความเดิมอัตโนมัติ)
+  useEffect(() => {
+    if (activeGuestMarquee || guestMarqueeQueue.length === 0) return;
+    const [nextMsg, ...rest] = guestMarqueeQueue;
+    setActiveGuestMarquee(nextMsg);
+    setGuestMarqueeQueue(rest);
+  }, [activeGuestMarquee, guestMarqueeQueue]);
+
+  useEffect(() => {
+    if (!activeGuestMarquee) return;
+    const timer = setTimeout(() => setActiveGuestMarquee(null), 45000);
+    return () => clearTimeout(timer);
+  }, [activeGuestMarquee]);
   // 🌟 รีเซ็ตแค่ตัวล็อค (ให้เพลงใหม่พร้อมจับเวลา 10 วิสุดท้ายได้) 
   // แต่ไม่ตัดข้อความวิ่งทิ้ง ปล่อยให้มันเล่นคร่อมเพลงใหม่ไปจนจบ 1 รอบ
   useEffect(() => {
@@ -207,6 +270,7 @@ export default function SmartKaraokePage({ params }: { params: any }) {
       fetchVideoDuration();
     }
   }, [editingTrack]);
+
   // state คุม Modal การค้นหา manual 
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [manualUrl, setManualUrl] = useState('');
@@ -432,6 +496,53 @@ export default function SmartKaraokePage({ params }: { params: any }) {
 
     return () => { supabase.removeChannel(syncChannel); };
   }, [playlistId]);
+  // ดักฟังข้อความวิ่งจากมือถือแขกแบบ Realtime (เข้าคิวทยอยโชว์ทีละข้อความ 20 วินาที ไม่ทับกัน)
+  useEffect(() => {
+    if (!playlistId) return;
+
+    const showNextGuestMessage = () => {
+      if (guestMsgQueueRef.current.length === 0) {
+        isShowingGuestMsgRef.current = false;
+        setActiveGuestMsg(null);
+        return;
+      }
+
+      isShowingGuestMsgRef.current = true;
+      const nextMsg = guestMsgQueueRef.current.shift()!;
+      setActiveGuestMsg(nextMsg);
+
+      if (guestMsgTimerRef.current) clearTimeout(guestMsgTimerRef.current);
+      guestMsgTimerRef.current = setTimeout(() => {
+        showNextGuestMessage();
+      }, 20000);
+    };
+
+    const guestMsgChannel = supabase
+      .channel(`guest_marquee_${playlistId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'guest_marquee_messages',
+          filter: `playlist_id=eq.${playlistId}`,
+        },
+        (payload) => {
+          const item = payload.new as { id: string; sender_name: string; message: string };
+          if (!item?.message) return;
+          guestMsgQueueRef.current.push(item);
+          if (!isShowingGuestMsgRef.current) {
+            showNextGuestMessage();
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      if (guestMsgTimerRef.current) clearTimeout(guestMsgTimerRef.current);
+      supabase.removeChannel(guestMsgChannel);
+    };
+  }, [playlistId]);
 
   // 🌟 1. ดักจับการเปลี่ยนอัลบั้ม (ทั้งจาก Dropdown และตอนเข้าเว็บ) เพื่อสลับโหมดร้อง/ฟัง อัตโนมัติ
   useEffect(() => {
@@ -508,7 +619,7 @@ export default function SmartKaraokePage({ params }: { params: any }) {
       }, 5000);
     }
   };
-  // 🌟 ฟังก์ชันตัวช่วย: อัปเดตเพลงแยกตามห้องแบบไม่ต้องพึ่งกฎ UNIQUE
+
   // 🌟 ฟังก์ชันตัวช่วย: เวอร์ชันติดเรดาร์ตรวจสอบข้อผิดพลาด
   const updateCurrentPlayingRoom = async (v_id: string, v_title: string) => {
     console.log("=== 🔍 เริ่มกระบวนการส่งสัญญาณเปลี่ยนเพลง ===");
@@ -983,8 +1094,8 @@ export default function SmartKaraokePage({ params }: { params: any }) {
     let action: "search" | "queue" | "play" = "search";
     let songName = command;
 
-    const queueWords = /(ขอเพลง|เอาเพลง|จองเพลง|ต่อคิว|คิว)/;
-    const playWords = /(ร้องเลย|เปิดเลย|จัดมา|เล่นเลย|เล่นเดี๋ยวนี้)/;
+    const queueWords = /(ขอเพลง|เอาเพลง|จองเพลง|เพลง|เข้าคิว|ต่อคิว|คิว)/;
+    const playWords = /(ร้องเลย|เปิดเลย|จัดมา|เล่นเลย|เล่นเดี๋ยวนี้|เปิดโลด|ย่าว|จ้วด)/;
 
     if (queueWords.test(command)) {
       action = "queue";
@@ -1588,16 +1699,33 @@ export default function SmartKaraokePage({ params }: { params: any }) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [query, tracks, currentVideoId, playNextSong]);
+
   // =======================================================
   // 👇👇👇 วางโค้ด "จุดที่ 2" ตรงนี้เลยครับ! 👇👇👇
   // =======================================================
   let displayMarqueeText = announcement;
   let isMarqueeAmber = false;
+  let isMarqueeGuest = false;
 
-  if (isQueueMarquee) {
+  if (activeGuestMsg) {
+    // 💬 อันดับ 1: ข้อความจากมือถือแขกร่วมงาน (แทรกขึ้นจอก่อนเสมอ)
+    const guestRow = activeGuestMsg as any;
+    const rawSender = String(
+      guestRow.sender_name || guestRow.guest_name || guestRow.sender || ''
+    ).trim();
+    const senderLabel = rawSender
+      ? `คุณ${rawSender.replace(/^คุณ/, '')}`
+      : 'แขกร่วมงาน';
+    const msgContent = String(
+      guestRow.message || guestRow.content || guestRow.text || ''
+    ).trim();
+
+    displayMarqueeText = `💬 ข้อความจาก ${senderLabel} : "${msgContent}" 🎉`;
+    isMarqueeGuest = true;
+  } else if (isQueueMarquee) {
+    // 🎵 อันดับ 2: แสดง 3 คิวเพลงถัดไป
     const currentIndex = tracks.findIndex(t => t.video_id === currentVideoId);
 
-    // ตรวจสอบว่ามีเพลงที่กำลังเล่นอยู่ และไม่ใช่เพลงสุดท้ายใช่หรือไม่
     if (currentIndex !== -1 && currentIndex < tracks.length - 1) {
       const nextTracks = tracks.slice(currentIndex + 1, currentIndex + 4);
 
@@ -1607,9 +1735,8 @@ export default function SmartKaraokePage({ params }: { params: any }) {
       }).join('   >   ');
 
       displayMarqueeText = `✨ 3 คิวถัดไป ✨   ${queueString}`;
-      isMarqueeAmber = true; // เปิดใช้สีเหลืองอำพัน
+      isMarqueeAmber = true;
     } else {
-      // ถ้าบังเอิญทำงาน แต่ไม่มีคิวเพลงเหลือแล้ว ให้โชว์ข้อความนี้แทน
       displayMarqueeText = `✨ ขณะนี้เป็นคิวสุดท้ายแล้วครับ ✨   ${announcement}`;
       isMarqueeAmber = true;
     }
@@ -1831,20 +1958,19 @@ export default function SmartKaraokePage({ params }: { params: any }) {
 
         {/* 1. MARQUEE SECTION - ควบคุมโดย Announce & Loop */}
         {/* แถบข้อความวิ่ง (Marquee) */}
-        {showAnnouncement && displayMarqueeText && (
-          <div className={`absolute left-0 right-0 z-[10002] transition-all duration-700 ${isFullscreen ? 'top-4 bg-black/40 backdrop-blur-sm py-2' : 'top-0 bg-black/20 py-1'}`}>
+        {(showAnnouncement || activeGuestMsg) && displayMarqueeText && (
+          <div className={`absolute left-0 right-0 z-[10002] transition-all duration-700 ${isFullscreen ? 'top-4 bg-black/50 backdrop-blur-sm py-2' : 'top-0 bg-black/30 py-1'}`}>
             <div className="overflow-hidden flex items-center">
-              {/* 🌟 เพิ่ม style แทรกลงไป เพื่อบอกเบราว์เซอร์ว่า: ถ้าเป็นคิวเพลง (isMarqueeAmber) ให้ใช้เวลาวิ่ง 40 วินาที ความเร็วจะได้นุ่มนวลเท่าข้อความปกติ */}
               <div
-                className={`whitespace-nowrap flex gap-10 ${isLooping ? 'animate-marquee' : 'animate-marquee-once'}`}
-                style={{ animationDuration: isMarqueeAmber ? '50s' : '15s' }}
+                key={activeGuestMsg ? `guest-${activeGuestMsg.id}` : isMarqueeAmber ? 'queue-marquee' : 'normal-marquee'}
+                className={`whitespace-nowrap flex gap-10 ${isLooping && !isMarqueeGuest ? 'animate-marquee' : 'animate-marquee-once'}`}
+                style={{ animationDuration: isMarqueeGuest ? '18s' : isMarqueeAmber ? '50s' : '15s' }}
               >
-                {/* 🌟 เปลี่ยนคลาสจาก text-amber-400 เป็น text-yellow-100 (สีเหลืองนวลเกือบขาว) */}
-                <span className={`${isMarqueeAmber ? 'text-yellow-100' : 'text-cyan-400'} font-bold uppercase tracking-widest flex items-center gap-4 text-lg`}>
+                <span className={`${isMarqueeGuest ? 'text-emerald-300' : isMarqueeAmber ? 'text-yellow-100' : 'text-cyan-400'} font-bold uppercase tracking-widest flex items-center gap-4 text-lg`}>
                   <Music size={20} /> {displayMarqueeText}
                 </span>
 
-                {isLooping && (
+                {isLooping && !isMarqueeGuest && (
                   <span className={`${isMarqueeAmber ? 'text-yellow-100' : 'text-cyan-400'} font-bold uppercase tracking-widest flex items-center gap-4 text-lg`}>
                     <Music size={20} /> {displayMarqueeText}
                   </span>
@@ -1927,38 +2053,48 @@ export default function SmartKaraokePage({ params }: { params: any }) {
 
             {/* [SEARCH & MODE SECTION] */}
             {!isFullscreen && (
-              <div className="bg-[#001a33]/40 p-4 md:p-6 rounded-[2rem] border border-white/5 shadow-2xl shrink-0">
-                <div className="flex flex-col gap-4">
-                  {/* 🎛️ แถวบนสุด (เฉพาะจอคอม): ปุ่ม AutoDJ และปุ่มหน้าต่างลอย */}
-                  <div className="hidden lg:flex gap-4 items-center mb-2">
-                    {/* 🤖 ปุ่ม Auto DJ (จอคอม) */}
-                    <button
-                      onClick={() => {
-                        setIsAutoDJ(!isAutoDJ);
-                        speakResponse(isAutoDJ ? "ปิดระบบออโต้ดีเจ" : "เปิดระบบออโต้ดีเจ เตรียมสนุกต่อเนื่องครับ");
-                      }}
-                      className={`w-[52px] h-[52px] flex flex-col items-center justify-center rounded-xl border-2 transition-all duration-300 shrink-0 ${isAutoDJ
-                        ? 'border-amber-500 text-amber-400 shadow-[0_0_15px_#f59e0b] scale-105'
-                        : 'border-white/10 text-white/20'
-                        }`}
-                    >
-                      <Zap size={22} className="mb-0.5" />
-                      <span className="text-[7.5px] font-black uppercase leading-none">Auto DJ</span>
-                    </button>
-                    {/* 🌟 ปุ่มเปิด-ปิด เสียง AI */}
-                    <button
-                      onClick={() => setIsDjVoiceOn(!isDjVoiceOn)}
-                      className={`p-2 rounded-xl transition-all shadow-md flex items-center gap-2 ${isDjVoiceOn
-                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-500/30'
-                        : 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
-                        }`}
-                      title={isDjVoiceOn ? "ปิดเสียงพูด AI (เปลี่ยนเป็นข้อความแทน)" : "เปิดเสียงพูด AI"}
-                    >
-                      {isDjVoiceOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
-                    </button>
-                    <div className="flex gap-3 shrink-0">
+              <div className="bg-[#001a33]/40 p-4 md:p-5 lg:px-3 lg:py-2.5 rounded-[2rem] lg:rounded-2xl border border-white/5 shadow-2xl shrink-0">
+                <div className="flex flex-col gap-3 lg:gap-2">
+                  {/* 🔍 แถวหลัก: จอคอมรวมทุกปุ่ม + กล่องค้นหาใน 1 แถวเดียว | มือถือแสดงกล่องค้นหาเต็มความกว้าง */}
+                  <div
+                    id="playlist-search-bar"
+                    className="flex items-center gap-2 w-full animate-in fade-in duration-500"
+                  >
+                    {/* 🎛️ กลุ่มปุ่มโหมด 4 ปุ่ม (เฉพาะจอคอม: ย่อขนาด 40px เท่ากล่องค้นหา) */}
+                    <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+                      {/* 🤖 ปุ่ม Auto DJ */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAutoDJ(!isAutoDJ);
+                          speakResponse(isAutoDJ ? "ปิดระบบออโต้ดีเจ" : "เปิดระบบออโต้ดีเจ เตรียมสนุกต่อเนื่องครับ");
+                        }}
+                        className={`w-[44px] h-10 flex flex-col items-center justify-center rounded-xl border-2 transition-all duration-300 shrink-0 ${isAutoDJ
+                          ? 'border-amber-500 text-amber-400 shadow-[0_0_12px_#f59e0b]'
+                          : 'border-white/10 text-white/25 hover:border-white/25 hover:text-white/50'
+                          }`}
+                        title={isAutoDJ ? "ปิดระบบ Auto DJ" : "เปิดระบบ Auto DJ"}
+                      >
+                        <Zap size={16} className="mb-0.5" />
+                        <span className="text-[6.5px] font-black uppercase leading-none tracking-tighter">Auto DJ</span>
+                      </button>
+
+                      {/* 🌟 ปุ่มเปิด-ปิด เสียง AI */}
+                      <button
+                        type="button"
+                        onClick={() => setIsDjVoiceOn(!isDjVoiceOn)}
+                        className={`w-10 h-10 rounded-xl transition-all shadow-md flex items-center justify-center shrink-0 ${isDjVoiceOn
+                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-500/30'
+                          : 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
+                          }`}
+                        title={isDjVoiceOn ? "ปิดเสียงพูด AI (เปลี่ยนเป็นข้อความแทน)" : "เปิดเสียงพูด AI"}
+                      >
+                        {isDjVoiceOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
+                      </button>
+
                       {/* 🎛️ ปุ่ม Toggle สลับโหมด */}
                       <button
+                        type="button"
                         onClick={() => {
                           if (isKaraokeMode) {
                             setKaraokeMode(false);
@@ -1968,62 +2104,72 @@ export default function SmartKaraokePage({ params }: { params: any }) {
                             setListeningMode(false);
                           }
                         }}
-                        className={`w-[52px] h-[52px] flex items-center justify-center rounded-xl border-2 transition-all duration-300 shrink-0 ${isKaraokeMode
-                          ? 'border-purple-500 text-purple-400 shadow-[0_0_15px_#a855f7] scale-105'
-                          : 'border-blue-500 text-blue-400 shadow-[0_0_15px_#3b82f6] scale-105'
+                        className={`w-10 h-10 flex items-center justify-center rounded-xl border-2 transition-all duration-300 shrink-0 ${isKaraokeMode
+                          ? 'border-purple-500 text-purple-400 shadow-[0_0_12px_#a855f7]'
+                          : 'border-blue-500 text-blue-400 shadow-[0_0_12px_#3b82f6]'
                           }`}
                         title={isKaraokeMode ? "โหมดคาราโอเกะ (สีม่วง) - คลิกเพื่อสลับเป็นฟังเพลง" : "โหมดฟังเพลง (สีฟ้า) - คลิกเพื่อสลับเป็นร้องเพลง"}
                       >
                         {isKaraokeMode ? (
-                          <Mic2 size={26} strokeWidth={2.5} />
+                          <Mic2 size={19} strokeWidth={2.5} />
                         ) : (
-                          <Headphones size={26} strokeWidth={2.5} />
+                          <Headphones size={19} strokeWidth={2.5} />
                         )}
                       </button>
+
                       {/* 📺 ปุ่มหน้าต่างลอย PiP */}
                       <button
                         type="button"
                         onClick={togglePiP}
-                        className="w-[52px] h-[52px] flex items-center justify-center rounded-xl border-2 border-fuchsia-500 text-fuchsia-400 bg-fuchsia-950/40 shadow-[0_0_15px_#d946ef] hover:bg-fuchsia-900/60 hover:border-fuchsia-400 transition-all duration-300 shrink-0"
+                        className="w-10 h-10 flex items-center justify-center rounded-xl border-2 border-fuchsia-500 text-fuchsia-400 bg-fuchsia-950/40 shadow-[0_0_12px_#d946ef] hover:bg-fuchsia-900/60 hover:border-fuchsia-400 transition-all duration-300 shrink-0"
                         title="เปิดโหมดหน้าต่างลอย (Picture-in-Picture)"
                       >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="drop-shadow-[0_0_8px_#d946ef]">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="drop-shadow-[0_0_6px_#d946ef]">
                           <path d="M8 4.5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V14" />
                           <rect width="10" height="7" x="12" y="3.5" rx="1" fill="currentColor" className="opacity-30" />
                         </svg>
                       </button>
+                      {/* ปุ่มเปิด QR Code (จอคอม - วางต่อจากปุ่ม PiP) */}
+                      <button
+                        type="button"
+                        onClick={() => setIsQrModalOpen(true)}
+                        className="h-[52px] px-3 flex items-center justify-center gap-1.5 rounded-xl border-2 border-emerald-400/80 text-emerald-300 bg-emerald-950/30 hover:bg-emerald-900/50 shadow-[0_0_12px_rgba(52,211,153,0.28)] transition-all shrink-0"
+                        title="เปิด QR Code ให้มือถือสแกนขอเพลงและส่งข้อความขึ้นจอ"
+                      >
+                        <QrCode size={22} />
+                        <span className="text-[10px] font-black uppercase leading-tight text-left">
+                          QR<br />ขอเพลง
+                        </span>
+                      </button>
                     </div>
-                  </div>
 
-                  {/* 🔍 แถวกลาง: กล่องค้นหา และปุ่มเพิ่มลิงก์สำรอง (จอคอม) */}
+                    {/* เส้นคั่นบางๆ เฉพาะจอคอม */}
+                    <div className="hidden lg:block w-px h-6 bg-white/10 shrink-0" />
 
-                  {/* 🔍 แถวกลาง: กล่องค้นหา และปุ่มเพิ่มลิงก์สำรอง (จอคอม) */}
-                  <div
-                    id="playlist-search-bar"
-                    className="flex items-center gap-3 w-full animate-in fade-in duration-500"
-                  >
-                    {/* ปุ่มเพิ่มลิงก์สำรอง (เฉพาะจอคอม) */}
+                    {/* ปุ่มเพิ่มลิงก์สำรอง (เฉพาะจอคอม: จอ lg ย่อข้อความ, จอ xl แสดงเต็ม) */}
                     <button
                       type="button"
                       onClick={() => setIsManualModalOpen(true)}
-                      className="hidden lg:flex p-3 bg-white/5 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400 rounded-2xl text-cyan-400 transition-all items-center justify-center gap-2 shrink-0 h-[60px]"
+                      className="hidden lg:flex h-10 px-2.5 xl:px-3 bg-white/5 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400 rounded-xl text-cyan-400 transition-all items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
                       title="เพิ่มลิงก์ YouTube สำรอง"
                     >
-                      <span className="text-xs font-bold uppercase tracking-wider">➕ เพิ่มลิงก์สำรอง</span>
-                      <span className="text-sm">🔗</span>
+                      <span className="text-[11px] font-bold uppercase tracking-wide">
+                        <span className="xl:hidden">➕ ลิงก์</span>
+                        <span className="hidden xl:inline">➕ เพิ่มลิงก์สำรอง</span>
+                      </span>
+                      <span className="text-xs">🔗</span>
                     </button>
 
-                    {/* 🔍 กล่องค้นหา */}
-                    <div className="w-full relative group">
+                    {/* 🔍 กล่องค้นหา (ยืดเต็มพื้นที่ว่างที่เหลือบนจอคอม) */}
+                    <div className="flex-1 min-w-0 lg:min-w-[180px] relative group">
                       <Search
-                        className={`absolute left-4 top-1/2 -translate-y-1/2 transition-colors ${isListening || isSmartListening || isInstantListening ? 'text-cyan-400 animate-pulse' : 'text-white/40'}`}
-                        size={20}
+                        className={`w-5 h-5 lg:w-4 lg:h-4 absolute left-4 lg:left-3 top-1/2 -translate-y-1/2 transition-colors ${isListening || isSmartListening || isInstantListening ? 'text-cyan-400 animate-pulse' : 'text-white/40'}`}
                       />
                       <input
                         value={query}
                         onChange={(e) => handleSearch(e.target.value)}
                         placeholder="ค้นหาชื่อเพลง หรือ ศิลปิน..."
-                        className="w-full bg-black/40 p-4 pl-12 pr-10 rounded-xl outline-none focus:border-cyan-400/50 border border-cyan-500/40 lg:border-white/10 shadow-[0_0_15px_rgba(34,211,238,0.15)] lg:shadow-inner transition-all font-bold text-sm md:text-lg text-white"
+                        className="w-full bg-black/40 p-4 pl-12 pr-10 lg:h-10 lg:py-0 lg:pl-9 lg:pr-8 rounded-xl outline-none focus:border-cyan-400/50 border border-cyan-500/40 lg:border-white/10 shadow-[0_0_15px_rgba(34,211,238,0.15)] lg:shadow-inner transition-all font-bold text-sm md:text-base lg:text-sm text-white placeholder:font-normal placeholder:text-white/40"
                       />
                       {query && (
                         <button
@@ -2033,44 +2179,41 @@ export default function SmartKaraokePage({ params }: { params: any }) {
                             setResults([]);
                             setSelectedResults([]);
                           }}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+                          className="absolute right-3 lg:right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
                           title="ล้างคำค้นหา"
                         >
-                          <X size={16} />
+                          <X size={15} />
                         </button>
                       )}
                     </div>
 
-                    {/* 💻 ปุ่มกลุ่มไมค์ 3 สี (เฉพาะจอคอม) */}
-                    <div className="hidden lg:flex items-center gap-2 shrink-0">
+                    {/* 💻 ปุ่มกลุ่มไมค์ 3 สี (เฉพาะจอคอม: ย่อเป็น 40x40px สมดุลกับฝั่งซ้าย) */}
+                    <div className="hidden lg:flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={startSpeechRecognition}
-                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening ? 'border-red-500 text-white bg-red-500 animate-bounce shadow-[0_0_15px_#ef4444]' : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50 shadow-[0_0_10px_rgba(239,68,68,0.3)]'}`}
-                        style={{ height: '60px', minWidth: '60px' }}
+                        className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening ? 'border-red-500 text-white bg-red-500 animate-bounce shadow-[0_0_12px_#ef4444]' : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50 shadow-[0_0_8px_rgba(239,68,68,0.3)]'}`}
                         title="ไมค์ 1: พูดชื่อเพลงเพื่อค้นหา"
                       >
-                        <Mic size={24} strokeWidth={2.5} />
+                        <Mic size={18} strokeWidth={2.5} />
                       </button>
 
                       <button
                         type="button"
                         onClick={startSmartVoiceSearch}
-                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening ? 'border-orange-500 text-white bg-orange-500 shadow-[0_0_20px_#f97316] scale-110' : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50 shadow-[0_0_10px_rgba(249,115,22,0.3)]'}`}
-                        style={{ height: '60px', minWidth: '60px' }}
+                        className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening ? 'border-orange-500 text-white bg-orange-500 shadow-[0_0_15px_#f97316] scale-105' : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50 shadow-[0_0_8px_rgba(249,115,22,0.3)]'}`}
                         title="ไมค์ 2: พูดสั่งเข้าคิว (ขอเพลง...) หรือเล่นเลย"
                       >
-                        <Mic size={24} strokeWidth={2.5} className={isSmartListening ? 'animate-pulse' : ''} />
+                        <Mic size={18} strokeWidth={2.5} className={isSmartListening ? 'animate-pulse' : ''} />
                       </button>
 
                       <button
                         type="button"
                         onClick={startInstantVoiceSearch}
-                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening ? 'border-green-500 text-white bg-green-500 shadow-[0_0_20px_#22c55e] scale-110' : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50 shadow-[0_0_10px_rgba(34,197,94,0.3)]'}`}
-                        style={{ height: '60px', minWidth: '60px' }}
+                        className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening ? 'border-green-500 text-white bg-green-500 shadow-[0_0_15px_#22c55e] scale-105' : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50 shadow-[0_0_8px_rgba(34,197,94,0.3)]'}`}
                         title="ไมค์ 3: พูดชื่อเพลงแล้วเล่นทันที"
                       >
-                        <Mic size={24} strokeWidth={2.5} className={isInstantListening ? 'animate-pulse' : ''} />
+                        <Mic size={18} strokeWidth={2.5} className={isInstantListening ? 'animate-pulse' : ''} />
                       </button>
                     </div>
                   </div>
@@ -2887,7 +3030,12 @@ export default function SmartKaraokePage({ params }: { params: any }) {
           isOpen={isManualOpen}
           onClose={() => setIsManualOpen(false)}
         />
-
+        <GuestQrModal
+          isOpen={isQrModalOpen}
+          onClose={() => setIsQrModalOpen(false)}
+          playlistId={playlistId}
+          playlistName={playlistInfo?.name}
+        />
         {/* กล่องผลการค้นหาแบบลอยตัว ลากย้ายและปรับขนาดได้ */}
         <FloatingSearchModal
           query={query}
