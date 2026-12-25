@@ -168,7 +168,7 @@ export default function SmartKaraokePage({ params }: { params: any }) {
     setSearchDisplayMode(mode);
     localStorage.setItem('niivaa_search_display_mode', mode);
   };
-const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }[] = [
+  const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }[] = [
     { id: 'right-overlay', label: 'คิวขวา', title: 'โหมด 1: แสดงทับคอลัมน์คิวฝั่งขวา' },
     { id: 'bottom-strip', label: 'แถบล่าง', title: 'โหมด 2: แถบแนวนอนใต้ช่องค้นหา' },
     { id: 'below-search', label: 'ใต้ค้นหา', title: 'โหมด 3: รายการ 2 แถวใต้ช่องค้นหา' },
@@ -308,14 +308,15 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
     setPromoLoopCount(0);
   }, []);
 
-  const isValidMode = (title: string) => {
-    if (!title) return false;
-    const lowerTitle = title.toLowerCase();
-    const isK = lowerTitle.includes('karaoke') || lowerTitle.includes('คาราโอเกะ');
-    if (isKaraokeMode && !isK) return false;
-    if (isListeningMode && isK) return false;
-    return true;
-  };
+const isValidMode = (title: string) => {
+  if (!title) return false;
+  const normalized = title.toLowerCase().replace(/smart\s*karaoke/g, '');
+  const isK = /\bkaraoke\b/.test(normalized) || normalized.includes('คาราโอเกะ');
+
+  if (isKaraokeMode && !isK) return false;
+  if (isListeningMode && isK) return false;
+  return true;
+};
 
   useEffect(() => {
     marqueeTriggerRef.current = false;
@@ -1369,9 +1370,9 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
       const oEmbedData = oEmbedRes.ok
         ? await oEmbedRes.json()
         : {
-            title: `YouTube Video (${videoId})`,
-            thumbnail_url: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
-          };
+          title: `YouTube Video (${videoId})`,
+          thumbnail_url: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+        };
 
       await supabase.from('master_songs').upsert(
         {
@@ -1501,11 +1502,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
         {/* 1. MARQUEE SECTION */}
         {(showAnnouncement || activeGuestMsg) && displayMarqueeText && (
           <div
-            className={`z-[10002] transition-all duration-500 ${
-              isFullscreen
+            className={`z-[10002] transition-all duration-500 ${isFullscreen
                 ? 'fixed left-0 right-0 top-4 bg-black/50 backdrop-blur-sm py-2'
                 : 'relative shrink-0 bg-black/40 border-b border-white/5 py-1'
-            }`}
+              }`}
           >
             <div className="overflow-hidden flex items-center">
               <div
@@ -1513,33 +1513,30 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                   activeGuestMsg
                     ? `guest-${activeGuestMsg.id}`
                     : isMarqueeAmber
-                    ? 'queue-marquee'
-                    : 'normal-marquee'
+                      ? 'queue-marquee'
+                      : 'normal-marquee'
                 }
-                className={`whitespace-nowrap flex gap-10 ${
-                  isLooping && !isMarqueeGuest ? 'animate-marquee' : 'animate-marquee-once'
-                }`}
+                className={`whitespace-nowrap flex gap-10 ${isLooping && !isMarqueeGuest ? 'animate-marquee' : 'animate-marquee-once'
+                  }`}
                 style={{
                   animationDuration: isMarqueeGuest ? '18s' : isMarqueeAmber ? '50s' : '15s',
                 }}
               >
                 <span
-                  className={`${
-                    isMarqueeGuest
+                  className={`${isMarqueeGuest
                       ? 'text-emerald-300'
                       : isMarqueeAmber
-                      ? 'text-yellow-100'
-                      : 'text-cyan-400'
-                  } font-bold uppercase tracking-widest flex items-center gap-4 text-base lg:text-lg`}
+                        ? 'text-yellow-100'
+                        : 'text-cyan-400'
+                    } font-bold uppercase tracking-widest flex items-center gap-4 text-base lg:text-lg`}
                 >
                   <Music size={18} /> {displayMarqueeText}
                 </span>
 
                 {isLooping && !isMarqueeGuest && (
                   <span
-                    className={`${
-                      isMarqueeAmber ? 'text-yellow-100' : 'text-cyan-400'
-                    } font-bold uppercase tracking-widest flex items-center gap-4 text-base lg:text-lg`}
+                    className={`${isMarqueeAmber ? 'text-yellow-100' : 'text-cyan-400'
+                      } font-bold uppercase tracking-widest flex items-center gap-4 text-base lg:text-lg`}
                   >
                     <Music size={18} /> {displayMarqueeText}
                   </span>
@@ -1553,19 +1550,17 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row w-full overflow-x-hidden lg:overflow-hidden">
           {/* --- [LEFT SIDE: VIDEO & SEARCH] --- */}
           <section
-            className={`flex flex-col gap-2.5 transition-all duration-200 ${
-              isFullscreen
+            className={`flex flex-col gap-2.5 transition-all duration-200 ${isFullscreen
                 ? 'flex-1 h-screen w-full fixed inset-0 z-[9999] bg-black'
                 : 'w-full lg:flex-1 min-w-0 p-2 lg:p-3 lg:pr-1.5 lg:h-full lg:overflow-hidden'
-            }`}
+              }`}
           >
             {/* VIDEO CONTAINER (บนจอคอมยืดเต็มอัตโนมัติ และย่อหลบเมื่อเปิดผลค้นหาด้านล่าง) */}
             <div
-              className={`relative bg-black overflow-hidden transition-all duration-300 ${
-                isFullscreen
+              className={`relative bg-black overflow-hidden transition-all duration-300 ${isFullscreen
                   ? 'h-screen w-screen'
                   : 'h-[35vh] sm:h-[44vh] lg:h-auto lg:flex-1 lg:min-h-[220px] rounded-2xl lg:rounded-[1.75rem] border-2 border-[var(--user-border)] shadow-[var(--user-glow)] w-full'
-              }`}
+                }`}
             >
               <div
                 id="main-player"
@@ -1614,9 +1609,8 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                 </span>
                               )}
                               <span
-                                className={`text-xs font-bold ${
-                                  idx === 0 ? 'text-white' : 'text-white/50'
-                                }`}
+                                className={`text-xs font-bold ${idx === 0 ? 'text-white' : 'text-white/50'
+                                  }`}
                               >
                                 {t.master_songs?.title}
                               </span>
@@ -1661,11 +1655,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                   : 'เปิดระบบออโต้ดีเจ เตรียมสนุกต่อเนื่องครับ'
                               );
                             }}
-                            className={`w-[42px] h-10 flex flex-col items-center justify-center rounded-xl border-2 transition-all shrink-0 ${
-                              isAutoDJ
+                            className={`w-[42px] h-10 flex flex-col items-center justify-center rounded-xl border-2 transition-all shrink-0 ${isAutoDJ
                                 ? 'border-amber-500 text-amber-400 shadow-[0_0_12px_#f59e0b]'
                                 : 'border-white/10 text-white/30 hover:border-white/25 hover:text-white/60'
-                            }`}
+                              }`}
                             title={isAutoDJ ? 'ปิดระบบ Auto DJ' : 'เปิดระบบ Auto DJ'}
                           >
                             <Zap size={15} className="mb-0.5" />
@@ -1677,11 +1670,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                           <button
                             type="button"
                             onClick={() => setIsDjVoiceOn(!isDjVoiceOn)}
-                            className={`w-10 h-10 rounded-xl transition-all flex items-center justify-center shrink-0 ${
-                              isDjVoiceOn
+                            className={`w-10 h-10 rounded-xl transition-all flex items-center justify-center shrink-0 ${isDjVoiceOn
                                 ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-500/30'
                                 : 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
-                            }`}
+                              }`}
                             title={isDjVoiceOn ? 'ปิดเสียงพูด AI' : 'เปิดเสียงพูด AI'}
                           >
                             {isDjVoiceOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
@@ -1698,11 +1690,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                 setListeningMode(false);
                               }
                             }}
-                            className={`w-10 h-10 flex items-center justify-center rounded-xl border-2 transition-all shrink-0 ${
-                              isKaraokeMode
+                            className={`w-10 h-10 flex items-center justify-center rounded-xl border-2 transition-all shrink-0 ${isKaraokeMode
                                 ? 'border-purple-500 text-purple-400 shadow-[0_0_12px_#a855f7]'
                                 : 'border-blue-500 text-blue-400 shadow-[0_0_12px_#3b82f6]'
-                            }`}
+                              }`}
                             title={
                               isKaraokeMode
                                 ? 'โหมดคาราโอเกะ - คลิกสลับเป็นฟังเพลง'
@@ -1793,21 +1784,19 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                     {/* กล่องพิมพ์ค้นหา */}
                     <div className="flex-1 min-w-0 relative">
                       <Search
-                        className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 transition-colors ${
-                          isListening || isSmartListening || isInstantListening
+                        className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 transition-colors ${isListening || isSmartListening || isInstantListening
                             ? 'text-cyan-400 animate-pulse'
                             : 'text-white/40'
-                        }`}
+                          }`}
                       />
                       <input
                         value={query}
                         onChange={(e) => handleSearch(e.target.value)}
                         placeholder="ค้นหาชื่อเพลง หรือ ศิลปิน..."
-                        className={`w-full bg-black/45 rounded-xl outline-none focus:border-cyan-400/60 border border-cyan-500/35 text-white placeholder:text-white/40 font-bold transition-all ${
-                          isMobileOrTablet
+                        className={`w-full bg-black/45 rounded-xl outline-none focus:border-cyan-400/60 border border-cyan-500/35 text-white placeholder:text-white/40 font-bold transition-all ${isMobileOrTablet
                             ? 'py-3.5 pl-10 pr-10 text-sm'
                             : 'h-10 py-0 pl-9 pr-8 text-sm'
-                        }`}
+                          }`}
                       />
                       {query && (
                         <button
@@ -1831,11 +1820,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                         <button
                           type="button"
                           onClick={startSpeechRecognition}
-                          className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${
-                            isListening
+                          className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isListening
                               ? 'border-red-500 text-white bg-red-500 animate-bounce'
                               : 'border-red-500/70 text-red-400 bg-red-950/20 hover:bg-red-900/50'
-                          }`}
+                            }`}
                           title="ไมค์ 1: พูดชื่อเพลงเพื่อค้นหา"
                         >
                           <Mic size={17} strokeWidth={2.5} />
@@ -1843,11 +1831,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                         <button
                           type="button"
                           onClick={startSmartVoiceSearch}
-                          className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${
-                            isSmartListening
+                          className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isSmartListening
                               ? 'border-orange-500 text-white bg-orange-500 scale-105'
                               : 'border-orange-500/70 text-orange-400 bg-orange-950/20 hover:bg-orange-900/50'
-                          }`}
+                            }`}
                           title="ไมค์ 2: พูดสั่งเข้าคิว (ขอเพลง...) หรือเล่นเลย"
                         >
                           <Mic size={17} strokeWidth={2.5} />
@@ -1855,11 +1842,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                         <button
                           type="button"
                           onClick={startInstantVoiceSearch}
-                          className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${
-                            isInstantListening
+                          className={`w-10 h-10 rounded-xl border-2 transition-all flex items-center justify-center shrink-0 ${isInstantListening
                               ? 'border-green-500 text-white bg-green-500 scale-105'
                               : 'border-green-500/70 text-green-400 bg-green-950/20 hover:bg-green-900/50'
-                          }`}
+                            }`}
                           title="ไมค์ 3: พูดชื่อเพลงแล้วเล่นทันที"
                         >
                           <Mic size={17} strokeWidth={2.5} />
@@ -1874,11 +1860,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                       <button
                         type="button"
                         onClick={startSpeechRecognition}
-                        className={`h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${
-                          isListening
+                        className={`h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${isListening
                             ? 'border-red-500 text-white bg-red-500 animate-bounce'
                             : 'border-red-500/70 text-red-400 bg-red-950/20'
-                        }`}
+                          }`}
                         title="ไมค์ 1: พูดชื่อเพลงเพื่อค้นหา"
                       >
                         <Mic size={19} strokeWidth={2.5} />
@@ -1886,11 +1871,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                       <button
                         type="button"
                         onClick={startSmartVoiceSearch}
-                        className={`h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${
-                          isSmartListening
+                        className={`h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${isSmartListening
                             ? 'border-orange-500 text-white bg-orange-500'
                             : 'border-orange-500/70 text-orange-400 bg-orange-950/20'
-                        }`}
+                          }`}
                         title="ไมค์ 2: สั่งเข้าคิว หรือเล่นเลย"
                       >
                         <Mic size={19} strokeWidth={2.5} />
@@ -1898,11 +1882,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                       <button
                         type="button"
                         onClick={startInstantVoiceSearch}
-                        className={`h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${
-                          isInstantListening
+                        className={`h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${isInstantListening
                             ? 'border-green-500 text-white bg-green-500'
                             : 'border-green-500/70 text-green-400 bg-green-950/20'
-                        }`}
+                          }`}
                         title="ไมค์ 3: พูดชื่อเพลงแล้วเล่นทันที"
                       >
                         <Mic size={19} strokeWidth={2.5} />
@@ -1919,11 +1902,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                             setListeningMode(false);
                           }
                         }}
-                        className={`relative h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${
-                          isKaraokeMode
+                        className={`relative h-11 min-w-[44px] px-3 rounded-xl border-2 flex items-center justify-center shrink-0 ${isKaraokeMode
                             ? 'border-cyan-400 text-cyan-300 bg-cyan-950/30'
                             : 'border-blue-500 text-blue-400 bg-blue-950/30'
-                        }`}
+                          }`}
                       >
                         {isKaraokeMode ? <Mic2 size={19} /> : <Headphones size={19} />}
                         <RefreshCw size={8} className="absolute top-1 right-1 opacity-60" />
@@ -1956,11 +1938,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                               : 'นีว่าเปิดระบบออโต้ดีเจ เตรียมสนุกต่อเนื่องครับ'
                           );
                         }}
-                        className={`h-11 min-w-[46px] px-2 rounded-xl border-2 flex items-center justify-center shrink-0 ${
-                          isAutoDJ
+                        className={`h-11 min-w-[46px] px-2 rounded-xl border-2 flex items-center justify-center shrink-0 ${isAutoDJ
                             ? 'border-amber-500 text-amber-400 bg-amber-950/50'
                             : 'border-amber-500/40 text-amber-400/50 bg-amber-950/20'
-                        }`}
+                          }`}
                       >
                         <span className="text-[8px] font-black leading-tight text-center">
                           AUTO
@@ -1972,11 +1953,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                       <button
                         type="button"
                         onClick={() => setIsDjVoiceOn(!isDjVoiceOn)}
-                        className={`h-11 min-w-[44px] px-2 rounded-xl flex items-center justify-center shrink-0 ${
-                          isDjVoiceOn
+                        className={`h-11 min-w-[44px] px-2 rounded-xl flex items-center justify-center shrink-0 ${isDjVoiceOn
                             ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50'
                             : 'bg-red-500/10 text-red-400 border border-red-500/30'
-                        }`}
+                          }`}
                       >
                         {isDjVoiceOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
                       </button>
@@ -2059,11 +2039,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                 <div
                                   key={s.video_id}
                                   onClick={() => handleToggleSelectResult(s)}
-                                  className={`flex items-center gap-2.5 p-2 rounded-xl border transition-all cursor-pointer ${
-                                    isSelected
+                                  className={`flex items-center gap-2.5 p-2 rounded-xl border transition-all cursor-pointer ${isSelected
                                       ? 'bg-cyan-500/20 border-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.25)]'
                                       : 'bg-white/5 border-transparent hover:bg-white/10'
-                                  }`}
+                                    }`}
                                 >
                                   <div className="relative shrink-0">
                                     <img
@@ -2072,11 +2051,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                       alt=""
                                     />
                                     <span
-                                      className={`absolute -top-1.5 -right-1.5 px-1 rounded text-[8px] font-black ${
-                                        s.source === 'stock'
+                                      className={`absolute -top-1.5 -right-1.5 px-1 rounded text-[8px] font-black ${s.source === 'stock'
                                           ? 'bg-amber-400 text-black'
                                           : 'bg-red-600 text-white'
-                                      }`}
+                                        }`}
                                     >
                                       {s.source === 'stock' ? 'STK' : 'YT'}
                                     </span>
@@ -2148,11 +2126,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                             <div
                               key={s.video_id}
                               onClick={() => handleToggleSelectResult(s)}
-                              className={`w-[220px] shrink-0 flex items-center gap-2 p-2 rounded-xl border cursor-pointer transition-all ${
-                                isSelected
+                              className={`w-[220px] shrink-0 flex items-center gap-2 p-2 rounded-xl border cursor-pointer transition-all ${isSelected
                                   ? 'bg-cyan-500/25 border-cyan-400'
                                   : 'bg-black/45 border-white/10 hover:border-cyan-400/50'
-                              }`}
+                                }`}
                             >
                               <div className="relative shrink-0">
                                 <img
@@ -2161,11 +2138,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                   alt=""
                                 />
                                 <span
-                                  className={`absolute -top-1 -right-1 px-1 rounded text-[8px] font-black ${
-                                    s.source === 'stock'
+                                  className={`absolute -top-1 -right-1 px-1 rounded text-[8px] font-black ${s.source === 'stock'
                                       ? 'bg-amber-400 text-black'
                                       : 'bg-red-600 text-white'
-                                  }`}
+                                    }`}
                                 >
                                   {s.source === 'stock' ? 'STK' : 'YT'}
                                 </span>
@@ -2198,14 +2174,12 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
               }}
               onDoubleClick={() => handleChangeAsideWidth(35)}
               title="คลิกลากซ้าย-ขวา เพื่อปรับสัดส่วนหน้าจอวิดีโอกับคิวเพลง (ดับเบิลคลิกเพื่อรีเซ็ตเป็น 35%)"
-              className={`hidden lg:flex items-center justify-center w-2 shrink-0 cursor-col-resize select-none group transition-colors ${
-                isResizingAside ? 'bg-cyan-400/45' : 'bg-white/5 hover:bg-cyan-400/30'
-              }`}
+              className={`hidden lg:flex items-center justify-center w-2 shrink-0 cursor-col-resize select-none group transition-colors ${isResizingAside ? 'bg-cyan-400/45' : 'bg-white/5 hover:bg-cyan-400/30'
+                }`}
             >
               <div
-                className={`w-0.5 h-16 rounded-full transition-colors ${
-                  isResizingAside ? 'bg-cyan-200' : 'bg-cyan-400/40 group-hover:bg-cyan-300'
-                }`}
+                className={`w-0.5 h-16 rounded-full transition-colors ${isResizingAside ? 'bg-cyan-200' : 'bg-cyan-400/40 group-hover:bg-cyan-300'
+                  }`}
               />
             </div>
           )}
@@ -2235,9 +2209,8 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                   backgroundColor: topSectionTheme.swatchHeader,
                   borderColor: topSectionTheme.swatchBorder,
                 }}
-                className={`px-3 py-2.5 border-b shrink-0 flex items-center justify-between gap-2 ${
-                  isCompact ? 'hidden' : 'flex'
-                }`}
+                className={`px-3 py-2.5 border-b shrink-0 flex items-center justify-between gap-2 ${isCompact ? 'hidden' : 'flex'
+                  }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   {playlistInfo?.logo_url ? (
@@ -2425,16 +2398,15 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                             style={
                               !isSelected
                                 ? {
-                                    backgroundColor: activeQueueTheme.swatchCard,
-                                    borderColor: activeQueueTheme.swatchBorder,
-                                  }
+                                  backgroundColor: activeQueueTheme.swatchCard,
+                                  borderColor: activeQueueTheme.swatchBorder,
+                                }
                                 : undefined
                             }
-                            className={`flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-all ${
-                              isSelected
+                            className={`flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-all ${isSelected
                                 ? activeQueueTheme.cardActive
                                 : activeQueueTheme.cardHover
-                            }`}
+                              }`}
                           >
                             <div className="relative shrink-0">
                               <img
@@ -2443,11 +2415,10 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                                 alt=""
                               />
                               <span
-                                className={`absolute -top-1.5 -right-1.5 px-1 rounded text-[8px] font-black ${
-                                  s.source === 'stock'
+                                className={`absolute -top-1.5 -right-1.5 px-1 rounded text-[8px] font-black ${s.source === 'stock'
                                     ? 'bg-amber-400 text-black'
                                     : 'bg-red-600 text-white'
-                                }`}
+                                  }`}
                               >
                                 {s.source === 'stock' ? 'STK' : 'YT'}
                               </span>
@@ -2478,221 +2449,215 @@ const SEARCH_MODE_CYCLE: { id: SearchDisplayMode; label: string; title: string }
                   }}
                   className="relative z-10 flex-1 overflow-y-auto custom-scrollbar pl-2 pr-0.5 pt-2 pb-20 space-y-1.5 transition-colors duration-300"
                 >
-                  {tracks
-                    .filter((t) => isValidMode(t.master_songs?.title || t.title || ''))
-                    .map((track, i) => {
-                      const isPlaying = track.video_id === currentVideoId;
-                      return (
-                        <div
-                          key={track.id}
-                          draggable
-                          style={
-                            !isPlaying
-                              ? {
-                                  backgroundColor: activeQueueTheme.swatchCard,
-                                  borderColor: activeQueueTheme.swatchBorder,
-                                }
-                              : undefined
-                          }
-                          onDoubleClick={async () => {
+                  {tracks.map((track, i) => {
+                    const isPlaying = track.video_id === currentVideoId;
+                    const displayTitle =
+                      track.master_songs?.title || track.title || `YouTube (${track.video_id})`;
+                    return (
+                      <div
+                        key={track.id}
+                        draggable
+                        style={
+                          !isPlaying
+                            ? {
+                              backgroundColor: activeQueueTheme.swatchCard,
+                              borderColor: activeQueueTheme.swatchBorder,
+                            }
+                            : undefined
+                        }
+                        onDoubleClick={async () => {
+                          startApp(track.video_id, true);
+                          await updateCurrentPlayingRoom(
+                            track.video_id,
+                            track.master_songs?.title
+                          );
+                        }}
+                        onClick={async (e) => {
+                          const currentTime = new Date().getTime();
+                          const targetElement = e.currentTarget;
+                          const lastTap = Number(targetElement.getAttribute('data-last-tap') || 0);
+                          const tapLength = currentTime - lastTap;
+
+                          if (tapLength > 0 && tapLength < 500) {
                             startApp(track.video_id, true);
                             await updateCurrentPlayingRoom(
                               track.video_id,
                               track.master_songs?.title
                             );
-                          }}
-                          onClick={async (e) => {
-                            const currentTime = new Date().getTime();
-                            const targetElement = e.currentTarget;
-                            const lastTap = Number(targetElement.getAttribute('data-last-tap') || 0);
-                            const tapLength = currentTime - lastTap;
-
-                            if (tapLength > 0 && tapLength < 500) {
-                              startApp(track.video_id, true);
-                              await updateCurrentPlayingRoom(
-                                track.video_id,
-                                track.master_songs?.title
-                              );
-                              targetElement.setAttribute('data-last-tap', '0');
-                            } else {
-                              targetElement.setAttribute('data-last-tap', currentTime.toString());
-                            }
-                          }}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('trackId', track.id);
-                            e.dataTransfer.setData('draggedIndex', i.toString());
-                          }}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            handleReorder(parseInt(e.dataTransfer.getData('draggedIndex')), i);
-                          }}
-                          className={`flex items-center gap-2 p-2 rounded-2xl border transition-all duration-200 cursor-pointer min-w-0 ${
-                            isPlaying
-                              ? isLightQueue
-                                ? 'bg-emerald-200 border-emerald-600 shadow-md sticky top-0 z-20 scale-[1.01]'
-                                : 'bg-green-900/70 border-green-400 shadow-[0_0_20px_rgba(74,222,128,0.6)] sticky top-0 z-20 scale-[1.01]'
-                              : `${activeQueueTheme.cardHover}`
+                            targetElement.setAttribute('data-last-tap', '0');
+                          } else {
+                            targetElement.setAttribute('data-last-tap', currentTime.toString());
+                          }
+                        }}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('trackId', track.id);
+                          e.dataTransfer.setData('draggedIndex', i.toString());
+                        }}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          handleReorder(parseInt(e.dataTransfer.getData('draggedIndex')), i);
+                        }}
+                        className={`flex items-center gap-2 p-2 rounded-2xl border transition-all duration-200 cursor-pointer min-w-0 ${isPlaying
+                            ? isLightQueue
+                              ? 'bg-emerald-200 border-emerald-600 shadow-md sticky top-0 z-20 scale-[1.01]'
+                              : 'bg-green-900/70 border-green-400 shadow-[0_0_20px_rgba(74,222,128,0.6)] sticky top-0 z-20 scale-[1.01]'
+                            : `${activeQueueTheme.cardHover}`
                           }`}
-                        >
-                          {/* เลขคิว */}
-                          <div className="shrink-0 flex items-center justify-center">
-                            {isPlaying ? (
-                              <div className="w-7 text-center font-black text-[11px]">▶️</div>
-                            ) : (
-                              <input
-                                type="number"
-                                min="1"
-                                max={tracks.length}
-                                defaultValue={i + 1}
-                                key={`queue-input-${track.id}-${i}`}
-                                title="พิมพ์เลขใหม่แล้วกด Enter เพื่อย้ายคิว"
-                                style={{ color: effectiveQueueTextColor }}
-                                className={`w-7 sm:w-8 border text-center font-black text-[10px] sm:text-[11px] rounded-md outline-none transition-all py-1 custom-number-input ${activeQueueTheme.badge}`}
-                                onClick={(e) => e.stopPropagation()}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur();
-                                }}
-                                onBlur={(e) => {
-                                  const newVal = parseInt(e.target.value, 10);
-                                  if (!Number.isNaN(newVal) && newVal !== i + 1) {
-                                    const newIndex = Math.min(
-                                      tracks.length - 1,
-                                      Math.max(0, newVal - 1)
-                                    );
-                                    handleReorder(i, newIndex);
-                                  } else {
-                                    e.target.value = (i + 1).toString();
-                                  }
-                                }}
-                              />
+                      >
+                        {/* เลขคิว */}
+                        <div className="shrink-0 flex items-center justify-center">
+                          {isPlaying ? (
+                            <div className="w-7 text-center font-black text-[11px]">▶️</div>
+                          ) : (
+                            <input
+                              type="number"
+                              min="1"
+                              max={tracks.length}
+                              defaultValue={i + 1}
+                              key={`queue-input-${track.id}-${i}`}
+                              title="พิมพ์เลขใหม่แล้วกด Enter เพื่อย้ายคิว"
+                              style={{ color: effectiveQueueTextColor }}
+                              className={`w-7 sm:w-8 border text-center font-black text-[10px] sm:text-[11px] rounded-md outline-none transition-all py-1 custom-number-input ${activeQueueTheme.badge}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') e.currentTarget.blur();
+                              }}
+                              onBlur={(e) => {
+                                const newVal = parseInt(e.target.value, 10);
+                                if (!Number.isNaN(newVal) && newVal !== i + 1) {
+                                  const newIndex = Math.min(
+                                    tracks.length - 1,
+                                    Math.max(0, newVal - 1)
+                                  );
+                                  handleReorder(i, newIndex);
+                                } else {
+                                  e.target.value = (i + 1).toString();
+                                }
+                              }}
+                            />
+                          )}
+                        </div>
+
+                        {/* รูปหน้าปก */}
+                        <img
+                          src={track.master_songs?.thumbnail_url}
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-cover shrink-0 pointer-events-none"
+                          alt=""
+                        />
+
+                        {/* ชื่อเพลง + ป้ายประกอบ */}
+                        <div className="flex-1 min-w-0 overflow-hidden pointer-events-none">
+                          <p
+                            style={{
+                              color:
+                                isPlaying && !isLightQueue
+                                  ? '#FFFFFF'
+                                  : effectiveQueueTextColor,
+                            }}
+                            className="text-[11px] sm:text-xs font-bold truncate"
+                          >
+                            {track.master_songs?.title}
+                          </p>
+
+                          <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                            {track.alias_name && (
+                              <span
+                                className={`text-[8px] px-1.5 py-0.2 rounded uppercase font-black truncate max-w-[80px] ${isLightQueue
+                                    ? 'bg-teal-700/15 text-teal-950'
+                                    : 'bg-cyan-500/25 text-cyan-300'
+                                  }`}
+                              >
+                                {track.alias_name}
+                              </span>
+                            )}
+                            {track.singer_name && (
+                              <span
+                                className={`text-[8px] border px-1.5 py-0.5 rounded font-bold truncate max-w-[100px] ${isLightQueue
+                                    ? 'bg-amber-900/10 text-amber-950 border-amber-700/35'
+                                    : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                  }`}
+                              >
+                                🎤 {track.singer_name}
+                              </span>
+                            )}
+                            {track.category && (
+                              <span
+                                className={`text-[8px] px-1 py-0.5 rounded uppercase font-black ${isLightQueue
+                                    ? 'bg-black/10 text-slate-900'
+                                    : 'bg-white/10 text-slate-300'
+                                  }`}
+                              >
+                                {track.category}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* SME Status + ปุ่มตั้งค่า + ปุ่มลบ */}
+                        <div className="flex items-center gap-0.5 shrink-0 ml-auto">
+                          <div className="flex items-center gap-0.5 pointer-events-none">
+                            {track.start_time > 0 && (
+                              <span className="bg-green-600 text-[7px] px-1 rounded text-white font-black">
+                                S
+                              </span>
+                            )}
+                            {track.skip_start > 0 && (
+                              <span className="bg-yellow-500 text-black text-[7px] px-1 rounded font-black">
+                                M
+                              </span>
+                            )}
+                            {track.end_time > 0 && (
+                              <span className="bg-red-600 text-[7px] px-1 rounded text-white font-black">
+                                E
+                              </span>
+                            )}
+                            {Number(track.repeat_count) > 1 && (
+                              <span className="bg-amber-600 text-[7px] px-1 rounded text-white font-black">
+                                x{track.repeat_count}
+                              </span>
                             )}
                           </div>
 
-                          {/* รูปหน้าปก */}
-                          <img
-                            src={track.master_songs?.thumbnail_url}
-                            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-cover shrink-0 pointer-events-none"
-                            alt=""
-                          />
-
-                          {/* ชื่อเพลง + ป้ายประกอบ */}
-                          <div className="flex-1 min-w-0 overflow-hidden pointer-events-none">
-                            <p
-                              style={{
-                                color:
-                                  isPlaying && !isLightQueue
-                                    ? '#FFFFFF'
-                                    : effectiveQueueTextColor,
-                              }}
-                              className="text-[11px] sm:text-xs font-bold truncate"
-                            >
-                              {track.master_songs?.title}
-                            </p>
-
-                            <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                              {track.alias_name && (
-                                <span
-                                  className={`text-[8px] px-1.5 py-0.2 rounded uppercase font-black truncate max-w-[80px] ${
-                                    isLightQueue
-                                      ? 'bg-teal-700/15 text-teal-950'
-                                      : 'bg-cyan-500/25 text-cyan-300'
-                                  }`}
-                                >
-                                  {track.alias_name}
-                                </span>
-                              )}
-                              {track.singer_name && (
-                                <span
-                                  className={`text-[8px] border px-1.5 py-0.5 rounded font-bold truncate max-w-[100px] ${
-                                    isLightQueue
-                                      ? 'bg-amber-900/10 text-amber-950 border-amber-700/35'
-                                      : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                                  }`}
-                                >
-                                  🎤 {track.singer_name}
-                                </span>
-                              )}
-                              {track.category && (
-                                <span
-                                  className={`text-[8px] px-1 py-0.5 rounded uppercase font-black ${
-                                    isLightQueue
-                                      ? 'bg-black/10 text-slate-900'
-                                      : 'bg-white/10 text-slate-300'
-                                  }`}
-                                >
-                                  {track.category}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* SME Status + ปุ่มตั้งค่า + ปุ่มลบ */}
-                          <div className="flex items-center gap-0.5 shrink-0 ml-auto">
-                            <div className="flex items-center gap-0.5 pointer-events-none">
-                              {track.start_time > 0 && (
-                                <span className="bg-green-600 text-[7px] px-1 rounded text-white font-black">
-                                  S
-                                </span>
-                              )}
-                              {track.skip_start > 0 && (
-                                <span className="bg-yellow-500 text-black text-[7px] px-1 rounded font-black">
-                                  M
-                                </span>
-                              )}
-                              {track.end_time > 0 && (
-                                <span className="bg-red-600 text-[7px] px-1 rounded text-white font-black">
-                                  E
-                                </span>
-                              )}
-                              {Number(track.repeat_count) > 1 && (
-                                <span className="bg-amber-600 text-[7px] px-1 rounded text-white font-black">
-                                  x{track.repeat_count}
-                                </span>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEditingTrack(track);
-                              }}
-                              className={`p-1 rounded-md transition-colors shrink-0 ${
-                                isLightQueue
-                                  ? 'text-slate-700 hover:text-black hover:bg-black/10'
-                                  : 'text-white/60 hover:text-cyan-300 hover:bg-white/10'
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingTrack(track);
+                            }}
+                            className={`p-1 rounded-md transition-colors shrink-0 ${isLightQueue
+                                ? 'text-slate-700 hover:text-black hover:bg-black/10'
+                                : 'text-white/60 hover:text-cyan-300 hover:bg-white/10'
                               }`}
-                              title="ตั้งค่า SME, จำนวนรอบ และชื่อเวอร์ชัน"
-                            >
-                              <Settings size={14} />
-                            </button>
+                            title="ตั้งค่า SME, จำนวนรอบ และชื่อเวอร์ชัน"
+                          >
+                            <Settings size={14} />
+                          </button>
 
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (
-                                  window.confirm(
-                                    `ต้องการลบ "${track.master_songs?.title || 'เพลงนี้'}" ออกจากคิวใช่หรือไม่?`
-                                  )
-                                ) {
-                                  handleRemoveTrack(track.id);
-                                }
-                              }}
-                              className={`p-1 rounded-md transition-colors shrink-0 ${
-                                isLightQueue
-                                  ? 'text-red-700 hover:text-red-900 hover:bg-red-500/15'
-                                  : 'text-red-400/75 hover:text-red-300 hover:bg-red-500/15'
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (
+                                window.confirm(
+                                  `ต้องการลบ "${track.master_songs?.title || 'เพลงนี้'}" ออกจากคิวใช่หรือไม่?`
+                                )
+                              ) {
+                                handleRemoveTrack(track.id);
+                              }
+                            }}
+                            className={`p-1 rounded-md transition-colors shrink-0 ${isLightQueue
+                                ? 'text-red-700 hover:text-red-900 hover:bg-red-500/15'
+                                : 'text-red-400/75 hover:text-red-300 hover:bg-red-500/15'
                               }`}
-                              title="ลบเพลงนี้ออกจากคิว"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+                            title="ลบเพลงนี้ออกจากคิว"
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
-                      );
-                    })}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </aside>
