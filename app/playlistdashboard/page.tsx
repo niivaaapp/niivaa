@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
@@ -18,23 +18,24 @@ import {
     Eye,
     HelpCircle,
     Sparkles,
-    CheckCircle2
+    CheckCircle2,
+    Library
 } from 'lucide-react';
 
-// ฟังก์ชันแมปไอคอนตามชื่อหมวดหมู่เพื่อความสวยงามล้ำสมัย
+// ฟังก์ชันแมปไอคอนตามชื่อหมวดหมู่
 const getCategoryIcon = (catName: string) => {
     if (catName.includes("ภาษา")) return Languages;
     if (catName.includes("คณิต") || catName.includes("วิทย์") || catName.includes("ฟิสิกส์") || catName.includes("เคมี") || catName.includes("ชีว")) return BookOpen;
     if (catName.includes("สุขภาพ") || catName.includes("สวดมนต์")) return Heart;
-    return Wrench; // ค่าเริ่มต้น เช่น งานช่าง ฟังเพลง คาราโอเกะ
+    return Wrench;
 };
 
-// ฟังก์ชันแมปสีนีออนตามหมวดหมู่
+// ฟังก์ชันแมปสีตามหมวดหมู่
 const getCategoryColor = (catName: string) => {
-    if (catName.includes("ภาษา")) return "from-emerald-500/20 to-teal-500/10 border-emerald-500/30 text-emerald-400";
-    if (catName.includes("คณิต") || catName.includes("วิทย์") || catName.includes("ฟิสิกส์") || catName.includes("เคมี") || catName.includes("ชีว")) return "from-blue-500/20 to-indigo-500/10 border-blue-500/30 text-blue-400";
-    if (catName.includes("สุขภาพ") || catName.includes("สวดมนต์")) return "from-purple-500/20 to-pink-500/10 border-purple-500/30 text-purple-400";
-    return "from-amber-500/20 to-orange-500/10 border-amber-500/30 text-amber-400";
+    if (catName.includes("ภาษา")) return "from-emerald-500/20 to-teal-500/10 border-emerald-400/40 text-emerald-300";
+    if (catName.includes("คณิต") || catName.includes("วิทย์") || catName.includes("ฟิสิกส์") || catName.includes("เคมี") || catName.includes("ชีว")) return "from-cyan-500/20 to-blue-500/10 border-cyan-400/40 text-cyan-300";
+    if (catName.includes("สุขภาพ") || catName.includes("สวดมนต์")) return "from-teal-500/20 to-emerald-500/10 border-teal-400/40 text-teal-300";
+    return "from-amber-500/20 to-orange-500/10 border-amber-400/40 text-amber-300";
 };
 
 export default function WelcomePlaylistDashboard() {
@@ -49,9 +50,12 @@ export default function WelcomePlaylistDashboard() {
 
     // State สำหรับ Slide-over Drawer คู่มือการใช้งาน
     const [showManual, setShowManual] = useState(false);
-
-    // สร้าง State สำหรับเก็บอีเมล
     const [userEmail, setUserEmail] = useState<string | null>(null);
+
+    // ✨ State สำหรับแอนิเมชันแสงวิ่งวนทีละการ์ด + เรืองแสงทุกการ์ดเมื่อกดปุ่มเลือกชม
+    const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
+    const [isHoveringCards, setIsHoveringCards] = useState<boolean>(false);
+    const [isBurstHighlight, setIsBurstHighlight] = useState<boolean>(false);
 
     // ดึงข้อมูล User เมื่อโหลดหน้า
     useEffect(() => {
@@ -77,14 +81,12 @@ export default function WelcomePlaylistDashboard() {
             if (error) throw error;
 
             if (data) {
-                // จัดโครงสร้างนับจำนวนสื่อ และจัดกลุ่มตาม category (Group By Category)
                 const formatted = data.map(p => ({
                     ...p,
                     song_count: p.tracks?.[0]?.count || 0,
                     clone_count: p.clone_count || 0
                 }));
 
-                // แบ่งกลุ่มลงถัง Category แบบ Dynamic ไม่ต้อง Hardcode
                 const groups: { [key: string]: any[] } = {};
                 formatted.forEach(item => {
                     const catName = item.category || "ทั่วไป / บันเทิง";
@@ -92,7 +94,6 @@ export default function WelcomePlaylistDashboard() {
                     groups[catName].push(item);
                 });
 
-                // แปลงเป็น Array เพื่อนำไปเรนเดอร์บน UI
                 const categoryArray = Object.keys(groups).map(catName => ({
                     title: catName,
                     icon: getCategoryIcon(catName),
@@ -113,14 +114,42 @@ export default function WelcomePlaylistDashboard() {
         fetchRealTemplates();
     }, []);
 
-    // 🎯 2. สั่งวิ่งเข้าหน้าเล่นสื่อ/คิวเพลงตาม ID จริงในตาราง playlists
+    // รวม ID การ์ดทั้งหมดตามลำดับการแสดงผล เพื่อใช้สั่งไฟวิ่งวนทีละใบ
+    const allCardIds = useMemo(() => {
+        return categories.flatMap((cat) => cat.items.map((item: any) => item.id));
+    }, [categories]);
+
+    // วนไฮไลต์การ์ดทีละใบทุก 1.5 วินาที (หยุดพักอัตโนมัติเมื่อผู้ใช้เอาเมาส์ชี้การ์ด)
+    useEffect(() => {
+        if (allCardIds.length === 0 || isHoveringCards || isBurstHighlight) return;
+        const timer = setInterval(() => {
+            setActiveCardIndex((prev) => (prev + 1) % allCardIds.length);
+        }, 1500);
+        return () => clearInterval(timer);
+    }, [allCardIds.length, isHoveringCards, isBurstHighlight]);
+
+    const activeSpotlightCardId = allCardIds[activeCardIndex] || null;
+
+    // กดปุ่ม "เลือกชมชุดสื่อหรืออัลบัมตัวอย่าง" -> เลื่อนลงมาหาการ์ด + จุดไฟสว่างทุกใบชั่วคราว
+    const handleFocusSamples = () => {
+        const el = document.getElementById('sample-templates-section');
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        setIsBurstHighlight(true);
+        setTimeout(() => {
+            setIsBurstHighlight(false);
+        }, 2500);
+    };
+
+    // 🎯 2. สั่งวิ่งเข้าหน้าเล่นสื่อ/คิวเพลงตาม ID จริง (แนบ ?sample=true เพื่อให้แถบเตือนแสดงทันที)
     const handleViewPlaylist = (id: string) => {
-        router.push(`/playlist/${id}`);
+        router.push(`/playlist/${id}?sample=true`);
     };
 
     // 🎯 3. เปิดกล่องปรับแต่งเตรียมก๊อปปี้คลัง
     const handleSelectTemplate = (e: React.MouseEvent, item: any) => {
-        e.stopPropagation(); // ห้ามทะลุไปโดนคลิกเปิดหน้าเล่น
+        e.stopPropagation();
         setSelectedTemplate(item);
         setNewTitle(`${item.name} (คลังของฉัน)`);
         setNewDesc(item.description || `คัดลอกมาจากชุดสื่อแนะนำ: ${item.name}`);
@@ -139,7 +168,6 @@ export default function WelcomePlaylistDashboard() {
                 return;
             }
 
-            // 1. บันทึกสร้างชุดสื่อใหม่ให้สมาชิก พร้อมรับ ID ของเพลย์ลิสต์ใหม่กลับมา
             const { data: newPlaylist, error: plError } = await supabase
                 .from('playlists')
                 .insert([{
@@ -157,8 +185,6 @@ export default function WelcomePlaylistDashboard() {
 
             if (plError || !newPlaylist) throw plError;
 
-            // 2. ดึงรายการเพลง/สื่อทั้งหมดจากเทมเพลตต้นฉบับ
-            // 2. ดึงรายการเพลง/สื่อทั้งหมดจากเทมเพลตต้นฉบับ (เรียงตาม created_at แทน position)
             const { data: sourceTracks, error: fetchTracksError } = await supabase
                 .from('tracks')
                 .select('*')
@@ -167,7 +193,6 @@ export default function WelcomePlaylistDashboard() {
 
             if (fetchTracksError) throw fetchTracksError;
 
-            // 3. คัดลอกเพลงทั้งหมด (ตัด id และ created_at เดิมออก เพื่อสร้างแถวใหม่ในเพลย์ลิสต์ใหม่)
             if (sourceTracks && sourceTracks.length > 0) {
                 const tracksToInsert = sourceTracks
                     .filter((t: any) => !t.is_app_intro)
@@ -186,7 +211,6 @@ export default function WelcomePlaylistDashboard() {
                 }
             }
 
-            // 4. บันทึกยอดสะสมจำนวนครั้งที่ถูกเลือกนำไปใช้ (ไม่ให้ขัดจังหวะหากติดสิทธิ์ RLS)
             try {
                 await supabase
                     .from('playlists')
@@ -207,9 +231,9 @@ export default function WelcomePlaylistDashboard() {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[#030914] via-[#091124] to-[#020712] text-white relative select-none flex flex-col">
+        <div className="min-h-screen bg-gradient-to-b from-[#030914] via-[#0a1128] to-[#020712] text-white relative select-none flex flex-col">
 
-            {/* 🌟 1. CSS สำหรับ Animation ข้อความวิ่งให้ลื่นไหล (Smooth Marquee) */}
+            {/* 🌟 CSS สำหรับ Marquee + ปุ่มเรืองแสงกะพริบ 2 สี + แสงขอบการ์ด */}
             <style jsx>{`
                 @keyframes smoothMarquee {
                     0% { transform: translateX(100%); }
@@ -224,15 +248,62 @@ export default function WelcomePlaylistDashboard() {
                 .marquee-wrapper:hover .marquee-container {
                     animation-play-state: paused;
                 }
+
+                @keyframes hub-glow-cyan {
+                    0%, 100% {
+                        box-shadow: 0 0 10px rgba(34, 211, 238, 0.45), 0 0 22px rgba(6, 182, 212, 0.35);
+                        border-color: #22d3ee;
+                    }
+                    50% {
+                        box-shadow: 0 0 20px rgba(103, 232, 249, 0.95), 0 0 36px rgba(34, 211, 238, 0.7);
+                        border-color: #cffafe;
+                    }
+                }
+                @keyframes hub-glow-amber {
+                    0%, 100% {
+                        box-shadow: 0 0 10px rgba(251, 191, 36, 0.5), 0 0 22px rgba(245, 158, 11, 0.35);
+                        border-color: #fbbf24;
+                    }
+                    50% {
+                        box-shadow: 0 0 22px rgba(253, 224, 71, 1), 0 0 38px rgba(251, 191, 36, 0.8);
+                        border-color: #fef08a;
+                    }
+                }
+                @keyframes card-ambient-glow {
+                    0%, 100% {
+                        box-shadow: 0 0 10px rgba(34, 211, 238, 0.14);
+                    }
+                    50% {
+                        box-shadow: 0 0 18px rgba(34, 211, 238, 0.28);
+                    }
+                }
+                .animate-hub-glow-cyan {
+                    animation: hub-glow-cyan 1.6s ease-in-out infinite;
+                }
+                .animate-hub-glow-amber {
+                    animation: hub-glow-amber 1.6s ease-in-out infinite;
+                    animation-delay: 0.8s;
+                }
+                .card-ambient {
+                    animation: card-ambient-glow 3s ease-in-out infinite;
+                }
+                .card-spotlight {
+                    border-color: #67e8f9 !important;
+                    box-shadow: 0 0 0 1px rgba(103, 232, 249, 0.85), 0 0 24px rgba(34, 211, 238, 0.65), inset 0 0 16px rgba(34, 211, 238, 0.14) !important;
+                }
+                .card-burst {
+                    border-color: #fde047 !important;
+                    box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.9), 0 0 26px rgba(251, 191, 36, 0.7) !important;
+                }
             `}</style>
 
-            {/* 🌟 2. โครงสร้างข้อความวิ่งแบบใหม่ */}
-            <div className="w-full bg-cyan-900/40 border-b border-cyan-500/30 text-cyan-300 py-1.5 overflow-hidden shrink-0 marquee-wrapper relative h-8 flex items-center">
+            {/* ข้อความวิ่งด้านบน */}
+            <div className="w-full bg-cyan-900/40 border-b border-cyan-500/30 text-cyan-200 py-1.5 overflow-hidden shrink-0 marquee-wrapper relative h-8 flex items-center">
                 <div className="marquee-container text-[11px] sm:text-xs font-medium tracking-wide flex items-center h-full absolute">
                     🎉 ยินดีต้อนรับคุณ <span className="font-bold text-white px-1">{userEmail || 'สมาชิก NiiVaa'}</span>
                     คุณสามารถแวะชมตัวอย่างชุดสื่อหรืออัลบัม (Playlist) ที่เป็นเทมเพลตตัวอย่างด้านล่างนี้
                     หากสนใจสามารถเลือก <span className="text-yellow-300 font-bold px-1">&quot;หยิบเทมเพลตนี้ไปปรับใช้&quot;</span>
-                    หรือ คุณอาจไปเริ่มต้นสร้าง Playlist ใหม่ของคุณเอง โดยแตะปุ่ม <span className="text-emerald-300 font-bold px-1">&quot;ไปหน้าจัดการชุดสื่อส่วนตัว (Create Playlist)&quot;</span> 🚀
+                    หรือ เริ่มต้นสร้างอัลบั้มใหม่ของคุณเอง โดยแตะปุ่ม <span className="text-amber-300 font-bold px-1">&quot;ไปสร้างชุดสื่อส่วนตัว&quot;</span> 🚀
                 </div>
             </div>
 
@@ -240,21 +311,18 @@ export default function WelcomePlaylistDashboard() {
                 {/* Header ส่วนบน */}
                 <div className="max-w-6xl mx-auto flex justify-between items-center border-b border-white/10 pb-4 mb-8 gap-2">
                     <div className="flex items-center gap-3">
-                        <div className="p-2 bg-cyan-500/10 border border-cyan-500/30 rounded-xl text-cyan-400 font-mono font-black text-xs tracking-wider">NIIVAA HUB</div>
-                        <span className="text-sm font-bold text-gray-400 hidden sm:inline">| คลังสื่อมัลติมีเดียและแม่แบบการสอนกลาง</span>
+                        <div className="p-2 bg-cyan-500/10 border border-cyan-500/30 rounded-xl text-cyan-300 font-mono font-black text-xs tracking-wider">NIIVAA HUB</div>
+                        <span className="text-sm font-bold text-slate-300 hidden sm:inline">| คลังสื่อมัลติมีเดียและแม่แบบการสอนกลาง</span>
                     </div>
 
-                    {/* กลุ่มเมนูด้านขวา */}
                     <div className="flex items-center gap-2 sm:gap-3">
-                        {/* แสดง Email ผู้ใช้งาน */}
                         {userEmail && (
-                            <div className="hidden lg:flex items-center gap-2 px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-gray-300 text-xs font-medium">
+                            <div className="hidden lg:flex items-center gap-2 px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-slate-200 text-xs font-medium">
                                 <User size={14} className="text-cyan-400" />
                                 <span>{userEmail}</span>
                             </div>
                         )}
 
-                        {/* ปุ่มเปิด Slide-over คู่มือการใช้งาน */}
                         <button
                             onClick={() => setShowManual(true)}
                             className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-xl text-[10px] sm:text-xs font-bold transition-all shadow-md"
@@ -265,85 +333,127 @@ export default function WelcomePlaylistDashboard() {
                         </button>
 
                         <Link
-                            href={`/smart-media-dashboard`}
+                            href="/smart-media-dashboard"
                             className="flex items-center justify-center gap-2 px-3 py-2 sm:px-5 sm:py-2.5 bg-[#003366]/40 hover:bg-[#003366]/80 text-[#CCFFFF] border border-[#006666]/50 rounded-xl text-[10px] sm:text-xs font-bold transition-all shadow-md"
                         >
                             <LayoutDashboard size={14} className="sm:w-4 sm:h-4" />
                             <span className="hidden sm:inline">กลับศูนย์กลาง</span>
                         </Link>
 
-                        <button onClick={() => supabase.auth.signOut().then(() => router.push('/'))} className="flex items-center gap-2 px-3 py-2 sm:px-4 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-xl text-[10px] sm:text-xs font-bold transition-all">
+                        <button
+                            onClick={() => supabase.auth.signOut().then(() => router.push('/'))}
+                            className="flex items-center gap-2 px-3 py-2 sm:px-4 bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/30 rounded-xl text-[10px] sm:text-xs font-bold transition-all"
+                        >
                             ออกจากระบบ
                         </button>
                     </div>
                 </div>
 
-                <div className="max-w-4xl mx-auto text-center space-y-4 mb-12">
+                {/* Hero Section + ปุ่มเรืองแสงกะพริบ 2 สี */}
+                <div className="max-w-4xl mx-auto text-center space-y-4 mb-10">
                     <h1 className="text-2xl md:text-4xl font-black tracking-tight bg-gradient-to-r from-white via-cyan-200 to-cyan-400 bg-clip-text text-transparent">
                         ยินดีต้อนรับสู่ NIIVAA Online Smart Media!
                     </h1>
-                    <p className="text-sm text-gray-400 max-w-2xl mx-auto">
-                        คลิกที่ชุดสื่อใด ๆ เพื่อเข้าชมรายการคิวงานและทดลองเปิดเล่น หรือคลิกปุ่มหยิบใช้เพื่อโคลนคลังเข้าสู่บัญชีของท่าน
+                    <p className="text-sm text-slate-300 max-w-2xl mx-auto">
+                        เลือกคลิกที่การ์ดชุดสื่อตัวอย่างด้านล่างเพื่อทดลองเปิดเล่น หรือกดปุ่มไปสร้างชุดสื่อส่วนตัวของคุณเองได้ทันที
                     </p>
-                    <div className="pt-2">
-                        <button onClick={() => router.push('/create-playlist')} className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 text-black font-black text-[10px] sm:text-xs uppercase tracking-widest rounded-xl hover:opacity-90 transition-all shadow-lg">
-                            <Plus size={16} /> ไปที่หน้าจัดการชุดสื่อส่วนตัว (Create Playlist)
+
+                    {/* ✨ แถบ 2 ปุ่มหลักเรืองแสงกะพริบสลับจังหวะ */}
+                    <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-3.5">
+                        {/* ปุ่ม 1: สีฟ้าไซอันเรืองแสง -> เลือกชมชุดสื่อหรืออัลบัมตัวอย่าง */}
+                        <button
+                            type="button"
+                            onClick={handleFocusSamples}
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#062c43] hover:bg-cyan-400 text-cyan-200 hover:text-slate-950 border-2 border-cyan-400 font-black text-xs sm:text-sm tracking-wide transition-all active:scale-95 animate-hub-glow-cyan"
+                        >
+                            <Library size={18} />
+                            <span>เลือกชมชุดสื่อหรืออัลบัมตัวอย่างด้านล่าง</span>
+                        </button>
+
+                        {/* ปุ่ม 2: สีเหลืองทองเรืองแสง -> ไปสร้างชุดสื่อส่วนตัว */}
+                        <button
+                            type="button"
+                            onClick={() => router.push('/create-playlist')}
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 border-2 border-amber-300 font-black text-xs sm:text-sm tracking-wide transition-all active:scale-95 animate-hub-glow-amber"
+                        >
+                            <Plus size={18} strokeWidth={3} />
+                            <span>ไปสร้างชุดสื่อส่วนตัว</span>
                         </button>
                     </div>
                 </div>
 
                 {/* ส่วนแสดงรายการแบ่งหมวดหมู่อัตโนมัติจากฐานข้อมูล */}
-                <div className="max-w-6xl mx-auto space-y-10 pb-24">
+                <div id="sample-templates-section" className="max-w-6xl mx-auto space-y-10 pb-24 scroll-mt-8">
                     {loading ? (
-                        <div className="text-center py-12 text-cyan-400 font-bold animate-pulse text-sm">กำลังเชื่อมต่อคลังข้อมูลหลักฐานระบบ...</div>
+                        <div className="text-center py-12 text-cyan-400 font-bold animate-pulse text-sm">กำลังเชื่อมต่อคลังข้อมูลหลักของระบบ...</div>
                     ) : categories.length === 0 ? (
-                        <div className="text-center py-12 text-gray-500 text-sm">ยังไม่มีชุดสื่อกลางในระบบ (แอดมินสามารถสร้างได้ที่หน้า admin/create-template)</div>
+                        <div className="text-center py-12 text-slate-400 text-sm">ยังไม่มีชุดสื่อกลางในระบบ (แอดมินสามารถสร้างได้ที่หน้า admin/create-template)</div>
                     ) : (
                         categories.map((cat, idx) => {
                             const IconComponent = cat.icon;
                             return (
                                 <div key={idx} className="space-y-4">
-                                    <div className="flex items-center gap-2 text-sm font-black tracking-wide text-gray-300 border-l-2 border-cyan-400 pl-2">
+                                    <div className="flex items-center gap-2 text-sm font-black tracking-wide text-slate-100 border-l-4 border-cyan-400 pl-3">
                                         <IconComponent size={16} className="text-cyan-400" />
                                         <h2>{cat.title}</h2>
                                     </div>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                                        {cat.items.map((item: any) => (
-                                            <div
-                                                key={item.id}
-                                                onClick={() => handleViewPlaylist(item.id)}
-                                                className={`p-5 rounded-2xl border bg-gradient-to-br ${cat.color} flex flex-col justify-between gap-4 group hover:scale-[1.02] cursor-pointer transition-all duration-300 hover:border-cyan-400/60 shadow-lg hover:shadow-[0_0_20px_rgba(6,182,212,0.15)]`}
-                                            >
-                                                <div className="space-y-2">
-                                                    <div className="flex justify-between items-start gap-2">
-                                                        <h3 className="font-black text-sm text-white group-hover:text-cyan-300 transition-colors line-clamp-1">
-                                                            {item.name}
-                                                        </h3>
-                                                        <span className="text-[9px] bg-white/10 px-2 py-0.5 rounded-md shrink-0 text-gray-300 font-mono">
-                                                            {item.song_count} รายการ
+                                    <div
+                                        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                                        onMouseEnter={() => setIsHoveringCards(true)}
+                                        onMouseLeave={() => setIsHoveringCards(false)}
+                                    >
+                                        {cat.items.map((item: any) => {
+                                            const isSpotlight = !isHoveringCards && !isBurstHighlight && activeSpotlightCardId === item.id;
+                                            return (
+                                                <div
+                                                    key={item.id}
+                                                    onClick={() => handleViewPlaylist(item.id)}
+                                                    className={`relative p-5 rounded-2xl border-2 bg-gradient-to-br ${cat.color} flex flex-col justify-between gap-4 group hover:scale-[1.03] cursor-pointer transition-all duration-500 hover:border-cyan-300 hover:shadow-[0_0_24px_rgba(34,211,238,0.5)] ${
+                                                        isBurstHighlight
+                                                            ? 'card-burst scale-[1.02]'
+                                                            : isSpotlight
+                                                            ? 'card-spotlight scale-[1.025]'
+                                                            : 'card-ambient'
+                                                    }`}
+                                                >
+                                                    {/* ป้ายวิบวับเล็กๆ เมื่อการ์ดใบนี้กำลังอยู่ในรอบแสงวิ่งวน */}
+                                                    {isSpotlight && (
+                                                        <span className="absolute -top-2.5 right-4 px-2.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 font-black text-[10px] tracking-wide shadow-[0_0_12px_rgba(34,211,238,0.9)] flex items-center gap-1 animate-pulse">
+                                                            <Sparkles size={10} /> คลิกทดลองชม
+                                                        </span>
+                                                    )}
+
+                                                    <div className="space-y-2">
+                                                        <div className="flex justify-between items-start gap-2">
+                                                            <h3 className={`font-black text-sm transition-colors line-clamp-1 ${isSpotlight ? 'text-cyan-200' : 'text-white group-hover:text-cyan-200'}`}>
+                                                                {item.name}
+                                                            </h3>
+                                                            <span className="text-[10px] bg-black/35 border border-white/15 px-2 py-0.5 rounded-md shrink-0 text-slate-100 font-mono font-bold">
+                                                                {item.song_count} รายการ
+                                                            </span>
+                                                        </div>
+                                                        <p className="text-xs text-slate-200/90 leading-relaxed line-clamp-2">
+                                                            {item.description || 'ไม่มีข้อมูลคำอธิบาย'}
+                                                        </p>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-slate-300">
+                                                        <span>ถูกนำไปใช้: <b className="text-cyan-300 font-mono">{item.clone_count}</b> ครั้ง</span>
+                                                        <span className={`font-bold flex items-center gap-1 transition-colors ${isSpotlight ? 'text-cyan-200' : 'text-cyan-300 group-hover:text-white'}`}>
+                                                            เข้าชมสื่อ <Eye size={12} />
                                                         </span>
                                                     </div>
-                                                    <p className="text-xs text-gray-400 leading-relaxed line-clamp-2">
-                                                        {item.description || 'ไม่มีข้อมูลคำอธิบาย'}
-                                                    </p>
-                                                </div>
 
-                                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5 text-[10px] text-gray-500">
-                                                    <span>ถูกนำไปใช้: <b className="text-cyan-400 font-mono">{item.clone_count}</b> ครั้ง</span>
-                                                    <span className="text-cyan-400/60 group-hover:text-cyan-400 font-bold flex items-center gap-0.5 transition-colors">
-                                                        เข้าชมสื่อ <Eye size={10} />
-                                                    </span>
+                                                    <button
+                                                        onClick={(e) => handleSelectTemplate(e, item)}
+                                                        className="w-full py-2.5 bg-black/30 hover:bg-cyan-400 text-amber-200 hover:text-slate-950 border border-white/15 hover:border-cyan-300 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-2 transition-all"
+                                                    >
+                                                        <Copy size={13} /> หยิบเทมเพลตนี้ไปปรับใช้
+                                                    </button>
                                                 </div>
-
-                                                <button
-                                                    onClick={(e) => handleSelectTemplate(e, item)}
-                                                    className="w-full py-2 bg-white/5 hover:bg-cyan-500 hover:text-black border border-white/10 hover:border-cyan-400 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-2 transition-all"
-                                                >
-                                                    <Copy size={12} /> หยิบเทมเพลตนี้ไปปรับใช้
-                                                </button>
-                                            </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             );
@@ -358,7 +468,7 @@ export default function WelcomePlaylistDashboard() {
                     <div className="bg-[#0b1324] border border-cyan-500/30 p-6 rounded-3xl w-full max-w-md text-white space-y-4 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
                         <button onClick={() => setSelectedTemplate(null)} className="absolute top-4 right-4 text-gray-400 hover:text-white"><X size={16} /></button>
                         <div className="space-y-1">
-                            <span className="text-[10px] font-black tracking-widest text-cyan-400 uppercase">⚡ CLONE & CUSTOMIZE</span>
+                            <span className="text-[10px] font-black tracking-widest text-cyan-400 uppercase">⚡ CLONE &amp; CUSTOMIZE</span>
                             <h3 className="text-base font-black">ดึงข้อมูลชุดสื่อลงคลังสตูดิโอ</h3>
                             <p className="text-[11px] text-emerald-400">
                                 คัดลอกทั้ง {selectedTemplate.song_count} รายการ พร้อมค่าตัดต่อ S/M/E และรอบเล่นซ้ำ
@@ -366,14 +476,14 @@ export default function WelcomePlaylistDashboard() {
                         </div>
                         <form onSubmit={handleCloneSubmit} className="space-y-4 pt-2">
                             <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-gray-400 uppercase">ชื่อชุดสื่อการเรียนรู้/เพลง:</label>
-                                <input type="text" required value={newTitle} onChange={(e) => setNewTitle(e.target.value)} className="w-full bg-black/60 border border-white/10 focus:border-cyan-500 rounded-xl p-3 text-sm text-cyan-300 font-bold focus:outline-none" />
+                                <label className="text-[10px] font-bold text-slate-300 uppercase">ชื่อชุดสื่อการเรียนรู้/เพลง:</label>
+                                <input type="text" required value={newTitle} onChange={(e) => setNewTitle(e.target.value)} className="w-full bg-black/60 border border-white/15 focus:border-cyan-400 rounded-xl p-3 text-sm text-cyan-200 font-bold focus:outline-none" />
                             </div>
                             <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-gray-400 uppercase">คำอธิบายเพิ่มเติม:</label>
-                                <textarea value={newDesc} rows={3} onChange={(e) => setNewDesc(e.target.value)} className="w-full bg-black/60 border border-white/10 focus:border-cyan-500 rounded-xl p-3 text-sm text-gray-300 focus:outline-none resize-none" />
+                                <label className="text-[10px] font-bold text-slate-300 uppercase">คำอธิบายเพิ่มเติม:</label>
+                                <textarea value={newDesc} rows={3} onChange={(e) => setNewDesc(e.target.value)} className="w-full bg-black/60 border border-white/15 focus:border-cyan-400 rounded-xl p-3 text-sm text-slate-200 focus:outline-none resize-none" />
                             </div>
-                            <button type="submit" disabled={isCloning} className="w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black text-xs uppercase tracking-widest rounded-xl hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50">
+                            <button type="submit" disabled={isCloning} className="w-full py-3 bg-gradient-to-r from-cyan-400 to-teal-400 text-slate-950 font-black text-xs uppercase tracking-widest rounded-xl hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50">
                                 {isCloning ? 'กำลังดึงสื่อติดไป...' : 'ตกลง! บันทึกเข้าคลังของฉัน'} <ArrowRight size={14} strokeWidth={3} />
                             </button>
                         </form>
@@ -384,15 +494,12 @@ export default function WelcomePlaylistDashboard() {
             {/* 🌟 Slide-over Drawer คู่มือการใช้งานหน้านี้ */}
             {showManual && (
                 <div className="fixed inset-0 z-[60] flex justify-end">
-                    {/* Backdrop */}
                     <div
                         onClick={() => setShowManual(false)}
                         className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
                     />
 
-                    {/* Drawer Panel */}
                     <div className="relative z-10 w-full max-w-md bg-[#070e1d] border-l border-cyan-500/30 h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
-                        {/* Header */}
                         <div className="p-5 border-b border-white/10 flex items-center justify-between bg-cyan-950/30">
                             <div className="flex items-center gap-2.5">
                                 <div className="p-2 bg-amber-500/20 border border-amber-400/40 rounded-xl text-amber-300">
@@ -411,9 +518,7 @@ export default function WelcomePlaylistDashboard() {
                             </button>
                         </div>
 
-                        {/* Content */}
-                        <div className="p-5 overflow-y-auto space-y-5 flex-1 text-xs text-gray-300 leading-relaxed">
-                            {/* หัวข้อ 1 */}
+                        <div className="p-5 overflow-y-auto space-y-5 flex-1 text-xs text-slate-200 leading-relaxed">
                             <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2">
                                 <div className="flex items-center gap-2 text-cyan-300 font-black text-sm">
                                     <Eye size={16} /> 1. ทดลองรับชมชุดสื่อตัวอย่าง
@@ -423,7 +528,6 @@ export default function WelcomePlaylistDashboard() {
                                 </p>
                             </div>
 
-                            {/* หัวข้อ 2 */}
                             <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 space-y-2">
                                 <div className="flex items-center gap-2 text-emerald-300 font-black text-sm">
                                     <Copy size={16} /> 2. หยิบเทมเพลตไปปรับใช้ (Clone)
@@ -431,7 +535,7 @@ export default function WelcomePlaylistDashboard() {
                                 <p>
                                     กดปุ่ม <b className="text-amber-300">&quot;หยิบเทมเพลตนี้ไปปรับใช้&quot;</b> ที่ด้านล่างของการ์ด ตั้งชื่อใหม่ตามต้องการ ระบบจะคัดลอกสิ่งต่อไปนี้ไปไว้ในบัญชีส่วนตัวของคุณครบถ้วน:
                                 </p>
-                                <ul className="space-y-1.5 pt-1 text-[11px] text-gray-200">
+                                <ul className="space-y-1.5 pt-1 text-[11px] text-slate-200">
                                     <li className="flex items-center gap-2">
                                         <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
                                         รายการเพลงและวิดีโอทั้งหมดตามลำดับคิว
@@ -447,17 +551,15 @@ export default function WelcomePlaylistDashboard() {
                                 </ul>
                             </div>
 
-                            {/* หัวข้อ 3 */}
-                            <div className="p-4 rounded-2xl bg-blue-950/30 border border-blue-500/30 space-y-2">
-                                <div className="flex items-center gap-2 text-blue-300 font-black text-sm">
-                                    <Plus size={16} /> 3. จัดการชุดสื่อส่วนตัว (Create Playlist)
+                            <div className="p-4 rounded-2xl bg-cyan-950/30 border border-cyan-500/30 space-y-2">
+                                <div className="flex items-center gap-2 text-amber-300 font-black text-sm">
+                                    <Plus size={16} /> 3. สร้างชุดสื่อส่วนตัว (Create Playlist)
                                 </div>
                                 <p>
-                                    กดปุ่ม <b className="text-cyan-300">&quot;ไปที่หน้าจัดการชุดสื่อส่วนตัว&quot;</b> ด้านบน เพื่อเข้าไปดูอัลบั้มที่คุณโคลนไว้ หรือสร้างอัลบั้มใหม่เอง ปรับแต่งเพิ่ม/ลบเพลง ตั้งค่า S/M/E และตั้งรหัสแชร์ (Share Code) ส่งต่อให้ผู้อื่นได้
+                                    กดปุ่ม <b className="text-amber-300">&quot;ไปสร้างชุดสื่อส่วนตัว&quot;</b> ด้านบน เพื่อเข้าไปดูอัลบั้มที่คุณโคลนไว้ หรือสร้างอัลบั้มใหม่เอง ปรับแต่งเพิ่ม/ลบเพลง ตั้งค่า S/M/E และตั้งรหัสแชร์ (Share Code) ส่งต่อให้ผู้อื่นได้
                                 </p>
                             </div>
 
-                            {/* ทิปส์ */}
                             <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
                                 <div className="flex items-center gap-1.5 text-amber-300 font-black text-xs">
                                     <Sparkles size={14} /> เคล็ดลับ
@@ -468,11 +570,10 @@ export default function WelcomePlaylistDashboard() {
                             </div>
                         </div>
 
-                        {/* Footer */}
                         <div className="p-4 border-t border-white/10 bg-black/30">
                             <button
                                 onClick={() => setShowManual(false)}
-                                className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 text-black font-black text-xs rounded-xl hover:opacity-90 transition-all"
+                                className="w-full py-2.5 bg-gradient-to-r from-cyan-400 to-teal-400 text-slate-950 font-black text-xs rounded-xl hover:opacity-90 transition-all"
                             >
                                 เข้าใจแล้ว ปิดคู่มือ
                             </button>

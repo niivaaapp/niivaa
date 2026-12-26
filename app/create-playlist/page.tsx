@@ -9,7 +9,7 @@ import {
   ArrowUpDown, Copy, Disc, Disc3, Mic2, Headphones, Plus, Music, ArrowRight,
   Pencil, Trash2, Image, Library, Search, LayoutDashboard, SlidersHorizontal,
   BookOpen, X, ChevronDown, Filter, HelpCircle, AlertCircle, CheckCircle,
-  ArrowDown, Edit3, Share2, Play, PlayCircle, Maximize2, Minimize2,
+  ArrowDown, Edit3, Share2, Play, PlayCircle, Maximize2, Minimize2, Sparkles,
   ExternalLink, Check
 } from 'lucide-react'
 
@@ -41,7 +41,38 @@ export default function CreatePlaylistPage() {
   const [activeDemoVideo, setActiveDemoVideo] = useState<DemoVideoItem | null>(null)
   const [demoPlaylistTargetId, setDemoPlaylistTargetId] = useState<string>(DEMO_PLAYLIST_ID)
   const [isLoadingDemo, setIsLoadingDemo] = useState(false)
+  // ✨ States สำหรับหน้าต่าง "ชุดสื่อตัวอย่าง" (ดึงเทมเพลตระบบ is_global = true)
+  const [isSampleOpen, setIsSampleOpen] = useState(false)
+  const [samplePlaylists, setSamplePlaylists] = useState<any[]>([])
+  const [isLoadingSamples, setIsLoadingSamples] = useState(false)
 
+  const handleOpenSampleModal = async () => {
+    setIsSampleOpen(true)
+    if (samplePlaylists.length > 0) return
+
+    setIsLoadingSamples(true)
+    try {
+      const { data, error } = await supabase
+        .from('playlists')
+        .select('*, tracks(count)')
+        .eq('is_global', true) // หากต้องการดึงอัลบั้มแชร์สาธารณะทั้งหมด เปลี่ยนเป็น .eq('is_public', true)
+        .order('created_at', { ascending: false })
+
+      if (error) throw error
+      if (data) {
+        setSamplePlaylists(
+          data.map((p) => ({
+            ...p,
+            song_count: p.tracks?.[0]?.count || 0,
+          }))
+        )
+      }
+    } catch (err: any) {
+      console.error('Sample playlists load error:', err.message)
+    } finally {
+      setIsLoadingSamples(false)
+    }
+  }
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [type, setType] = useState('music')
@@ -63,7 +94,7 @@ export default function CreatePlaylistPage() {
   const [showEmptyPopup, setShowEmptyPopup] = useState(false)
   const [successPopupName, setSuccessPopupName] = useState<string | null>(null)
   const [editPopupData, setEditPopupData] = useState<any | null>(null)
-// ✨ เช็กว่าโหลดข้อมูลแล้วและยังไม่มีเพลย์ลิสต์เลย -> ให้ขอบช่องตั้งชื่อกะพริบสีเหลืองสว่าง
+  // ✨ เช็กว่าโหลดข้อมูลแล้วและยังไม่มีเพลย์ลิสต์เลย -> ให้ขอบช่องตั้งชื่อกะพริบสีเหลืองสว่าง
   const nameInputRef = useRef<HTMLInputElement>(null)
   const shouldBlinkNameInput = hasFetchedInitially && playlists.length === 0 && !editingId
   const fetchPlaylists = async () => {
@@ -256,7 +287,7 @@ export default function CreatePlaylistPage() {
     }, 100)
   }
 
-  
+
   const handleCancelEdit = () => {
     setEditingId(null)
     setName('')
@@ -325,7 +356,7 @@ export default function CreatePlaylistPage() {
     }
   }
 
- const scrollToForm = () => {
+  const scrollToForm = () => {
     setShowEmptyPopup(false)
     setTimeout(() => {
       document.getElementById('playlist-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -335,7 +366,7 @@ export default function CreatePlaylistPage() {
 
   return (
     <div className="min-h-screen bg-[#001122] text-white flex flex-col font-sans relative">
-<style>{`
+      <style>{`
         @keyframes yellow-border-blink {
           0%, 100% {
             border-color: #fde047;
@@ -350,7 +381,7 @@ export default function CreatePlaylistPage() {
           animation: yellow-border-blink 1.1s ease-in-out infinite;
         }
       `}</style>
-      
+
       {/* ========================================== */}
       {/* 🌟 1. Pop-up กรณีที่ยังไม่มี Playlist เลย */}
       {/* ========================================== */}
@@ -445,9 +476,8 @@ export default function CreatePlaylistPage() {
           }}
         >
           <div
-            className={`bg-[#061529] border-2 border-cyan-400/60 rounded-3xl overflow-hidden flex flex-col shadow-[0_0_35px_rgba(34,211,238,0.28)] ${
-              isDemoCompact ? 'w-full' : 'w-full max-w-3xl max-h-[90vh]'
-            }`}
+            className={`bg-[#061529] border-2 border-cyan-400/60 rounded-3xl overflow-hidden flex flex-col shadow-[0_0_35px_rgba(34,211,238,0.28)] ${isDemoCompact ? 'w-full' : 'w-full max-w-3xl max-h-[90vh]'
+              }`}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header จอลอย */}
@@ -546,16 +576,14 @@ export default function CreatePlaylistPage() {
                       key={`${vid.video_id}-${idx}`}
                       type="button"
                       onClick={() => setActiveDemoVideo(vid)}
-                      className={`w-full flex items-center gap-2.5 p-2 rounded-xl border text-left transition-all ${
-                        isCurrent
-                          ? 'bg-cyan-500/20 border-cyan-400 text-white'
-                          : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
-                      }`}
+                      className={`w-full flex items-center gap-2.5 p-2 rounded-xl border text-left transition-all ${isCurrent
+                        ? 'bg-cyan-500/20 border-cyan-400 text-white'
+                        : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                        }`}
                     >
                       <span
-                        className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 ${
-                          isCurrent ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-cyan-200'
-                        }`}
+                        className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 ${isCurrent ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-cyan-200'
+                          }`}
                       >
                         {idx + 1}
                       </span>
@@ -577,6 +605,116 @@ export default function CreatePlaylistPage() {
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* ========================================== */}
+      {/* ✨ 5. Modal แสดงชุดสื่อตัวอย่าง (เล่นทันที / คัดลอกไปใช้) */}
+      {/* ========================================== */}
+      {isSampleOpen && (
+        <div
+          className="fixed inset-0 z-[1500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setIsSampleOpen(false)}
+        >
+          <div
+            className="bg-[#061529] border-2 border-emerald-400/60 rounded-3xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col shadow-[0_0_35px_rgba(16,185,129,0.25)] animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 py-4 bg-[#0a1f3d] border-b border-emerald-500/30 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles size={18} className="text-emerald-300 shrink-0" />
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-white">
+                    ชุดสื่อตัวอย่างพร้อมใช้งาน
+                  </h3>
+                  <p className="text-[11px] text-emerald-200">
+                    เปิดลองเล่นได้ทันที หรือกด &ldquo;คัดลอกเข้าคลัง&rdquo; เพื่อนำไปปรับแต่งต่อ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSampleOpen(false)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-rose-500/30 text-slate-200 hover:text-rose-200 transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* List */}
+            <div className="p-4 overflow-y-auto flex-1 custom-scrollbar space-y-2.5">
+              {isLoadingSamples ? (
+                <div className="py-12 text-center text-cyan-200 text-xs font-bold">
+                  กำลังโหลดชุดสื่อตัวอย่าง...
+                </div>
+              ) : samplePlaylists.length === 0 ? (
+                <div className="py-12 text-center text-slate-300 text-xs font-bold">
+                  ยังไม่มีชุดสื่อตัวอย่างในระบบ (ตั้งค่า is_global = true ในตาราง playlists)
+                </div>
+              ) : (
+                samplePlaylists.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#003366]/25 hover:bg-[#003366]/45 border border-cyan-500/30 transition-all"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div
+                        className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${item.type === 'karaoke'
+                            ? 'bg-[#002222] border-cyan-400/60'
+                            : 'bg-[#001133] border-sky-400/50'
+                          }`}
+                      >
+                        {item.type === 'karaoke' ? (
+                          <Mic2 size={16} className="text-cyan-300" />
+                        ) : (
+                          <Headphones size={16} className="text-sky-300" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h4 className="text-sm font-bold text-white truncate">{item.name}</h4>
+                        <p className="text-[11px] text-slate-300 truncate mt-0.5">
+                          {item.description || 'ชุดสื่อตัวอย่างจากระบบ NiiVaa'}
+                        </p>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-400/30">
+                            {item.type === 'karaoke' ? 'คาราโอเกะ' : 'สื่อ/เพลงฟัง'}
+                          </span>
+                          <span className="text-[10px] font-bold text-emerald-300 flex items-center gap-1">
+                            <Music size={11} /> {item.song_count || 0} รายการ
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await handleClonePlaylist(item)
+                          setIsSampleOpen(false)
+                        }}
+                        className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold text-xs flex items-center gap-1.5 transition-all"
+                        title="คัดลอกชุดสื่อและรายการเพลงทั้งหมดมาเป็นของคุณ"
+                      >
+                        <Copy size={13} />
+                        <span>คัดลอกเข้าคลัง</span>
+                      </button>
+
+                      <Link href={`/playlist/${item.id}?type=${item.type || 'music'}`}>
+                        <button
+                          type="button"
+                          className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-black text-xs flex items-center gap-1.5 transition-all"
+                        >
+                          <Play size={13} className="fill-slate-950" />
+                          <span>เปิดเล่น</span>
+                        </button>
+                      </Link>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -727,7 +865,16 @@ export default function CreatePlaylistPage() {
               <PlayCircle size={15} className="text-amber-300" />
               <span>วิดีโอสาธิต</span>
             </button>
-
+            {/* ✨ ปุ่มเปิดชุดสื่อตัวอย่าง */}
+            <button
+              type="button"
+              onClick={handleOpenSampleModal}
+              className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-4 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 rounded-xl text-[11px] sm:text-xs font-bold transition-all shadow-md"
+              title="ดูและคัดลอกชุดสื่อตัวอย่างพร้อมใช้งาน"
+            >
+              <Sparkles size={15} className="text-emerald-300" />
+              <span>ชุดสื่อตัวอย่าง</span>
+            </button>
             <Link
               href="/smart-media-dashboard"
               className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-4 bg-[#003366]/50 hover:bg-[#003366]/85 text-[#CCFFFF] border border-cyan-400/40 rounded-xl text-[11px] sm:text-xs font-bold transition-all shadow-md"
@@ -735,7 +882,15 @@ export default function CreatePlaylistPage() {
               <LayoutDashboard size={14} className="sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">กลับศูนย์กลาง</span>
             </Link>
-
+            {/* 📚 ปุ่มกลับหน้าชุดสื่อตัวอย่าง */}
+            <Link
+              href="/playlistdashboard"
+              className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-4 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 rounded-xl text-[11px] sm:text-xs font-bold transition-all shadow-md"
+              title="ไปหน้าชุดสื่อตัวอย่าง"
+            >
+              <Library size={14} className="sm:w-4 sm:h-4 text-emerald-300" />
+              <span>กลับหน้าชุดสื่อตัวอย่าง</span>
+            </Link>
             <button
               type="button"
               onClick={() => setIsGuideOpen(true)}
@@ -802,11 +957,10 @@ export default function CreatePlaylistPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
-                  className={`w-full border p-3.5 rounded-xl outline-none transition-all text-white placeholder:text-slate-400 font-bold text-sm ${
-                    editingId
-                      ? 'bg-[#001122] border-amber-400 focus:border-amber-300 shadow-[0_0_15px_rgba(234,179,8,0.25)]'
-                      : 'bg-[#001122]/85 border-[#006666] focus:border-cyan-300 focus:shadow-[0_0_10px_rgba(34,211,238,0.25)]'
-                  }`}
+                  className={`w-full border p-3.5 rounded-xl outline-none transition-all text-white placeholder:text-slate-400 font-bold text-sm ${editingId
+                    ? 'bg-[#001122] border-amber-400 focus:border-amber-300 shadow-[0_0_15px_rgba(234,179,8,0.25)]'
+                    : 'bg-[#001122]/85 border-[#006666] focus:border-cyan-300 focus:shadow-[0_0_10px_rgba(34,211,238,0.25)]'
+                    }`}
                 />
               </div>
 
@@ -818,22 +972,20 @@ export default function CreatePlaylistPage() {
                   <button
                     type="button"
                     onClick={() => setType('music')}
-                    className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border transition-all ${
-                      type === 'music'
-                        ? 'bg-[#3333FF] text-white border-[#CCFFFF] shadow-[0_0_12px_#3333FF]'
-                        : 'bg-[#001122]/60 border-[#006666]/70 text-slate-200 hover:text-white hover:border-cyan-400/70'
-                    }`}
+                    className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border transition-all ${type === 'music'
+                      ? 'bg-[#3333FF] text-white border-[#CCFFFF] shadow-[0_0_12px_#3333FF]'
+                      : 'bg-[#001122]/60 border-[#006666]/70 text-slate-200 hover:text-white hover:border-cyan-400/70'
+                      }`}
                   >
                     <Headphones size={15} /> <span className="text-xs font-bold">สื่อ/เพลงฟัง</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setType('karaoke')}
-                    className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border transition-all ${
-                      type === 'karaoke'
-                        ? 'bg-[#006666] text-white border-[#CCFFFF] shadow-[0_0_12px_#006666]'
-                        : 'bg-[#001122]/60 border-[#006666]/70 text-slate-200 hover:text-white hover:border-cyan-400/70'
-                    }`}
+                    className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border transition-all ${type === 'karaoke'
+                      ? 'bg-[#006666] text-white border-[#CCFFFF] shadow-[0_0_12px_#006666]'
+                      : 'bg-[#001122]/60 border-[#006666]/70 text-slate-200 hover:text-white hover:border-cyan-400/70'
+                      }`}
                   >
                     <Mic2 size={15} /> <span className="text-xs font-bold">คาราโอเกะ</span>
                   </button>
@@ -892,11 +1044,10 @@ export default function CreatePlaylistPage() {
                   <button
                     type="button"
                     onClick={() => setShowNiivaaBadge(!showNiivaaBadge)}
-                    className={`px-3 py-1 rounded-lg text-[11px] font-black tracking-widest border transition-all active:scale-95 shrink-0 ${
-                      showNiivaaBadge
-                        ? 'bg-[#006666] text-white border-[#CCFFFF] shadow-[0_0_10px_rgba(0,102,102,0.7)]'
-                        : 'bg-white/5 border-slate-500/60 text-slate-200'
-                    }`}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-black tracking-widest border transition-all active:scale-95 shrink-0 ${showNiivaaBadge
+                      ? 'bg-[#006666] text-white border-[#CCFFFF] shadow-[0_0_10px_rgba(0,102,102,0.7)]'
+                      : 'bg-white/5 border-slate-500/60 text-slate-200'
+                      }`}
                   >
                     {showNiivaaBadge ? 'ON' : 'OFF'}
                   </button>
@@ -919,11 +1070,10 @@ export default function CreatePlaylistPage() {
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className={`flex-1 py-3.5 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all active:scale-95 ${
-                    editingId
-                      ? 'bg-gradient-to-r from-yellow-600 to-amber-500 hover:shadow-[0_0_20px_rgba(234,179,8,0.45)] border border-amber-300'
-                      : 'bg-gradient-to-r from-[#006666] to-[#3333FF] hover:shadow-[0_0_20px_rgba(51,51,255,0.45)] border border-cyan-400/30'
-                  }`}
+                  className={`flex-1 py-3.5 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all active:scale-95 ${editingId
+                    ? 'bg-gradient-to-r from-yellow-600 to-amber-500 hover:shadow-[0_0_20px_rgba(234,179,8,0.45)] border border-amber-300'
+                    : 'bg-gradient-to-r from-[#006666] to-[#3333FF] hover:shadow-[0_0_20px_rgba(51,51,255,0.45)] border border-cyan-400/30'
+                    }`}
                 >
                   {isSaving ? 'SAVING...' : editingId ? 'บันทึกการแก้ไข' : 'สร้างอัลบั้ม'}
                 </button>
@@ -1051,21 +1201,19 @@ export default function CreatePlaylistPage() {
                     <div
                       key={item.id}
                       onClick={() => setSelectedPlaylistId(item.id)}
-                      className={`group flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-2.5 rounded-2xl border transition-all duration-200 relative shadow-md cursor-pointer ${
-                        editingId === item.id
-                          ? 'bg-amber-900/25 border-amber-400/70 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
-                          : isSelected
+                      className={`group flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-2.5 rounded-2xl border transition-all duration-200 relative shadow-md cursor-pointer ${editingId === item.id
+                        ? 'bg-amber-900/25 border-amber-400/70 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
+                        : isSelected
                           ? 'bg-[#003366]/45 border-cyan-400 shadow-[0_0_16px_rgba(34,211,238,0.22)]'
                           : 'bg-[#003366]/15 hover:bg-[#003366]/35 border-[#006666]/35 hover:border-cyan-400/60'
-                      }`}
+                        }`}
                     >
                       {/* ไอคอนโหมด + สัญลักษณ์เลือก */}
                       <div
-                        className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 shadow-[0_0_8px_rgba(0,102,102,0.4)] relative ${
-                          item.type === 'karaoke'
-                            ? 'bg-[#002222] border-cyan-400/60'
-                            : 'bg-[#001133] border-sky-400/50'
-                        }`}
+                        className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 shadow-[0_0_8px_rgba(0,102,102,0.4)] relative ${item.type === 'karaoke'
+                          ? 'bg-[#002222] border-cyan-400/60'
+                          : 'bg-[#001133] border-sky-400/50'
+                          }`}
                       >
                         {item.type === 'karaoke' ? (
                           <Mic2 size={15} className="text-cyan-300" />
@@ -1106,11 +1254,10 @@ export default function CreatePlaylistPage() {
                         <button
                           type="button"
                           onClick={() => setShareModalPlaylist(item)}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1 ${
-                            item.is_public
-                              ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/60 hover:bg-emerald-500/35 shadow-[0_0_10px_rgba(16,185,129,0.25)]'
-                              : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/45 hover:bg-cyan-500/30'
-                          }`}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1 ${item.is_public
+                            ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/60 hover:bg-emerald-500/35 shadow-[0_0_10px_rgba(16,185,129,0.25)]'
+                            : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/45 hover:bg-cyan-500/30'
+                            }`}
                           title="ตั้งค่าการแชร์สาธารณะ"
                         >
                           <Share2 size={13} />
@@ -1129,11 +1276,10 @@ export default function CreatePlaylistPage() {
                         <button
                           type="button"
                           onClick={() => handleEditClick(item)}
-                          className={`p-1.5 rounded-lg border transition-colors ${
-                            editingId === item.id
-                              ? 'bg-amber-500 text-slate-950 border-amber-300'
-                              : 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/40 text-amber-300'
-                          }`}
+                          className={`p-1.5 rounded-lg border transition-colors ${editingId === item.id
+                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            : 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/40 text-amber-300'
+                            }`}
                           title="แก้ไข"
                         >
                           <Pencil size={13} />

@@ -16,7 +16,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  LayoutGrid,Play,
+  LayoutGrid,Play,Library,
   SlidersHorizontal,
   Disc3,
   Search,
@@ -234,6 +234,11 @@ export default function SmartKaraokePage({ params }: { params: any }) {
   const [promoId, setPromoId] = useState<string | null>(null);
   const [tracks, setTracks] = useState<any[]>([]);
   const [playlistInfo, setPlaylistInfo] = useState<any>(null);
+  // 🎬 ตรวจสอบว่ากำลังเปิดชม "ชุดสื่อตัวอย่าง" อยู่หรือไม่ (เช็กจาก is_global หรือพารามิเตอร์ ?sample=true)
+  const isSamplePlaylist =
+    Boolean(playlistInfo?.is_global) || searchParams.get('sample') === 'true';
+  const [isSampleBarMinimized, setIsSampleBarMinimized] = useState(false);
+
   const [allPlaylists, setAllPlaylists] = useState<any[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showNextQueue, setShowNextQueue] = useState(false);
@@ -1490,6 +1495,33 @@ const isValidMode = (title: string) => {
         }
         .custom-scrollbar::-webkit-scrollbar-thumb:hover {
           background: linear-gradient(180deg, #67e8f9 0%, #38bdf8 100%);
+        }
+          @keyframes sample-glow-cyan {
+          0%, 100% {
+            box-shadow: 0 0 8px rgba(34, 211, 238, 0.45), 0 0 18px rgba(6, 182, 212, 0.35);
+            border-color: #22d3ee;
+          }
+          50% {
+            box-shadow: 0 0 16px rgba(103, 232, 249, 0.95), 0 0 30px rgba(34, 211, 238, 0.65);
+            border-color: #a5f3fc;
+          }
+        }
+        @keyframes sample-glow-amber {
+          0%, 100% {
+            box-shadow: 0 0 8px rgba(251, 191, 36, 0.5), 0 0 18px rgba(245, 158, 11, 0.35);
+            border-color: #fbbf24;
+          }
+          50% {
+            box-shadow: 0 0 18px rgba(253, 224, 71, 1), 0 0 32px rgba(251, 191, 36, 0.75);
+            border-color: #fef08a;
+          }
+        }
+        .animate-sample-glow-cyan {
+          animation: sample-glow-cyan 1.6s ease-in-out infinite;
+        }
+        .animate-sample-glow-amber {
+          animation: sample-glow-amber 1.6s ease-in-out infinite;
+          animation-delay: 0.8s;
         }
       `}</style>
 
@@ -3030,6 +3062,70 @@ const isValidMode = (title: string) => {
               setQuery('');
             }}
           />
+        )}
+        {/* ✨ แถบปุ่มลอยเรืองแสงเตือนขณะชมชุดสื่อตัวอย่าง (กันผู้ใช้เผลอเพิ่มเพลงลงคิวตัวอย่าง) */}
+        {isSamplePlaylist && !isFullscreen && (
+          isSampleBarMinimized ? (
+            <button
+              type="button"
+              onClick={() => setIsSampleBarMinimized(false)}
+              className="fixed bottom-4 left-4 z-[10004] px-3.5 py-2 rounded-full bg-[#0a1128]/95 border-2 border-amber-400 text-amber-200 font-black text-xs shadow-2xl animate-sample-glow-amber flex items-center gap-2 hover:scale-105 transition-transform"
+              title="เปิดแถบทางลัดชุดสื่อตัวอย่าง"
+            >
+              <span>🎬 โหมดชุดสื่อตัวอย่าง</span>
+            </button>
+          ) : (
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[10004] w-[95vw] sm:w-auto max-w-2xl">
+              <div className="bg-[#0a1128]/92 backdrop-blur-xl border border-cyan-400/40 rounded-2xl sm:rounded-full px-3 py-2.5 sm:px-4 shadow-[0_14px_40px_rgba(0,0,0,0.85)] flex flex-col sm:flex-row items-center gap-2.5">
+                {/* ป้ายแจ้งเตือนสถานะ */}
+                <div className="flex items-center justify-between w-full sm:w-auto gap-2 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-white bg-white/10 border border-white/15 px-2.5 py-1 rounded-full whitespace-nowrap">
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                    กำลังชมชุดสื่อตัวอย่าง
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsSampleBarMinimized(true)}
+                    className="sm:hidden p-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10"
+                    title="ย่อแถบนี้"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                {/* ปุ่มทางเลือก 2 สีเรืองแสงสลับจังหวะ */}
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  {/* ปุ่ม 1: สีฟ้าไซอัน -> กลับหน้าชุดสื่อตัวอย่าง */}
+                  <Link
+                    href="/playlistdashboard"
+                    className="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl sm:rounded-full bg-[#062c43] hover:bg-cyan-400 text-cyan-200 hover:text-slate-950 border-2 border-cyan-400 font-black text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 whitespace-nowrap animate-sample-glow-cyan"
+                  >
+                    <Library size={15} />
+                    <span>กลับหน้าชุดสื่อตัวอย่าง</span>
+                  </Link>
+
+                  {/* ปุ่ม 2: สีเหลืองทอง -> ไปสร้างชุดสื่อส่วนตัว */}
+                  <Link
+                    href="/create-playlist"
+                    className="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl sm:rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 border-2 border-amber-300 font-black text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 whitespace-nowrap animate-sample-glow-amber"
+                  >
+                    <Plus size={15} strokeWidth={3} />
+                    <span>ไปสร้างชุดสื่อส่วนตัว</span>
+                  </Link>
+                </div>
+
+                {/* ปุ่มย่อเก็บบนจอคอม */}
+                <button
+                  type="button"
+                  onClick={() => setIsSampleBarMinimized(true)}
+                  className="hidden sm:flex p-1.5 rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                  title="ย่อแถบนี้ไว้ที่มุมล่างซ้าย"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+          )
         )}
       </div>
     </main>
