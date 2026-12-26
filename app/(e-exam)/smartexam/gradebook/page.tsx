@@ -1493,14 +1493,14 @@ function GradebookContent() {
                   onClick={handleOpenSmartSchoolImport}
                   className="flex-1 md:flex-none px-4 py-2 bg-teal-600 text-white border border-teal-300/50 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-teal-500 transition shadow"
                 >
-                  <GraduationCap size={16} /> นำเข้าจาก SmartSchool
+                  <GraduationCap size={16} /> นำเข้ารายชื่อนักเรียนจาก SmartSchool
                 </button>
               )}
               <button
                 onClick={() => setIsPasteModalOpen(true)}
                 className="flex-1 md:flex-none px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-blue-500 transition shadow"
               >
-                <ClipboardPaste size={15} /> วางรายชื่อจาก Excel
+                <ClipboardPaste size={15} /> คัดลอกรายชื่อจาก Excel มาวาง
               </button>
             </div>
           </div>
