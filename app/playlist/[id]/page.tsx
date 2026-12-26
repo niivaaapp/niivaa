@@ -16,7 +16,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  LayoutGrid,
+  LayoutGrid,Play,
   SlidersHorizontal,
   Disc3,
   Search,
@@ -2618,6 +2618,27 @@ const isValidMode = (title: string) => {
                               </span>
                             )}
                           </div>
+                          {/* 👇 วางปุ่มสามเหลี่ยมเล่นเพลงตรงนี้ (เหนือปุ่มตั้งค่า Settings) */}
+                          <button
+                            type="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const songTitle =
+                                track.master_songs?.title || track.title || '';
+                              startApp(track.video_id, true);
+                              await updateCurrentPlayingRoom(track.video_id, songTitle);
+                            }}
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all active:scale-90 shrink-0 ${
+                              isPlaying
+                                ? 'bg-emerald-500 text-slate-950 shadow-[0_0_10px_rgba(16,185,129,0.6)]'
+                                : isLightQueue
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                                : 'bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-300'
+                            }`}
+                            title={isPlaying ? 'กำลังเล่นเพลงนี้ (แตะเพื่อเริ่มใหม่)' : 'แตะเพื่อเล่นเพลงนี้ทันที'}
+                          >
+                            <Play size={13} className="fill-current ml-0.5" />
+                          </button>
 
                           <button
                             type="button"
