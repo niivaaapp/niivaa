@@ -19,7 +19,7 @@ import {
     HelpCircle,
     Sparkles,
     CheckCircle2,
-    Library
+    Library, ShieldCheck
 } from 'lucide-react';
 
 // ฟังก์ชันแมปไอคอนตามชื่อหมวดหมู่
@@ -51,7 +51,38 @@ export default function WelcomePlaylistDashboard() {
     // State สำหรับ Slide-over Drawer คู่มือการใช้งาน
     const [showManual, setShowManual] = useState(false);
     const [userEmail, setUserEmail] = useState<string | null>(null);
+    const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+    useEffect(() => {
+        const fetchUser = async () => {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return;
+            setUserEmail(user.email || null);
 
+            // 1. ตรวจจากอีเมลในตัวแปรสภาพแวดล้อม (.env.local / Vercel)
+            const adminEmails = (process.env.NEXT_PUBLIC_SUPER_ADMIN_EMAILS || '')
+                .split(',')
+                .map((e) => e.trim().toLowerCase())
+                .filter(Boolean);
+            const isEmailAdmin = Boolean(
+                user.email && adminEmails.includes(user.email.toLowerCase())
+            );
+
+            // 2. ตรวจจากคอลัมน์ role ในตาราง profiles (ถ้ามีใช้งาน)
+            let isRoleAdmin = false;
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('role')
+                .eq('id', user.id)
+                .maybeSingle();
+
+            if (profile?.role === 'super_admin' || profile?.role === 'admin') {
+                isRoleAdmin = true;
+            }
+
+            setIsSuperAdmin(isEmailAdmin || isRoleAdmin);
+        };
+        fetchUser();
+    }, []);
     // ✨ State สำหรับแอนิเมชันแสงวิ่งวนทีละการ์ด + เรืองแสงทุกการ์ดเมื่อกดปุ่มเลือกชม
     const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
     const [isHoveringCards, setIsHoveringCards] = useState<boolean>(false);
@@ -339,7 +370,16 @@ export default function WelcomePlaylistDashboard() {
                             <LayoutDashboard size={14} className="sm:w-4 sm:h-4" />
                             <span className="hidden sm:inline">กลับศูนย์กลาง</span>
                         </Link>
-
+                        {isSuperAdmin && (
+                            <Link
+                                href="/super-dashboard"
+                                className="flex items-center justify-center gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/70 rounded-xl text-[10px] sm:text-xs font-black transition-all shadow-[0_0_14px_rgba(16,185,129,0.3)] hover:shadow-[0_0_20px_rgba(52,211,153,0.55)]"
+                                title="เฉพาะ Super Admin: เปิดหน้า Super Dashboard"
+                            >
+                                <ShieldCheck size={15} className="text-emerald-300 shrink-0" />
+                                <span>Super Dashboard</span>
+                            </Link>
+                        )}
                         <button
                             onClick={() => supabase.auth.signOut().then(() => router.push('/'))}
                             className="flex items-center gap-2 px-3 py-2 sm:px-4 bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/30 rounded-xl text-[10px] sm:text-xs font-bold transition-all"
@@ -409,13 +449,12 @@ export default function WelcomePlaylistDashboard() {
                                                 <div
                                                     key={item.id}
                                                     onClick={() => handleViewPlaylist(item.id)}
-                                                    className={`relative p-5 rounded-2xl border-2 bg-gradient-to-br ${cat.color} flex flex-col justify-between gap-4 group hover:scale-[1.03] cursor-pointer transition-all duration-500 hover:border-cyan-300 hover:shadow-[0_0_24px_rgba(34,211,238,0.5)] ${
-                                                        isBurstHighlight
-                                                            ? 'card-burst scale-[1.02]'
-                                                            : isSpotlight
+                                                    className={`relative p-5 rounded-2xl border-2 bg-gradient-to-br ${cat.color} flex flex-col justify-between gap-4 group hover:scale-[1.03] cursor-pointer transition-all duration-500 hover:border-cyan-300 hover:shadow-[0_0_24px_rgba(34,211,238,0.5)] ${isBurstHighlight
+                                                        ? 'card-burst scale-[1.02]'
+                                                        : isSpotlight
                                                             ? 'card-spotlight scale-[1.025]'
                                                             : 'card-ambient'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {/* ป้ายวิบวับเล็กๆ เมื่อการ์ดใบนี้กำลังอยู่ในรอบแสงวิ่งวน */}
                                                     {isSpotlight && (
