@@ -357,7 +357,22 @@ export function EventSurveyClient(props: Props) {
                   className={`${inputCls} pl-11`}
                 />
               </div>
-
+<div className="flex items-center justify-between text-xs text-slate-300">
+                <span>
+                  {memberSearch.trim()
+                    ? `พบ ${filteredMembers.length} จากทั้งหมด ${sortedMembers.length} คน`
+                    : `แสดงรายชื่อทั้งหมด ${sortedMembers.length} คน (เรียงตามเลขที่สมาชิก)`}
+                </span>
+                {memberSearch.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setMemberSearch('')}
+                    className="text-cyan-200 underline hover:text-white"
+                  >
+                    ล้างคำค้นหา
+                  </button>
+                )}
+              </div>
               <div className="max-h-60 overflow-y-auto rounded-xl border border-white/15 bg-[#0a1128]/70 p-1.5">
                 {filteredMembers.map((m) => {
                   const answered = existingResponses.find((r) => r.member_id === m.id);
