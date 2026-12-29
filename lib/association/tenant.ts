@@ -79,11 +79,20 @@ export async function requireAssociationTenant(
     redirect(`/smartassociation/${encodeURIComponent(assoc.slug)}/dashboard`);
   }
 
-  const { data: themeRow } = await db
+  const { data: themeRow, error: themeErr } = await db
     .from('association_themes')
-    .select('bg_primary, bg_modal, border_accent, btn_primary')
+    .select(
+      'bg_primary, bg_modal, border_accent, btn_primary, text_primary, text_modal'
+    )
     .eq('association_id', assoc.id)
     .maybeSingle();
+
+  if (themeErr) {
+    console.error(
+      'requireAssociationTenant association_themes error:',
+      themeErr.message
+    );
+  }
 
   const fallback = THEME_PRESETS[0];
   const theme = {
@@ -91,6 +100,8 @@ export async function requireAssociationTenant(
     bgModal: themeRow?.bg_modal || fallback.bgModal,
     borderAccent: themeRow?.border_accent || fallback.borderAccent,
     btnPrimary: themeRow?.btn_primary || fallback.btnPrimary,
+    textPrimary: themeRow?.text_primary || fallback.textPrimary || '#FFFFFF',
+    textModal: themeRow?.text_modal || fallback.textModal || '#FFFFFF',
   };
 
   return {

@@ -1,7 +1,7 @@
-// src/components/association/OnboardingWizard.tsx
+// components/association/OnboardingWizard.tsx
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Building2,
@@ -13,8 +13,13 @@ import {
   Palette,
   Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
-import { completeOnboardingAction, type OnboardingPayload } from '@/app/(association)/smartassociation/onboarding/actions';
+import {
+  completeOnboardingAction,
+  updateOnboardingLogoAction,
+  type OnboardingPayload,
+} from '@/app/(association)/smartassociation/onboarding/actions';
 import {
   ASSOC_TYPE_OPTIONS,
   BANNER_TEMPLATES,
@@ -25,6 +30,11 @@ import {
   type AssocType,
   type LogoBgMode,
 } from '@/lib/association/theme-presets';
+import {
+  getReadableTextColor,
+  normalizeHexColor,
+  type AssociationTheme,
+} from '@/lib/association/theme-utils';
 import { uploadAssociationAsset } from '@/lib/association/image-compress';
 import { formatDigits } from '@/lib/association/finance-math';
 import { ThemeColorEditor } from './ThemeColorEditor';
@@ -54,10 +64,14 @@ interface InitialAssociation {
   default_digit_mode?: 'ARABIC' | 'THAI' | null;
 }
 
+export interface InitialThemeConfig extends Partial<AssociationTheme> {
+  presetKey?: string | null;
+}
+
 const STEPS = [
   { id: 1, label: 'ข้อมูลสมาคม', icon: Building2 },
   { id: 2, label: 'ผู้บริหาร & ติดต่อ', icon: UserCheck },
-  { id: 3, label: 'โลโก้ & ธีม 4 สี', icon: Palette },
+  { id: 3, label: 'โลโก้ & ธีมสี', icon: Palette },
   { id: 4, label: 'แบนเนอร์แรก', icon: ImageIcon },
   { id: 5, label: 'การเงินตั้งต้น', icon: Landmark },
 ] as const;
@@ -65,13 +79,39 @@ const STEPS = [
 const INPUT_CLS =
   'h-10 w-full rounded-lg border border-white/20 bg-[#0a1128] px-3 text-sm text-white placeholder:text-slate-400 focus:border-cyan-300 focus:outline-none';
 const LABEL_CLS = 'mb-1 block text-xs font-medium text-slate-200';
+const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-export function OnboardingWizard({ initialAssociation }: { initialAssociation: InitialAssociation | null }) {
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function OnboardingWizard({
+  initialAssociation,
+  initialTheme,
+}: {
+  initialAssociation: InitialAssociation | null;
+  initialTheme?: InitialThemeConfig | null;
+}) {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  // จัดการไฟล์โลโก้ที่เลือกก่อนมี associationId (แสดงตัวอย่างทันที แล้วค่อยอัปโหลดหลังจบขั้นตอนที่ 5)
+  const [pendingLogoFile, setPendingLogoFile] = useState<File | null>(null);
+  const [pendingLogoPreview, setPendingLogoPreview] = useState<string>('');
+  const [logoNotice, setLogoNotice] = useState<string | null>(null);
+  const [createdReadySlug, setCreatedReadySlug] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pendingLogoPreview) URL.revokeObjectURL(pendingLogoPreview);
+    };
+  }, [pendingLogoPreview]);
 
   const defaultPreset = THEME_PRESETS[0];
   const defaultBanner = BANNER_TEMPLATES[0];
@@ -102,11 +142,13 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
     lineOaId: initialAssociation?.line_oa_id ?? '',
     logoUrl: initialAssociation?.logo_url ?? '',
     logoBgMode: initialAssociation?.logo_bg_mode ?? 'WHITE_CIRCLE',
-    presetKey: defaultPreset.key,
-    bgPrimary: defaultPreset.bgPrimary,
-    bgModal: defaultPreset.bgModal,
-    borderAccent: defaultPreset.borderAccent,
-    btnPrimary: defaultPreset.btnPrimary,
+    presetKey: initialTheme?.presetKey || defaultPreset.key,
+    bgPrimary: initialTheme?.bgPrimary || defaultPreset.bgPrimary,
+    bgModal: initialTheme?.bgModal || defaultPreset.bgModal,
+    borderAccent: initialTheme?.borderAccent || defaultPreset.borderAccent,
+    btnPrimary: initialTheme?.btnPrimary || defaultPreset.btnPrimary,
+    textPrimary: initialTheme?.textPrimary || defaultPreset.textPrimary,
+    textModal: initialTheme?.textModal || defaultPreset.textModal,
     bannerMode: 'STUDIO_TEMPLATE',
     bannerTemplateKey: defaultBanner.key,
     bannerTitle: defaultBanner.defaultTitle,
@@ -128,10 +170,23 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
   });
 
   const fundPreview = useMemo(() => FUND_PRESETS_BY_TYPE[form.assocType], [form.assocType]);
+  const displayedLogoUrl = pendingLogoPreview || form.logoUrl || '';
+  const primaryBtnTextColor = getReadableTextColor(form.btnPrimary);
 
   function update<K extends keyof OnboardingPayload>(key: K, value: OnboardingPayload[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
     setError(null);
+  }
+
+  function clearPendingLogo() {
+    setPendingLogoFile(null);
+    setPendingLogoPreview('');
+    setLogoNotice(null);
+  }
+
+  function clearLogo() {
+    clearPendingLogo();
+    update('logoUrl', '');
   }
 
   function validateStep(current: number): boolean {
@@ -151,6 +206,21 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
         return false;
       }
     }
+    if (current === 3) {
+      const colorChecks: Array<[string, string]> = [
+        ['สีพื้นหลังหลัก', form.bgPrimary],
+        ['สีพื้นหลัง Modal / Card', form.bgModal],
+        ['สีเส้น / ขอบเน้น', form.borderAccent],
+        ['สีปุ่มหลัก', form.btnPrimary],
+        ['สีฟ้อนต์หน้าเว็บทั่วไป', form.textPrimary],
+        ['สีฟ้อนต์ใน Modal / Card', form.textModal],
+      ];
+      const bad = colorChecks.find(([, val]) => !HEX_RE.test(val.trim()));
+      if (bad) {
+        setError(`กรุณากรอกรหัสสี "${bad[0]}" ให้ครบในรูปแบบ #RRGGBB (เช่น #FFFFFF)`);
+        return false;
+      }
+    }
     if (current === 4 && form.bannerTitle.trim().length < 2) {
       setError('กรุณาระบุหัวข้อแบนเนอร์');
       return false;
@@ -161,32 +231,98 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
 
   async function handleFileUpload(file: File | undefined, kind: 'logo' | 'banner') {
     if (!file) return;
-    if (!form.associationId) {
-      // แสดง Preview ชั่วคราวด้วย Object URL หากยังไม่มี associationId (หรือเปลี่ยนมาใช้ API upload ที่รับ draft id)
-      setError('กรุณาบันทึก Draft สมาคมก่อนอัปโหลดขึ้น R2 หรือวาง URL ภาพตรง ๆ ได้ชั่วคราว');
+    setError(null);
+
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setError('รองรับเฉพาะไฟล์รูปภาพ PNG, JPG หรือ WebP เท่านั้น');
       return;
     }
+
+    // กรณีสร้างสมาคมใหม่และยังไม่มี associationId
+    if (!form.associationId) {
+      if (kind === 'logo') {
+        const previewUrl = URL.createObjectURL(file);
+        setPendingLogoFile(file);
+        setPendingLogoPreview(previewUrl);
+        update('logoUrl', '');
+        setLogoNotice(
+          'แสดงตัวอย่างโลโก้แล้ว ระบบจะอัปโหลดขึ้น R2 และบันทึกให้อัตโนมัติเมื่อกดเสร็จสิ้นในขั้นตอนที่ 5'
+        );
+        return;
+      }
+      setError(
+        'ภาพแบนเนอร์ยังต้องสร้างสมาคมให้เสร็จก่อนอัปโหลดขึ้น R2 (แนะนำใช้ Banner Studio ในขั้นตอนที่ 4 ไปก่อน แล้วอัปโหลดภาพทีหลังในหน้าตั้งค่าได้ครับ)'
+      );
+      return;
+    }
+
     setUploading(true);
-    setError(null);
     const res = await uploadAssociationAsset(form.associationId, file, kind);
     setUploading(false);
-    if (res.error) {
-      setError(res.error);
+
+    if (res.error || !res.url) {
+      setError(res.error ?? 'อัปโหลดไฟล์ไม่สำเร็จ');
       return;
     }
-    if (kind === 'logo') update('logoUrl', res.url);
-    else update('bannerImageUrl', res.url);
+
+    if (kind === 'logo') {
+      clearPendingLogo();
+      update('logoUrl', res.url);
+      setLogoNotice('อัปโหลดโลโก้ขึ้น R2 สำเร็จแล้ว');
+    } else {
+      update('bannerImageUrl', res.url);
+    }
   }
 
   function handleSubmit(skipFinance: boolean) {
+    if (createdReadySlug) {
+      router.push('/smartassociation/dashboard');
+      router.refresh();
+      return;
+    }
     if (!validateStep(step)) return;
-    const payload: OnboardingPayload = { ...form, skipFinanceSetup: skipFinance };
+
+    // หากมีไฟล์โลโก้ชั่วคราว ให้ส่ง logoUrl เป็นค่าว่างผ่าน Zod ก่อน แล้วค่อยอัปโหลดหลังได้ associationId
+    const payload: OnboardingPayload = {
+      ...form,
+      logoUrl: pendingLogoFile ? '' : (form.logoUrl ?? '').trim(),
+      skipFinanceSetup: skipFinance,
+    };
+
     startTransition(async () => {
       const res = await completeOnboardingAction(payload);
       if (!res.ok) {
         setError(res.error);
         return;
       }
+
+      if (pendingLogoFile) {
+        setUploading(true);
+        const upRes = await uploadAssociationAsset(res.associationId, pendingLogoFile, 'logo');
+        setUploading(false);
+
+        if (upRes.error || !upRes.url) {
+          setCreatedReadySlug(res.slug);
+          setError(
+            `สร้างสมาคมเรียบร้อยแล้ว แต่อัปโหลดโลโก้ไม่สำเร็จ: ${
+              upRes.error ?? 'ไม่ทราบสาเหตุ'
+            } — กดปุ่ม "เข้าสู่แดชบอร์ด" เพื่อไปอัปโหลดโลโก้ภายหลังได้ครับ`
+          );
+          return;
+        }
+
+        const saveLogoRes = await updateOnboardingLogoAction(res.associationId, upRes.url, res.slug);
+        if (!saveLogoRes.ok) {
+          setCreatedReadySlug(res.slug);
+          setError(
+            `สร้างสมาคมและอัปโหลดไฟล์แล้ว แต่บันทึกลิงก์โลโก้ไม่สำเร็จ: ${saveLogoRes.error} — กดปุ่ม "เข้าสู่แดชบอร์ด" ได้เลยครับ`
+          );
+          return;
+        }
+
+        clearPendingLogo();
+      }
+
       router.push('/smartassociation/dashboard');
       router.refresh();
     });
@@ -195,7 +331,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
   return (
     <div
       className="rounded-2xl border border-[#98FB98]/40 bg-[#002B49]/90 p-5 shadow-2xl sm:p-7"
-      style={{ borderColor: `${form.borderAccent}80` }}
+      style={{ borderColor: `${normalizeHexColor(form.borderAccent, '#98FB98')}80` }}
     >
       {/* Header & Progress */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/15 pb-4">
@@ -220,8 +356,13 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <button
               key={s.id}
               type="button"
-              onClick={() => (s.id < step ? setStep(s.id) : validateStep(step) && s.id === step + 1 && setStep(s.id))}
-              className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-2.5 text-center transition ${
+              disabled={Boolean(createdReadySlug)}
+              onClick={() =>
+                s.id < step
+                  ? setStep(s.id)
+                  : validateStep(step) && s.id === step + 1 && setStep(s.id)
+              }
+              className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-2.5 text-center transition disabled:cursor-not-allowed disabled:opacity-60 ${
                 active
                   ? 'border-[#98FB98] bg-[#0a1128] text-white'
                   : done
@@ -229,7 +370,11 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
                   : 'border-white/10 bg-[#0B1528]/50 text-slate-400'
               }`}
             >
-              {done ? <CheckCircle2 className="h-4 w-4 text-[#98FB98]" /> : <Icon className="h-4 w-4" />}
+              {done ? (
+                <CheckCircle2 className="h-4 w-4 text-[#98FB98]" />
+              ) : (
+                <Icon className="h-4 w-4" />
+              )}
               <span className="hidden text-[11px] font-medium sm:block">{s.label}</span>
             </button>
           );
@@ -284,7 +429,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <label className={LABEL_CLS}>ชื่อภาษาอังกฤษ (ถ้ามี)</label>
               <input
                 className={INPUT_CLS}
-                value={form.nameEn}
+                value={form.nameEn ?? ''}
                 onChange={(e) => update('nameEn', e.target.value)}
                 placeholder="Surin Retired Administrators Association"
               />
@@ -293,7 +438,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <label className={LABEL_CLS}>ชื่อย่อสำหรับ Prefix เอกสาร</label>
               <input
                 className={INPUT_CLS}
-                value={form.shortNameTh}
+                value={form.shortNameTh ?? ''}
                 onChange={(e) => update('shortNameTh', e.target.value)}
                 placeholder="เช่น สบม."
               />
@@ -301,12 +446,14 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <div className="sm:col-span-2">
               <label className={LABEL_CLS}>URL Slug หน้าเว็บสาธารณะ *</label>
               <div className="flex items-center overflow-hidden rounded-lg border border-white/20 bg-[#0a1128]">
-                <span className="border-r border-white/15 px-3 text-xs text-cyan-200">niivaa.com/a/</span>
+                <span className="border-r border-white/15 px-3 text-xs text-cyan-200">
+                  niivaa.com/a/
+                </span>
                 <input
                   className="h-10 flex-1 bg-transparent px-3 font-mono text-sm text-white focus:outline-none"
                   value={form.slug}
                   onChange={(e) => update('slug', sanitizeSlug(e.target.value))}
-                  placeholder="surin-retired-exec"
+                  placeholder="surin-rssa"
                 />
               </div>
             </div>
@@ -328,7 +475,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
                   <label className={LABEL_CLS}>เลขทะเบียนสมาคม (ส.ค.4)</label>
                   <input
                     className={INPUT_CLS}
-                    value={form.registrationNo}
+                    value={form.registrationNo ?? ''}
                     onChange={(e) => update('registrationNo', e.target.value)}
                     placeholder="เช่น จ.12/2565"
                   />
@@ -339,7 +486,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
                 <input
                   className={INPUT_CLS}
                   maxLength={13}
-                  value={form.taxId}
+                  value={form.taxId ?? ''}
                   onChange={(e) => update('taxId', e.target.value.replace(/\D/g, ''))}
                   placeholder="0993000xxxxxx"
                 />
@@ -374,7 +521,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <label className={LABEL_CLS}>เบอร์โทรนายกสมาคม</label>
             <input
               className={INPUT_CLS}
-              value={form.presidentPhone}
+              value={form.presidentPhone ?? ''}
               onChange={(e) => update('presidentPhone', e.target.value)}
               placeholder="08x-xxx-xxxx"
             />
@@ -384,7 +531,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <input
               type="email"
               className={INPUT_CLS}
-              value={form.presidentEmail}
+              value={form.presidentEmail ?? ''}
               onChange={(e) => update('presidentEmail', e.target.value)}
               placeholder="president@example.com"
             />
@@ -393,7 +540,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <label className={LABEL_CLS}>ชื่อเหรัญญิก (ถ้ามี)</label>
             <input
               className={INPUT_CLS}
-              value={form.treasurerName}
+              value={form.treasurerName ?? ''}
               onChange={(e) => update('treasurerName', e.target.value)}
             />
           </div>
@@ -401,43 +548,68 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <label className={LABEL_CLS}>ชื่อเลขานุการ (ถ้ามี)</label>
             <input
               className={INPUT_CLS}
-              value={form.secretaryName}
+              value={form.secretaryName ?? ''}
               onChange={(e) => update('secretaryName', e.target.value)}
             />
           </div>
-          <div className="sm:col-span-2 mt-2 border-t border-white/15 pt-4 text-sm font-semibold text-cyan-200">
+          <div className="mt-2 border-t border-white/15 pt-4 text-sm font-semibold text-cyan-200 sm:col-span-2">
             ที่ตั้งและช่องทางติดต่อกลางของสมาคม
           </div>
           <div>
             <label className={LABEL_CLS}>เบอร์โทรสำนักงานสมาคม</label>
-            <input className={INPUT_CLS} value={form.phone} onChange={(e) => update('phone', e.target.value)} />
+            <input
+              className={INPUT_CLS}
+              value={form.phone ?? ''}
+              onChange={(e) => update('phone', e.target.value)}
+            />
           </div>
           <div>
             <label className={LABEL_CLS}>อีเมลสมาคม</label>
-            <input type="email" className={INPUT_CLS} value={form.email} onChange={(e) => update('email', e.target.value)} />
+            <input
+              type="email"
+              className={INPUT_CLS}
+              value={form.email ?? ''}
+              onChange={(e) => update('email', e.target.value)}
+            />
           </div>
           <div className="sm:col-span-2">
             <label className={LABEL_CLS}>เลขที่ / หมู่ / ถนน</label>
-            <input className={INPUT_CLS} value={form.addressLine} onChange={(e) => update('addressLine', e.target.value)} />
+            <input
+              className={INPUT_CLS}
+              value={form.addressLine ?? ''}
+              onChange={(e) => update('addressLine', e.target.value)}
+            />
           </div>
           <div>
             <label className={LABEL_CLS}>ตำบล / แขวง</label>
-            <input className={INPUT_CLS} value={form.subdistrict} onChange={(e) => update('subdistrict', e.target.value)} />
+            <input
+              className={INPUT_CLS}
+              value={form.subdistrict ?? ''}
+              onChange={(e) => update('subdistrict', e.target.value)}
+            />
           </div>
           <div>
             <label className={LABEL_CLS}>อำเภอ / เขต</label>
-            <input className={INPUT_CLS} value={form.district} onChange={(e) => update('district', e.target.value)} />
+            <input
+              className={INPUT_CLS}
+              value={form.district ?? ''}
+              onChange={(e) => update('district', e.target.value)}
+            />
           </div>
           <div>
             <label className={LABEL_CLS}>จังหวัด</label>
-            <input className={INPUT_CLS} value={form.province} onChange={(e) => update('province', e.target.value)} />
+            <input
+              className={INPUT_CLS}
+              value={form.province ?? ''}
+              onChange={(e) => update('province', e.target.value)}
+            />
           </div>
           <div>
             <label className={LABEL_CLS}>รหัสไปรษณีย์</label>
             <input
               className={INPUT_CLS}
               maxLength={5}
-              value={form.postalCode}
+              value={form.postalCode ?? ''}
               onChange={(e) => update('postalCode', e.target.value.replace(/\D/g, ''))}
             />
           </div>
@@ -445,7 +617,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <label className={LABEL_CLS}>LINE OA ID (ถ้ามี)</label>
             <input
               className={INPUT_CLS}
-              value={form.lineOaId}
+              value={form.lineOaId ?? ''}
               onChange={(e) => update('lineOaId', e.target.value)}
               placeholder="@yourassociation"
             />
@@ -453,33 +625,75 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
         </div>
       )}
 
-      {/* Step 3 */}
+      {/* Step 3: โลโก้ & ธีม 6 สี (ช่องสี 5–6 รวมอยู่ใน ThemeColorEditor) */}
       {step === 3 && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 rounded-xl border border-white/15 bg-[#0B1528]/60 p-4 sm:grid-cols-[auto_1fr]">
             <div className="flex flex-col items-center gap-2">
-              <LogoAvatar src={form.logoUrl} alt={form.nameTh} mode={form.logoBgMode} sizeClass="h-20 w-20" />
-              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-300/60 bg-[#008080]/30 px-3 py-1.5 text-xs font-medium text-white hover:bg-[#008080]/50">
+              <LogoAvatar
+                src={displayedLogoUrl}
+                alt={form.nameTh || 'โลโก้สมาคม'}
+                mode={form.logoBgMode}
+                sizeClass="h-20 w-20"
+              />
+              <label
+                className={`flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-300/60 bg-[#008080]/30 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#008080]/50 ${
+                  uploading || isPending ? 'pointer-events-none opacity-60' : ''
+                }`}
+              >
                 <Upload className="h-3.5 w-3.5" />
-                {uploading ? 'กำลังอัปโหลด...' : 'อัปโหลดโลโก้'}
+                {uploading ? 'กำลังอัปโหลด...' : displayedLogoUrl ? 'เปลี่ยนโลโก้' : 'อัปโหลดโลโก้'}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  onChange={(e) => handleFileUpload(e.target.files?.[0], 'logo')}
+                  disabled={uploading || isPending}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    void handleFileUpload(file, 'logo');
+                    e.target.value = '';
+                  }}
                 />
               </label>
+              {displayedLogoUrl && !createdReadySlug && (
+                <button
+                  type="button"
+                  onClick={clearLogo}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/20 px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-red-400/60 hover:text-red-200"
+                >
+                  <X className="h-3 w-3" />
+                  ล้างโลโก้
+                </button>
+              )}
             </div>
+
             <div className="space-y-3">
               <div>
                 <label className={LABEL_CLS}>หรือวางลิงก์โลโก้ (Cloudflare R2 URL)</label>
                 <input
                   className={INPUT_CLS}
-                  value={form.logoUrl}
-                  onChange={(e) => update('logoUrl', e.target.value)}
+                  value={form.logoUrl ?? ''}
+                  onChange={(e) => {
+                    clearPendingLogo();
+                    update('logoUrl', e.target.value);
+                  }}
                   placeholder="https://cdn.niivaa.com/..."
                 />
               </div>
+
+              {pendingLogoFile && (
+                <p className="text-xs text-cyan-200">
+                  ไฟล์ที่เลือก: <span className="font-medium text-white">{pendingLogoFile.name}</span>{' '}
+                  ({formatFileSize(pendingLogoFile.size)})
+                </p>
+              )}
+
+              {logoNotice && (
+                <p className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                  {logoNotice}
+                </p>
+              )}
+
               <div>
                 <label className={LABEL_CLS}>รูปแบบกรอบรองพื้นโลโก้ (เหมาะกับไฟล์ JPG พื้นขาว)</label>
                 <div className="flex flex-wrap gap-2">
@@ -515,9 +729,11 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               bgModal: form.bgModal,
               borderAccent: form.borderAccent,
               btnPrimary: form.btnPrimary,
+              textPrimary: form.textPrimary,
+              textModal: form.textModal,
             }}
             assocName={form.nameTh}
-            logoUrl={form.logoUrl}
+            logoUrl={displayedLogoUrl}
             logoBgMode={form.logoBgMode}
             onChange={({ presetKey, theme }) =>
               setForm((prev) => ({
@@ -527,6 +743,8 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
                 bgModal: theme.bgModal,
                 borderAccent: theme.borderAccent,
                 btnPrimary: theme.btnPrimary,
+                textPrimary: theme.textPrimary ?? prev.textPrimary,
+                textModal: theme.textModal ?? prev.textModal,
               }))
             }
           />
@@ -587,11 +805,13 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
           ) : (
             <div className="grid grid-cols-1 gap-4 rounded-xl border border-white/15 bg-[#0B1528]/60 p-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className={LABEL_CLS}>URL ภาพแบนเนอร์ (แนะนำอัตราส่วน 4:1 เช่น 1600×400 px)</label>
+                <label className={LABEL_CLS}>
+                  URL ภาพแบนเนอร์ (แนะนำอัตราส่วน 4:1 เช่น 1600×400 px)
+                </label>
                 <div className="flex gap-2">
                   <input
                     className={INPUT_CLS}
-                    value={form.bannerImageUrl}
+                    value={form.bannerImageUrl ?? ''}
                     onChange={(e) => update('bannerImageUrl', e.target.value)}
                     placeholder="https://cdn.niivaa.com/banners/..."
                   />
@@ -602,7 +822,12 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                       className="hidden"
-                      onChange={(e) => handleFileUpload(e.target.files?.[0], 'banner')}
+                      disabled={uploading || isPending}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        void handleFileUpload(file, 'banner');
+                        e.target.value = '';
+                      }}
                     />
                   </label>
                 </div>
@@ -627,25 +852,33 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className={LABEL_CLS}>ป้ายข้อความ (Badge)</label>
-              <input className={INPUT_CLS} value={form.bannerBadge} onChange={(e) => update('bannerBadge', e.target.value)} />
+              <input
+                className={INPUT_CLS}
+                value={form.bannerBadge ?? ''}
+                onChange={(e) => update('bannerBadge', e.target.value)}
+              />
             </div>
             <div>
               <label className={LABEL_CLS}>ข้อความปุ่ม CTA</label>
               <input
                 className={INPUT_CLS}
-                value={form.bannerCtaLabel}
+                value={form.bannerCtaLabel ?? ''}
                 onChange={(e) => update('bannerCtaLabel', e.target.value)}
               />
             </div>
             <div className="sm:col-span-2">
               <label className={LABEL_CLS}>หัวข้อหลักแบนเนอร์ *</label>
-              <input className={INPUT_CLS} value={form.bannerTitle} onChange={(e) => update('bannerTitle', e.target.value)} />
+              <input
+                className={INPUT_CLS}
+                value={form.bannerTitle}
+                onChange={(e) => update('bannerTitle', e.target.value)}
+              />
             </div>
             <div className="sm:col-span-2">
               <label className={LABEL_CLS}>คำโปรยรอง</label>
               <input
                 className={INPUT_CLS}
-                value={form.bannerSubtitle}
+                value={form.bannerSubtitle ?? ''}
                 onChange={(e) => update('bannerSubtitle', e.target.value)}
               />
             </div>
@@ -674,7 +907,15 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               }}
             />
             <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-              <div className="max-w-xl space-y-2">
+              <div
+                className="max-w-xl space-y-2"
+                style={{
+                  color:
+                    form.bannerMode === 'UPLOAD_IMAGE'
+                      ? '#FFFFFF'
+                      : normalizeHexColor(form.textModal, '#FFFFFF'),
+                }}
+              >
                 {form.bannerBadge && (
                   <span
                     className="inline-block rounded-full border px-3 py-0.5 text-xs font-medium"
@@ -683,13 +924,13 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
                     {form.bannerBadge}
                   </span>
                 )}
-                <h2 className="text-xl font-bold text-white sm:text-2xl">{form.bannerTitle}</h2>
-                <p className="text-xs text-slate-200 sm:text-sm">{form.bannerSubtitle}</p>
+                <h2 className="text-xl font-bold sm:text-2xl">{form.bannerTitle}</h2>
+                <p className="text-xs opacity-85 sm:text-sm">{form.bannerSubtitle}</p>
               </div>
               {form.bannerCtaLabel && (
                 <span
-                  className="rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow"
-                  style={{ backgroundColor: form.btnPrimary }}
+                  className="rounded-xl px-4 py-2.5 text-sm font-semibold shadow"
+                  style={{ backgroundColor: form.btnPrimary, color: primaryBtnTextColor }}
                 >
                   {form.bannerCtaLabel}
                 </span>
@@ -708,7 +949,9 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <select
                 className={INPUT_CLS}
                 value={form.fiscalYearStartMonth}
-                onChange={(e) => update('fiscalYearStartMonth', Number(e.target.value) === 10 ? 10 : 1)}
+                onChange={(e) =>
+                  update('fiscalYearStartMonth', Number(e.target.value) === 10 ? 10 : 1)
+                }
               >
                 <option value={1}>1 มกราคม – 31 ธันวาคม (ปีปฏิทิน)</option>
                 <option value={10}>1 ตุลาคม – 30 กันยายน (ปีงบราชการ)</option>
@@ -719,10 +962,14 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <select
                 className={INPUT_CLS}
                 value={form.defaultDigitMode}
-                onChange={(e) => update('defaultDigitMode', e.target.value === 'THAI' ? 'THAI' : 'ARABIC')}
+                onChange={(e) =>
+                  update('defaultDigitMode', e.target.value === 'THAI' ? 'THAI' : 'ARABIC')
+                }
               >
                 <option value="ARABIC">เลขอารบิก (1,250.00)</option>
-                <option value="THAI">เลขไทย TH Sarabun IT๙ ({formatDigits('1,250.00', 'THAI')})</option>
+                <option value="THAI">
+                  เลขไทย TH Sarabun IT๙ ({formatDigits('1,250.00', 'THAI')})
+                </option>
               </select>
             </div>
           </div>
@@ -744,14 +991,14 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
           </div>
 
           <div className="grid grid-cols-1 gap-4 rounded-xl border border-white/15 bg-[#0B1528]/60 p-4 sm:grid-cols-2">
-            <div className="sm:col-span-2 text-sm font-semibold text-white">
+            <div className="text-sm font-semibold text-white sm:col-span-2">
               บัญชีธนาคารหลัก (ไม่บังคับ — ข้ามแล้วตั้งค่าภายหลังได้)
             </div>
             <div>
               <label className={LABEL_CLS}>ธนาคาร</label>
               <select
                 className={INPUT_CLS}
-                value={form.bankCode}
+                value={form.bankCode ?? 'KTB'}
                 onChange={(e) => update('bankCode', e.target.value)}
               >
                 {THAI_BANKS.map((b) => (
@@ -765,7 +1012,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <label className={LABEL_CLS}>เลขที่บัญชี</label>
               <input
                 className={INPUT_CLS}
-                value={form.bankAccountNo}
+                value={form.bankAccountNo ?? ''}
                 onChange={(e) => update('bankAccountNo', e.target.value)}
                 placeholder="xxx-x-xxxxx-x"
               />
@@ -774,7 +1021,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <label className={LABEL_CLS}>ชื่อบัญชี</label>
               <input
                 className={INPUT_CLS}
-                value={form.bankAccountName}
+                value={form.bankAccountName ?? ''}
                 onChange={(e) => update('bankAccountName', e.target.value)}
               />
             </div>
@@ -782,7 +1029,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
               <label className={LABEL_CLS}>สาขา / PromptPay ID (ถ้ามี)</label>
               <input
                 className={INPUT_CLS}
-                value={form.promptpayId}
+                value={form.promptpayId ?? ''}
                 onChange={(e) => update('promptpayId', e.target.value)}
                 placeholder="เลขผู้เสียภาษี / เบอร์โทรพร้อมเพย์"
               />
@@ -817,7 +1064,7 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
       <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-5">
         <button
           type="button"
-          disabled={step === 1 || isPending}
+          disabled={step === 1 || isPending || uploading || Boolean(createdReadySlug)}
           onClick={() => setStep((s) => Math.max(1, s - 1))}
           className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 px-4 py-2 text-sm text-white hover:border-cyan-300 disabled:opacity-40"
         >
@@ -826,10 +1073,10 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
         </button>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {step === 5 && (
+          {step === 5 && !createdReadySlug && (
             <button
               type="button"
-              disabled={isPending}
+              disabled={isPending || uploading}
               onClick={() => handleSubmit(true)}
               className="rounded-xl border border-amber-300/60 bg-amber-500/15 px-4 py-2 text-sm font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
             >
@@ -840,8 +1087,8 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
             <button
               type="button"
               onClick={() => validateStep(step) && setStep((s) => Math.min(5, s + 1))}
-              className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-sm font-semibold text-white shadow hover:brightness-110"
-              style={{ backgroundColor: form.btnPrimary }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-sm font-semibold shadow hover:brightness-110"
+              style={{ backgroundColor: form.btnPrimary, color: primaryBtnTextColor }}
             >
               ถัดไป
               <ChevronRight className="h-4 w-4" />
@@ -849,12 +1096,18 @@ export function OnboardingWizard({ initialAssociation }: { initialAssociation: I
           ) : (
             <button
               type="button"
-              disabled={isPending}
+              disabled={isPending || uploading}
               onClick={() => handleSubmit(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-sm font-semibold text-white shadow hover:brightness-110 disabled:opacity-60"
-              style={{ backgroundColor: form.btnPrimary }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-sm font-semibold shadow hover:brightness-110 disabled:opacity-60"
+              style={{ backgroundColor: form.btnPrimary, color: primaryBtnTextColor }}
             >
-              {isPending ? 'กำลังบันทึก...' : 'เสร็จสิ้นและเข้าสู่ระบบ'}
+              {uploading
+                ? 'กำลังอัปโหลดโลโก้...'
+                : isPending
+                ? 'กำลังบันทึก...'
+                : createdReadySlug
+                ? 'เข้าสู่แดชบอร์ด'
+                : 'เสร็จสิ้นและเข้าสู่ระบบ'}
               <CheckCircle2 className="h-4 w-4" />
             </button>
           )}

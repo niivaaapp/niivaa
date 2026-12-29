@@ -487,7 +487,7 @@ export function DuesPaymentManager({
   }, [bankSummary]);
 
   const inputCls =
-    'h-10 w-full rounded-lg border border-white/20 bg-[var(--assoc-bg,#0a1128)] px-3 text-sm text-white placeholder:text-slate-400 focus:border-[var(--assoc-border,#98FB98)] focus:outline-none';
+    'h-10 w-full rounded-lg border border-white/20 bg-[#0a1128] px-3 text-sm text-white placeholder:text-slate-400 focus:border-[var(--assoc-border,#98FB98)] focus:outline-none';
 
   return (
     <div className="space-y-5">
@@ -773,7 +773,7 @@ export function DuesPaymentManager({
           </div>
 
           {/* สรุปยอดด้านขวา */}
-          <div className="flex flex-col justify-between rounded-xl border border-white/15 bg-[var(--assoc-bg,#0a1128)]/70 p-4 lg:col-span-5">
+          <div className="flex flex-col justify-between rounded-xl border border-white/15 bg-[#0a1128]/70 p-4 lg:col-span-5">
             <div className="space-y-3">
               <h2 className="text-sm font-bold text-white">สรุปรายการรับชำระ</h2>
               <div className="divide-y divide-white/10 text-xs">
@@ -1012,7 +1012,7 @@ export function DuesPaymentManager({
 
               <div className="max-h-96 overflow-y-auto rounded-lg border border-white/15">
                 <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-[var(--assoc-bg,#0a1128)] text-slate-300">
+                  <thead className="sticky top-0 bg-[#0a1128] text-slate-300">
                     <tr>
                       <th className="px-3 py-2">แถว</th>
                       <th className="px-3 py-2">เลขสมาชิก</th>

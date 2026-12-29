@@ -15,8 +15,8 @@ import {
   Plus,
   Printer,
   Save,
-  Trash2,
-  X,
+  Trash2,Wallet,
+  X, Receipt
 } from 'lucide-react';
 import {
   deleteFinanceCategoryAction,
@@ -71,7 +71,7 @@ interface FinanceCategoriesManagerProps {
 
 const INPUT_CLS = [
   'h-10 w-full rounded-lg border border-white/20 px-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
   'disabled:cursor-not-allowed disabled:opacity-60',
 ].join(' ');
@@ -287,6 +287,24 @@ export function FinanceCategoriesManager({
             ทะเบียนสมาชิก
           </Link>
           <Link
+            href={`/smartassociation/${encodeURIComponent(association.slug)}/finance/dues`}
+            className={[
+              'inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/70',
+              'bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-100',
+              'transition hover:border-emerald-300 hover:bg-emerald-500/25',
+            ].join(' ')}
+          >
+            <Receipt className="h-3.5 w-3.5" />
+            บันทึกการชำระเงินค่าบำรุง
+          </Link>
+          <Link
+            href={`/smartassociation/${encodeURIComponent(association.slug)}/finance/other`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-[#0a1128]/90 px-3 py-1.5 text-xs font-medium text-white transition hover:border-[#98FB98] hover:bg-[#0a1128]"
+          >
+            <Wallet className="h-3.5 w-3.5" />
+            การเงินอื่นๆ
+          </Link>
+          <Link
             href={`/smartassociation/${encodeURIComponent(association.slug)}/print/dues-register`}
             target="_blank"
             className={[
@@ -302,11 +320,10 @@ export function FinanceCategoriesManager({
 
       {message && (
         <div
-          className={`rounded-xl border px-4 py-3 text-sm ${
-            message.type === 'ok'
+          className={`rounded-xl border px-4 py-3 text-sm ${message.type === 'ok'
               ? 'border-[#98FB98]/70 bg-[#008080]/20 text-[#98FB98]'
               : 'border-amber-400/70 bg-amber-500/15 text-amber-200'
-          }`}
+            }`}
         >
           {message.text}
         </div>
@@ -439,11 +456,10 @@ export function FinanceCategoriesManager({
           <button
             type="button"
             onClick={() => setDirection('INCOME')}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-semibold ${
-              direction === 'INCOME'
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-semibold ${direction === 'INCOME'
                 ? 'border-[#98FB98] bg-[#008080]/40 text-white'
                 : 'border-white/15 bg-[var(--assoc-modal,#002B49)]/70 text-slate-300'
-            }`}
+              }`}
           >
             <ArrowDownCircle className="h-4 w-4 text-[#98FB98]" />
             ประเภทรายรับทั้งหมด
@@ -451,11 +467,10 @@ export function FinanceCategoriesManager({
           <button
             type="button"
             onClick={() => setDirection('EXPENSE')}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-semibold ${
-              direction === 'EXPENSE'
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-semibold ${direction === 'EXPENSE'
                 ? 'border-amber-300 bg-amber-500/20 text-white'
                 : 'border-white/15 bg-[var(--assoc-modal,#002B49)]/70 text-slate-300'
-            }`}
+              }`}
           >
             <ArrowUpCircle className="h-4 w-4 text-amber-300" />
             ประเภทรายจ่ายทั้งหมด
@@ -512,9 +527,8 @@ export function FinanceCategoriesManager({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-cyan-200">{c.code}</span>
                         <span
-                          className={`text-sm font-semibold ${
-                            c.is_active ? 'text-white' : 'text-slate-400 line-through'
-                          }`}
+                          className={`text-sm font-semibold ${c.is_active ? 'text-white' : 'text-slate-400 line-through'
+                            }`}
                         >
                           {c.name_th}
                         </span>

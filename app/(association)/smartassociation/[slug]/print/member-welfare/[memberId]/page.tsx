@@ -1,7 +1,7 @@
-// app/(association)/smartassociation/print/member-welfare/[memberId]/page.tsx
-import { notFound, redirect } from 'next/navigation';
-import { createClient } from '@/utils/supabase/server';
+// app/(association)/smartassociation/[slug]/print/member-welfare/[memberId]/page.tsx
+import { notFound } from 'next/navigation';
 import { A4PrintShell } from '@/components/association/A4PrintShell';
+import { requireAssociationTenant } from '@/lib/association/tenant';
 import {
   calcAgeYears,
   formatDigits,
@@ -16,6 +16,9 @@ import {
 } from '@/lib/association/member-welfare-utils';
 
 export const dynamic = 'force-dynamic';
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface BeneficiaryPrintRow {
   priority: 1 | 2;
@@ -49,6 +52,19 @@ interface WelfareClaimRow {
   status: string | null;
 }
 
+function ErrorBox({ message }: { message: string }) {
+  return (
+    <main className="min-h-screen bg-[#0a1128] px-4 py-12 text-white">
+      <div className="mx-auto max-w-lg rounded-2xl border border-amber-400/60 bg-[#002B49] p-6">
+        <h1 className="text-lg font-bold text-amber-200">
+          ไม่สามารถโหลดรายงานข้อมูลสมาชิกรายบุคคลได้
+        </h1>
+        <p className="mt-2 text-sm text-slate-200">{message}</p>
+      </div>
+    </main>
+  );
+}
+
 export default async function PrintMemberWelfarePage({
   params,
   searchParams,
@@ -56,39 +72,29 @@ export default async function PrintMemberWelfarePage({
   params: Promise<{ slug: string; memberId: string }>;
   searchParams: Promise<{ digits?: string }>;
 }) {
-  const { slug,memberId } = await params;
+  const { slug, memberId } = await params;
   const sp = await searchParams;
+  const ctx = await requireAssociationTenant(slug);
+  const { db } = ctx;
+  const assocId = ctx.association.id;
 
-  const supabase = await createClient();
-  const { data: userRes, error: authErr } = await supabase.auth.getUser();
-  if (authErr || !userRes.user) redirect('/login');
-
-  const db = supabase.schema('assoc');
-  const { data: membership } = await db
-    .from('association_memberships')
-    .select('association_id, role')
-    .eq('user_id', userRes.user.id)
-    .eq('is_active', true)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (!membership?.association_id) redirect('/smartassociation/onboarding');
-  if (membership.role === 'MEMBER') redirect('/smartassociation/dashboard');
+  if (!UUID_RE.test(memberId)) {
+    notFound();
+  }
 
   const [assocRes, boardRes, memberRes, benRes, receiptsRes, claimsRes] =
     await Promise.all([
       db
         .from('associations')
         .select(
-          'id, name_th, logo_url, seal_image_url, dues_label, annual_dues_rate, tracking_start_year_be, tracking_start_date, welfare_terms_note, default_digit_mode'
+          'id, slug, name_th, logo_url, seal_image_url, dues_label, annual_dues_rate, tracking_start_year_be, tracking_start_date, welfare_terms_note, default_digit_mode'
         )
-        .eq('id', membership.association_id)
-        .single(),
+        .eq('id', assocId)
+        .maybeSingle(),
       db
         .from('board_terms')
         .select('president_name, treasurer_name, secretary_name')
-        .eq('association_id', membership.association_id)
+        .eq('association_id', assocId)
         .eq('is_current', true)
         .maybeSingle(),
       db
@@ -97,34 +103,37 @@ export default async function PrintMemberWelfarePage({
           'id, member_no, prefix, first_name, last_name, national_id_masked, phone, email, address_text, birth_date, joined_date, note, status'
         )
         .eq('id', memberId)
-        .eq('association_id', membership.association_id)
+        .eq('association_id', assocId)
         .maybeSingle(),
       db
         .from('member_beneficiaries')
         .select(
           'priority, full_name, gender, relationship, relationship_other, phone, address_text, is_deceased, deceased_date'
         )
-        .eq('association_id', membership.association_id)
+        .eq('association_id', assocId)
         .eq('member_id', memberId)
         .order('priority', { ascending: true }),
       db
         .from('receipts')
         .select('id, receipt_no, receipt_date, coverage_year_be, total_amount, status')
-        .eq('association_id', membership.association_id)
+        .eq('association_id', assocId)
         .eq('member_id', memberId)
         .order('coverage_year_be', { ascending: true })
         .order('receipt_date', { ascending: true }),
       db
         .from('welfare_claims')
         .select('id, claim_type, benefit_label, description, amount, paid_date, claim_date, status')
-        .eq('association_id', membership.association_id)
+        .eq('association_id', assocId)
         .eq('member_id', memberId)
         .order('paid_date', { ascending: true }),
     ]);
 
+  if (assocRes.error) return <ErrorBox message={assocRes.error.message} />;
+  if (!assocRes.data) return <ErrorBox message="ไม่พบข้อมูลสมาคม" />;
+  if (memberRes.error) return <ErrorBox message={memberRes.error.message} />;
+
   const assoc = assocRes.data;
   const member = memberRes.data;
-  if (!assoc) redirect('/smartassociation/onboarding');
   if (!member) notFound();
 
   const digitMode: DigitMode =
@@ -167,7 +176,7 @@ export default async function PrintMemberWelfarePage({
   return (
     <A4PrintShell
       title={`รายงานรายบุคคล — ${fullName}`}
-      backHref={`/smartassociation/${encodeURIComponent(slug)}/members`}
+      backHref={`/smartassociation/${encodeURIComponent(ctx.association.slug)}/members`}
       backLabel="กลับทะเบียนสมาชิก"
       digitMode={digitMode}
     >

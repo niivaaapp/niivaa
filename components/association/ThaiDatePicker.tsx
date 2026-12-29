@@ -25,10 +25,20 @@ interface ParsedDate {
   day: number;
 }
 
+function getDaysInMonth(yearCE: number | null, month: number | null): number {
+  if (!month) return 31;
+  // หากยังไม่เลือกปี ให้รองรับ 29 วันสำหรับเดือน ก.พ. ชั่วคราว แล้วค่อยตัดอัตโนมัติเมื่อเลือกปี
+  const y = yearCE ?? 2024;
+  const dt = new Date(0);
+  dt.setFullYear(y, month, 0);
+  return dt.getDate();
+}
+
 function parseISO(iso?: string): ParsedDate | null {
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
   const [y, m, d] = iso.split('-').map(Number);
-  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  if (m < 1 || m > 12 || d < 1) return null;
+  if (d > getDaysInMonth(y, m)) return null;
   return { yearCE: y, month: m, day: d };
 }
 
@@ -36,11 +46,39 @@ function formatISO(y: number, m: number, d: number): string {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-function getDaysInMonth(yearCE: number | null, month: number | null): number {
-  if (!month) return 31;
-  // หากยังไม่เลือกปี ให้รองรับ 29 วันสำหรับเดือน ก.พ. ชั่วคราว แล้วค่อยตัดอัตโนมัติเมื่อเลือกปี
-  const y = yearCE ?? 2024;
-  return new Date(y, month, 0).getDate();
+/** กันกรณีส่ง CSS var หรือสีพื้นหลังสว่างเข้ามา ทำให้ตัวอักษรขาวใน <option> อ่านยาก */
+function resolveSafeOptionBg(raw?: string): string {
+  const fallback = '#0a1128';
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (/var\s*\(/i.test(trimmed)) return fallback;
+
+  const m3 = /^#([0-9a-f]{3})$/i.exec(trimmed);
+  const m6 = /^#([0-9a-f]{6})$/i.exec(trimmed);
+  let r: number;
+  let g: number;
+  let b: number;
+
+  if (m3) {
+    r = parseInt(m3[1][0] + m3[1][0], 16);
+    g = parseInt(m3[1][1] + m3[1][1], 16);
+    b = parseInt(m3[1][2] + m3[1][2], 16);
+  } else if (m6) {
+    r = parseInt(m6[1].slice(0, 2), 16);
+    g = parseInt(m6[1].slice(2, 4), 16);
+    b = parseInt(m6[1].slice(4, 6), 16);
+  } else {
+    return fallback;
+  }
+
+  const toLinear = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const luminance =
+    0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  // เกณฑ์ ~0.18 เพื่อให้คอนทราสต์กับตัวอักษร #ffffff >= 4.5:1
+  return luminance > 0.18 ? fallback : trimmed;
 }
 
 interface ThaiDatePickerProps {
@@ -49,10 +87,12 @@ interface ThaiDatePickerProps {
   maxDateISO?: string;
   minYearCE?: number;
   maxYearCE?: number;
+  /** จำนวนปีในอนาคตที่เปิดให้เลือก (ค่าเริ่มต้น 0; ใช้เฉพาะเมื่อไม่กำหนด maxYearCE/maxDateISO) */
+  futureYears?: number;
   required?: boolean;
   /** แสดงคอลัมน์อายุโดยประมาณและปุ่มกรองช่วง พ.ศ. สำหรับวันเกิด */
   showAgeInPopup?: boolean;
-  /** สีพื้นหลังของตัวเลือกใน dropdown ให้กลมกลืนกับธีมสมาคม */
+  /** สีพื้นหลังของตัวเลือกใน dropdown (หากส่งสีสว่างหรือ var(...) จะ fallback เป็น #0a1128) */
   optionBg?: string;
   /** สีเน้นปุ่มหลักจากธีมสมาคม */
   accentColor?: string;
@@ -62,7 +102,8 @@ interface ThaiDatePickerProps {
 
 const SELECT_CLS = [
   'h-10 rounded-lg border border-white/20 px-2.5 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
+  'bg-[#0a1128] [color-scheme:dark]',
+  'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
 ].join(' ');
 
 export function ThaiDatePicker({
@@ -71,6 +112,7 @@ export function ThaiDatePicker({
   maxDateISO,
   minYearCE,
   maxYearCE,
+  futureYears = 0,
   required = false,
   showAgeInPopup = false,
   optionBg = '#0a1128',
@@ -78,11 +120,18 @@ export function ThaiDatePicker({
   compact = false,
 }: ThaiDatePickerProps) {
   const maxDate = useMemo(() => parseISO(maxDateISO), [maxDateISO]);
-  const fallbackYearCE = maxDate?.yearCE ?? new Date().getFullYear();
+  const baseYearCE = maxDate?.yearCE ?? new Date().getFullYear();
+  const safeFutureYears = Number.isFinite(futureYears)
+    ? Math.max(0, Math.floor(futureYears))
+    : 0;
 
-  const effectiveMaxYear = maxYearCE ?? maxDate?.yearCE ?? fallbackYearCE;
-  const effectiveMinYear =
-    minYearCE ?? (showAgeInPopup ? effectiveMaxYear - 105 : effectiveMaxYear - 20);
+  const anchorYearCE = maxYearCE ?? maxDate?.yearCE ?? baseYearCE;
+  const effectiveMaxYear =
+    maxYearCE ?? maxDate?.yearCE ?? baseYearCE + safeFutureYears;
+  const effectiveMinYear = Math.min(
+    minYearCE ?? (showAgeInPopup ? anchorYearCE - 105 : anchorYearCE - 20),
+    effectiveMaxYear
+  );
 
   const initial = parseISO(value);
   const [day, setDay] = useState<number | null>(initial?.day ?? null);
@@ -173,11 +222,11 @@ export function ThaiDatePicker({
       list.push({
         ce: y,
         be: y + 543,
-        approxAge: fallbackYearCE - y,
+        approxAge: baseYearCE - y,
       });
     }
     return list;
-  }, [effectiveMaxYear, effectiveMinYear, fallbackYearCE]);
+  }, [effectiveMaxYear, effectiveMinYear, baseYearCE]);
 
   const decadeBands = useMemo(() => {
     if (!showAgeInPopup) return [];
@@ -185,13 +234,13 @@ export function ThaiDatePicker({
     const minBE = effectiveMinYear + 543;
     return [
       { key: 'ALL', label: 'ทั้งหมด', minBE, maxBE },
-      { key: '2540+', label: `2540–${maxBE}`, minBE: 2540, maxBE },
+      { key: '2540+', label: `2540–${Math.max(2540, maxBE)}`, minBE: 2540, maxBE },
       { key: '2520', label: '2520–2539', minBE: 2520, maxBE: 2539 },
       { key: '2510', label: '2510–2519', minBE: 2510, maxBE: 2519 },
       { key: '2500', label: '2500–2509', minBE: 2500, maxBE: 2509 },
       { key: '2490', label: '2490–2499', minBE: 2490, maxBE: 2499 },
-      { key: 'OLD', label: `≤ 2489`, minBE, maxBE: 2489 },
-    ].filter((b) => b.key === 'ALL' || b.maxBE >= minBE);
+      { key: 'OLD', label: '≤ 2489', minBE, maxBE: 2489 },
+    ].filter((b) => b.key === 'ALL' || (b.maxBE >= minBE && b.minBE <= maxBE));
   }, [showAgeInPopup, effectiveMaxYear, effectiveMinYear]);
 
   const filteredYears = useMemo(() => {
@@ -205,12 +254,13 @@ export function ThaiDatePicker({
       return (
         String(item.be).includes(q) ||
         String(item.ce).includes(q) ||
-        (showAgeInPopup && String(item.approxAge) === q)
+        (showAgeInPopup && item.approxAge >= 0 && String(item.approxAge) === q)
       );
     });
   }, [yearOptions, decadeBands, bandKey, search, showAgeInPopup]);
 
-  const optStyle = { backgroundColor: optionBg, color: '#ffffff' };
+  const safeOptionBg = resolveSafeOptionBg(optionBg);
+  const optStyle = { backgroundColor: safeOptionBg, color: '#ffffff' };
 
   return (
     <div className="space-y-1.5">
@@ -272,10 +322,10 @@ export function ThaiDatePicker({
             setPopupOpen(true);
           }}
           className={[
-            'inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg border',
-            'border-white/25 bg-[var(--assoc-bg,#0a1128)] px-2.5 text-xs font-medium text-white',
+            'inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border',
+            'border-white/25 bg-[#0a1128] px-2.5 text-xs font-medium text-white',
             'transition hover:border-[var(--assoc-border,#98FB98)]',
-            compact ? 'col-span-12 h-8' : '',
+            compact ? 'col-span-12 h-8' : 'h-10',
           ].join(' ')}
           title="เปิดตารางเทียบปี พ.ศ. = ค.ศ."
         >
@@ -286,12 +336,12 @@ export function ThaiDatePicker({
 
       {/* แถบยืนยันวันที่ที่เลือก (พ.ศ. + ค.ศ.) */}
       {yearCE && month && day && (
-        <p className="text-[11px] text-slate-300">
+        <p className="text-[11px] text-slate-200">
           เลือกแล้ว:{' '}
           <span className="font-semibold text-white">
             {day} {THAI_MONTHS[month - 1].label} {yearCE + 543}
           </span>{' '}
-          <span className="text-slate-400">(ค.ศ. {yearCE})</span>
+          <span className="text-slate-200/85">(ค.ศ. {yearCE})</span>
         </p>
       )}
 
@@ -312,7 +362,7 @@ export function ThaiDatePicker({
             <div className="flex items-center justify-between border-b border-white/15 px-4 py-3">
               <div>
                 <h3 className="text-sm font-bold text-white">เทียบปี พ.ศ. = ค.ศ.</h3>
-                <p className="text-[11px] text-slate-300">
+                <p className="text-[11px] text-slate-200">
                   พิมพ์หรือเลื่อนตรวจแล้วกดแถวปีที่ต้องการเพื่อเลือกทันที
                 </p>
               </div>
@@ -339,9 +389,9 @@ export function ThaiDatePicker({
                   placeholder={
                     showAgeInPopup
                       ? 'พิมพ์ พ.ศ., ค.ศ. หรืออายุ (เช่น 2500, 1957, 69)'
-                      : 'พิมพ์ปี พ.ศ. หรือ ค.ศ. (เช่น 2569, 2026)'
+                      : 'พิมพ์ปี พ.ศ. หรือ ค.ศ. (เช่น 2570, 2027)'
                   }
-                  className="h-9 w-full rounded-lg border border-white/20 bg-[var(--assoc-bg,#0a1128)] pl-9 pr-3 text-xs text-white placeholder:text-slate-400 focus:border-[var(--assoc-border,#98FB98)] focus:outline-none"
+                  className="h-9 w-full rounded-lg border border-white/20 bg-[#0a1128] pl-9 pr-3 text-xs text-white placeholder:text-slate-400 focus:border-[var(--assoc-border,#98FB98)] focus:outline-none"
                 />
               </div>
 
@@ -358,7 +408,7 @@ export function ThaiDatePicker({
                           'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition',
                           active
                             ? 'border-[var(--assoc-border,#98FB98)] bg-white/15 text-white'
-                            : 'border-white/20 bg-black/20 text-slate-300 hover:text-white',
+                            : 'border-white/20 bg-black/20 text-slate-200 hover:text-white',
                         ].join(' ')}
                       >
                         {band.label}
@@ -372,12 +422,12 @@ export function ThaiDatePicker({
             {/* Scrollable Year Table */}
             <div className="flex-1 overflow-y-auto px-4 py-2">
               {filteredYears.length === 0 ? (
-                <p className="py-8 text-center text-xs text-slate-300">
+                <p className="py-8 text-center text-xs text-slate-200">
                   ไม่พบปีที่ตรงกับ &ldquo;{search}&rdquo;
                 </p>
               ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-[var(--assoc-modal,#002B49)] text-[11px] text-slate-300">
+                  <thead className="sticky top-0 bg-[var(--assoc-modal,#002B49)] text-[11px] text-slate-200">
                     <tr className="border-b border-white/15">
                       <th className="py-2 font-semibold">พ.ศ.</th>
                       <th className="py-2 font-semibold">ค.ศ.</th>
@@ -410,7 +460,7 @@ export function ThaiDatePicker({
                           </td>
                           {showAgeInPopup && (
                             <td className="py-2 text-right text-slate-200">
-                              ~{item.approxAge} ปี
+                              {item.approxAge >= 0 ? `~${item.approxAge} ปี` : '-'}
                             </td>
                           )}
                           <td className="py-2 text-right">
@@ -430,7 +480,7 @@ export function ThaiDatePicker({
             </div>
 
             {/* Footer */}
-            <div className="flex items-center justify-between border-t border-white/10 px-4 py-2.5 text-[11px] text-slate-300">
+            <div className="flex items-center justify-between border-t border-white/10 px-4 py-2.5 text-[11px] text-slate-200">
               <span>สูตรแปลง: ค.ศ. + 543 = พ.ศ.</span>
               <button
                 type="button"

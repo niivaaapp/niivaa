@@ -1,4 +1,4 @@
-// src/app/(association)/smartassociation/onboarding/actions.ts
+// app/(association)/smartassociation/onboarding/actions.ts
 'use server';
 
 import { revalidatePath } from 'next/cache';
@@ -71,6 +71,8 @@ const onboardingSchema = z.object({
   bgModal: hexSchema,
   borderAccent: hexSchema,
   btnPrimary: hexSchema,
+  textPrimary: hexSchema.default('#FFFFFF'),
+  textModal: hexSchema.default('#FFFFFF'),
   // Step 4
   bannerMode: z.enum(['STUDIO_TEMPLATE', 'UPLOAD_IMAGE']),
   bannerTemplateKey: z.string().trim().default('welcome-default'),
@@ -131,6 +133,24 @@ export async function completeOnboardingAction(raw: OnboardingPayload) {
     };
   }
 
+  // บันทึกสีฟ้อนต์เพิ่มเติมโดยตรง เผื่อฟังก์ชัน RPC เดิมยังไม่ได้อัปเดตให้รองรับ 2 คอลัมน์ใหม่
+  const { error: themeTextError } = await supabase
+    .schema('assoc')
+    .from('association_themes')
+    .update({
+      text_primary: data.textPrimary.toUpperCase(),
+      text_modal: data.textModal.toUpperCase(),
+    })
+    .eq('association_id', rpcResult.associationId);
+
+  if (themeTextError) {
+    console.error('completeOnboardingAction theme text update error:', themeTextError);
+    return {
+      ok: false as const,
+      error: `บันทึกสมาคมสำเร็จแล้ว แต่บันทึกสีฟ้อนต์ไม่สำเร็จ: ${themeTextError.message}`,
+    };
+  }
+
   revalidatePath('/smartassociation', 'layout');
   revalidatePath(`/a/${rpcResult.slug}`);
   return {
@@ -138,4 +158,49 @@ export async function completeOnboardingAction(raw: OnboardingPayload) {
     associationId: rpcResult.associationId,
     slug: rpcResult.slug,
   };
+}
+export async function updateOnboardingLogoAction(
+  associationId: string,
+  logoUrl: string,
+  slug?: string
+) {
+  const idCheck = z.string().uuid().safeParse(associationId);
+  const urlCheck = optUrl.safeParse(logoUrl);
+  if (!idCheck.success || !urlCheck.success || !urlCheck.data) {
+    return { ok: false as const, error: 'ข้อมูลลิงก์โลโก้ไม่ถูกต้อง' };
+  }
+
+  const supabase = await createClient();
+  const { data: userRes } = await supabase.auth.getUser();
+  if (!userRes.user) {
+    return { ok: false as const, error: 'กรุณาเข้าสู่ระบบก่อนบันทึกข้อมูล' };
+  }
+
+  const { data: membership } = await supabase
+    .schema('assoc')
+    .from('association_memberships')
+    .select('role')
+    .eq('association_id', idCheck.data)
+    .eq('user_id', userRes.user.id)
+    .eq('is_active', true)
+    .in('role', ['ADMIN', 'PRESIDENT'])
+    .maybeSingle();
+
+  if (!membership) {
+    return { ok: false as const, error: 'ไม่มีสิทธิ์อัปเดตโลโก้ของสมาคมนี้' };
+  }
+
+  const { error } = await supabase
+    .schema('assoc')
+    .from('associations')
+    .update({ logo_url: urlCheck.data })
+    .eq('id', idCheck.data);
+
+  if (error) {
+    return { ok: false as const, error: error.message };
+  }
+
+  revalidatePath('/smartassociation', 'layout');
+  if (slug) revalidatePath(`/a/${slug}`);
+  return { ok: true as const };
 }

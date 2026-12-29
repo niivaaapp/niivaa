@@ -2,6 +2,8 @@
 import Link from 'next/link';
 import {
   ArrowLeft,
+  CalendarPlus,
+  ClipboardList,
   ExternalLink,
   Image as ImageIcon,
   LayoutGrid,
@@ -9,11 +11,51 @@ import {
   Settings,
   Users,
   Wallet,
+  type LucideIcon,
 } from 'lucide-react';
 import { LogoAvatar } from '@/components/association/LogoAvatar';
 import { requireAssociationTenant } from '@/lib/association/tenant';
+import { formatThaiDateText } from '@/lib/association/survey-data';
 
 export const dynamic = 'force-dynamic';
+
+interface DashboardCard {
+  key: string;
+  title: string;
+  desc: string;
+  href: string;
+  icon: LucideIcon;
+  external?: boolean;
+  staffOnly: boolean;
+}
+
+interface DashboardEventRow {
+  id: string;
+  title: string;
+  start_date: string;
+  status: string;
+  fiscal_year_be: number;
+}
+
+interface DashboardSurveyRow {
+  id: string;
+  event_id: string;
+  title: string;
+  is_open: boolean;
+}
+
+interface DashboardResponseRow {
+  event_id: string;
+  attendance_status: string;
+}
+
+const EVENT_STATUS_TH: Record<string, string> = {
+  DRAFT: 'ฉบับร่าง',
+  OPEN: 'เปิดรับ',
+  CLOSED: 'ปิดรับ',
+  COMPLETED: 'เสร็จสิ้น',
+  CANCELLED: 'ยกเลิก',
+};
 
 export default async function AssociationDashboardPage({
   params,
@@ -22,11 +64,90 @@ export default async function AssociationDashboardPage({
 }) {
   const { slug } = await params;
   const ctx = await requireAssociationTenant(slug, { allowMember: true });
-  const basePath = `/smartassociation/${encodeURIComponent(ctx.association.slug)}`;
+  const encodedSlug = encodeURIComponent(ctx.association.slug);
+  const basePath = `/smartassociation/${encodedSlug}`;
   const isStaff = ctx.role !== 'MEMBER';
 
-  const cards = [
+  let events: DashboardEventRow[] = [];
+  const surveyByEvent = new Map<string, DashboardSurveyRow>();
+  const responseCountByEvent = new Map<
+    string,
+    { total: number; attending: number }
+  >();
+
+  if (isStaff) {
+    const evRes = await ctx.db
+      .from('association_events')
+      .select('id, title, start_date, status, fiscal_year_be')
+      .eq('association_id', ctx.association.id)
+      .order('start_date', { ascending: false })
+      .limit(10);
+
+    if (evRes.error) {
+      console.error('Dashboard association_events error:', evRes.error);
+    } else if (evRes.data && evRes.data.length > 0) {
+      events = evRes.data as DashboardEventRow[];
+      const eventIds = events.map((ev) => ev.id);
+
+      const [surveyRes, respRes] = await Promise.all([
+        ctx.db
+          .from('event_surveys')
+          .select('id, event_id, title, is_open')
+          .eq('association_id', ctx.association.id)
+          .in('event_id', eventIds),
+        ctx.db
+          .from('event_survey_responses')
+          .select('event_id, attendance_status')
+          .eq('association_id', ctx.association.id)
+          .in('event_id', eventIds),
+      ]);
+
+      if (surveyRes.error) {
+        console.error('Dashboard event_surveys error:', surveyRes.error);
+      } else if (surveyRes.data) {
+        for (const s of surveyRes.data as DashboardSurveyRow[]) {
+          surveyByEvent.set(s.event_id, s);
+        }
+      }
+
+      if (respRes.error) {
+        console.error('Dashboard event_survey_responses error:', respRes.error);
+      } else if (respRes.data) {
+        for (const r of respRes.data as DashboardResponseRow[]) {
+          const cur = responseCountByEvent.get(r.event_id) ?? {
+            total: 0,
+            attending: 0,
+          };
+          cur.total += 1;
+          if (r.attendance_status === 'ATTENDING') cur.attending += 1;
+          responseCountByEvent.set(r.event_id, cur);
+        }
+      }
+    }
+  }
+
+  const latestSurveyEvent = events.find((ev) => surveyByEvent.has(ev.id));
+  const targetSurveyEvent = latestSurveyEvent ?? events[0] ?? null;
+  const targetSurveyCounts = targetSurveyEvent
+    ? responseCountByEvent.get(targetSurveyEvent.id) ?? {
+        total: 0,
+        attending: 0,
+      }
+    : { total: 0, attending: 0 };
+
+  const surveyCardHref = targetSurveyEvent
+    ? `${basePath}/events/${encodeURIComponent(targetSurveyEvent.id)}/survey`
+    : `${basePath}/finance/other`;
+
+  const surveyCardDesc = targetSurveyEvent
+    ? latestSurveyEvent
+      ? `ล่าสุด: ${targetSurveyEvent.title} (ตอบแล้ว ${targetSurveyCounts.total} ราย / เข้าร่วม ${targetSurveyCounts.attending} ราย)`
+      : `กิจกรรมล่าสุด: ${targetSurveyEvent.title} (กดเพื่อเปิดตั้งค่าแบบสำรวจ)`
+    : 'ยังไม่มีกิจกรรม กดเพื่อสร้างกิจกรรมและเปิดรับแบบสำรวจผู้ร่วมงาน';
+
+  const cards: DashboardCard[] = [
     {
+      key: 'members',
       title: 'ทะเบียนสมาชิก',
       desc: 'อนุมัติผู้สมัคร จัดการรายชื่อ และผู้รับประโยชน์ 2 ลำดับ',
       href: `${basePath}/members`,
@@ -34,6 +155,7 @@ export default async function AssociationDashboardPage({
       staffOnly: true,
     },
     {
+      key: 'finance-categories',
       title: 'การเงินการบัญชี',
       desc: 'ตั้งค่าชื่อเรียกเงินรายปี อัตราเรียกเก็บ และหมวดรับ–จ่าย',
       href: `${basePath}/finance/categories`,
@@ -41,13 +163,31 @@ export default async function AssociationDashboardPage({
       staffOnly: true,
     },
     {
-      title: 'ตั้งค่า & ธีม 4 สี',
+      key: 'finance-other',
+      title: 'กิจกรรม & การเงินอื่นๆ',
+      desc: 'สร้างกิจกรรม บันทึกรับเงินอื่น ๆ ตรวจสลิป และบันทึกรายจ่ายกิจกรรม',
+      href: `${basePath}/finance/other`,
+      icon: CalendarPlus,
+      staffOnly: true,
+    },
+    {
+      key: 'event-survey',
+      title: 'ผลการสำรวจข้อมูลกิจกรรม',
+      desc: surveyCardDesc,
+      href: surveyCardHref,
+      icon: ClipboardList,
+      staffOnly: true,
+    },
+    {
+      key: 'settings-profile',
+      title: 'ตั้งค่า & ธีม 6 สี',
       desc: 'โลโก้ ตราประทับ คณะกรรมการลงนาม และชุดสีสมาคม',
       href: `${basePath}/settings/profile`,
       icon: Settings,
       staffOnly: true,
     },
     {
+      key: 'settings-banners',
       title: 'Banner Studio',
       desc: 'จัดการแบนเนอร์ข่าวสาร กิจกรรม และประชุมใหญ่หน้าเว็บสาธารณะ',
       href: `${basePath}/settings/banners`,
@@ -55,6 +195,7 @@ export default async function AssociationDashboardPage({
       staffOnly: true,
     },
     {
+      key: 'print-dues',
       title: 'พิมพ์รายงาน A4 ชำระรายปี',
       desc: 'รองรับ TH SarabunPSK / IT๙ สลับเลขอารบิกและเลขไทย',
       href: `${basePath}/print/dues-register`,
@@ -63,9 +204,10 @@ export default async function AssociationDashboardPage({
       staffOnly: true,
     },
     {
+      key: 'public-home',
       title: 'หน้าเว็บสาธารณะ',
       desc: `เปิดดูหน้าสมาชิก /a/${ctx.association.slug}`,
-      href: `/a/${encodeURIComponent(ctx.association.slug)}`,
+      href: `/a/${encodedSlug}`,
       icon: LayoutGrid,
       external: true,
       staffOnly: false,
@@ -75,19 +217,19 @@ export default async function AssociationDashboardPage({
   return (
     <main
       style={ctx.cssVars}
-      className="min-h-screen bg-[var(--assoc-bg)] px-4 py-8 text-white"
+      className="min-h-screen bg-[var(--assoc-bg)] px-4 py-8 text-[var(--assoc-text,#FFFFFF)]"
     >
       <div className="mx-auto max-w-6xl space-y-6">
         {/* Top Back Link */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             href="/smartassociation"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-white/80 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-[#0a1128]/90 px-3 py-1.5 text-xs font-medium text-white transition hover:border-[var(--assoc-border)] hover:bg-[#0a1128]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             กลับหน้าศูนย์รวมสมาคม (สลับ / สร้างสมาคมเพิ่ม)
           </Link>
-          <span className="font-mono text-xs text-white/70">
+          <span className="rounded-lg border border-white/15 bg-[#0a1128]/85 px-2.5 py-1 font-mono text-xs text-white">
             /{ctx.association.slug}/dashboard
           </span>
         </div>
@@ -120,9 +262,9 @@ export default async function AssociationDashboardPage({
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href={`/a/${encodeURIComponent(ctx.association.slug)}`}
+              href={`/a/${encodedSlug}`}
               target="_blank"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300/60 bg-cyan-500/10 px-3.5 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/20"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300/60 bg-[#0a1128]/80 px-3.5 py-2 text-xs font-semibold text-cyan-100 hover:border-cyan-200 hover:bg-[#0a1128]"
             >
               เปิดหน้าเว็บสาธารณะ
               <ExternalLink className="h-3.5 w-3.5" />
@@ -145,7 +287,7 @@ export default async function AssociationDashboardPage({
             const Icon = card.icon;
             return (
               <Link
-                key={card.href}
+                key={card.key}
                 href={card.href}
                 target={card.external ? '_blank' : undefined}
                 className="group flex flex-col gap-3 rounded-2xl border border-white/20 bg-[var(--assoc-modal)] p-5 shadow-lg transition hover:border-[var(--assoc-border)] hover:brightness-110"
@@ -155,12 +297,12 @@ export default async function AssociationDashboardPage({
                     <Icon className="h-5 w-5" />
                   </div>
                   {card.external && (
-                    <ExternalLink className="h-4 w-4 text-white/50 group-hover:text-white" />
+                    <ExternalLink className="h-4 w-4 text-white/60 group-hover:text-white" />
                   )}
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-white">{card.title}</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-white/75">
+                  <p className="mt-1 text-xs leading-relaxed text-white/80">
                     {card.desc}
                   </p>
                 </div>
@@ -168,6 +310,101 @@ export default async function AssociationDashboardPage({
             );
           })}
         </section>
+
+        {/* Recent Event Surveys Quick List (Staff only) */}
+        {isStaff && events.length > 0 && (
+          <section className="space-y-3 rounded-2xl border border-white/20 bg-[var(--assoc-modal)] p-5 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ClipboardList className="h-5 w-5 text-white" />
+                <h2 className="text-sm font-bold text-white">
+                  แบบสำรวจกิจกรรมล่าสุด ({events.length} กิจกรรม)
+                </h2>
+              </div>
+              <Link
+                href={`${basePath}/finance/other`}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-[#0a1128]/85 px-3 py-1.5 text-xs font-medium text-white hover:border-[var(--assoc-border)]"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" />
+                จัดการ / สร้างกิจกรรมเพิ่ม
+              </Link>
+            </div>
+
+            <div className="divide-y divide-white/15">
+              {events.slice(0, 5).map((ev) => {
+                const survey = surveyByEvent.get(ev.id);
+                const counts = responseCountByEvent.get(ev.id) ?? {
+                  total: 0,
+                  attending: 0,
+                };
+                const encodedEventId = encodeURIComponent(ev.id);
+                return (
+                  <div
+                    key={ev.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-white">{ev.title}</span>
+                        <span className="rounded-full border border-white/25 bg-[#0a1128]/70 px-2 py-0.5 text-[10px] text-white/90">
+                          {EVENT_STATUS_TH[ev.status] ?? ev.status}
+                        </span>
+                        {survey && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              survey.is_open
+                                ? 'bg-emerald-950 text-emerald-200 ring-1 ring-emerald-400/70'
+                                : 'bg-slate-800 text-slate-200'
+                            }`}
+                          >
+                            {survey.is_open ? 'เปิดรับคำตอบ' : 'ปิดรับคำตอบ'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-white/80">
+                        วันที่จัดงาน: {formatThaiDateText(ev.start_date)} • ปีบัญชี{' '}
+                        {ev.fiscal_year_be}
+                        {survey
+                          ? ` • ตอบแล้ว ${counts.total} ราย (เข้าร่วม ${counts.attending} ราย)`
+                          : ' • ยังไม่ได้ตั้งค่าแบบสำรวจ'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`${basePath}/events/${encodedEventId}/survey`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/30 bg-[#0a1128] px-3 py-1.5 font-semibold text-white hover:border-[var(--assoc-border)]"
+                      >
+                        <ClipboardList className="h-3.5 w-3.5" />
+                        {survey ? 'ดูผล / ตั้งค่า' : 'เปิดตั้งค่าแบบสำรวจ'}
+                      </Link>
+                      {survey && (
+                        <>
+                          <Link
+                            href={`/a/${encodedSlug}/events/${encodedEventId}/survey`}
+                            target="_blank"
+                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-300/60 bg-[#0a1128]/90 px-2.5 py-1.5 font-medium text-cyan-100 hover:border-cyan-200"
+                          >
+                            หน้าตอบ (LINE)
+                            <ExternalLink className="h-3 w-3" />
+                          </Link>
+                          <Link
+                            href={`${basePath}/print/event-survey/${encodedEventId}`}
+                            target="_blank"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-950 px-2.5 py-1.5 font-medium text-emerald-100 hover:border-emerald-300"
+                          >
+                            <Printer className="h-3 w-3" />
+                            พิมพ์ A4
+                          </Link>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
     </main>
   );

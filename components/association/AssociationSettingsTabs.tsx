@@ -77,6 +77,8 @@ interface ThemeRecord {
   bg_modal?: string | null;
   border_accent?: string | null;
   btn_primary?: string | null;
+  text_primary?: string | null; // เพิ่ม
+  text_modal?: string | null;   // เพิ่ม
 }
 
 interface BoardTermRecord {
@@ -105,14 +107,14 @@ interface AssociationSettingsTabsProps {
 
 const INPUT_CLS = [
   'h-10 w-full rounded-lg border border-white/20 px-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] text-white placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
   'disabled:cursor-not-allowed disabled:opacity-60',
 ].join(' ');
 
 const TEXTAREA_CLS = [
   'w-full rounded-lg border border-white/20 p-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)]',
+  'bg-[#0a1128]',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
   'disabled:opacity-60',
 ].join(' ');
@@ -187,6 +189,8 @@ export function AssociationSettingsTabs({
     bgModal: theme?.bg_modal ?? fallback.bgModal,
     borderAccent: theme?.border_accent ?? fallback.borderAccent,
     btnPrimary: theme?.btn_primary ?? fallback.btnPrimary,
+    textPrimary: theme?.text_primary ?? fallback.textPrimary ?? '#FFFFFF', // เพิ่ม
+    textModal: theme?.text_modal ?? fallback.textModal ?? '#FFFFFF',       // เพิ่ม
   });
 
   const [board, setBoard] = useState({
@@ -274,6 +278,8 @@ export function AssociationSettingsTabs({
       const res = await updateThemeAndLogoAction({
         associationId: association.id,
         ...brand,
+        textPrimary: brand.textPrimary, // เพิ่ม
+        textModal: brand.textModal,     // เพิ่ม
       });
       if (!res.ok) setMessage({ type: 'err', text: res.error });
       else {
@@ -365,8 +371,8 @@ export function AssociationSettingsTabs({
       {!canEditProfile && (
         <div
           className={[
-            'flex items-center gap-2 rounded-xl border border-amber-400/50',
-            'bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200',
+            'flex items-center gap-2 rounded-xl border-2 border-amber-400',
+            'bg-amber-950 px-4 py-2.5 text-xs font-medium text-amber-50 shadow-lg',
           ].join(' ')}
         >
           <Lock className="h-4 w-4 shrink-0" />
@@ -382,9 +388,9 @@ export function AssociationSettingsTabs({
           const tabCls = active
             ? 'border-[var(--assoc-border,#98FB98)] bg-[var(--assoc-btn,#008080)] text-white'
             : [
-                'border-white/15 bg-[var(--assoc-modal,#002B49)]/70',
-                'text-slate-300 hover:border-cyan-300/60',
-              ].join(' ');
+              'border-white/15 bg-[var(--assoc-modal,#002B49)]/70',
+              'text-slate-300 hover:border-cyan-300/60',
+            ].join(' ');
           return (
             <button
               key={t.key}
@@ -408,11 +414,10 @@ export function AssociationSettingsTabs({
 
       {message && (
         <div
-          className={`rounded-xl border px-4 py-3 text-sm ${
-            message.type === 'ok'
-              ? 'border-[#98FB98]/70 bg-[#008080]/20 text-[#98FB98]'
-              : 'border-amber-400/70 bg-amber-500/15 text-amber-200'
-          }`}
+          className={`rounded-xl border px-4 py-3 text-sm ${message.type === 'ok'
+            ? 'border-2 border-emerald-400 bg-emerald-950 text-emerald-50 shadow-lg'
+            : 'border-2 border-amber-400 bg-amber-950 text-amber-50 shadow-lg'
+            }`}
         >
           {message.text}
         </div>
@@ -504,7 +509,7 @@ export function AssociationSettingsTabs({
                 <div
                   className={[
                     'flex flex-1 items-center overflow-hidden rounded-lg border',
-                    'border-white/20 bg-[var(--assoc-bg,#0a1128)]',
+                    'border-white/20 bg-[#0a1128]',
                     'focus-within:border-[var(--assoc-border,#98FB98)]',
                   ].join(' ')}
                 >
@@ -1032,13 +1037,18 @@ export function AssociationSettingsTabs({
                 bgModal: brand.bgModal,
                 borderAccent: brand.borderAccent,
                 btnPrimary: brand.btnPrimary,
+                textPrimary: brand.textPrimary, // เพิ่ม
+                textModal: brand.textModal,     // เพิ่ม
               }}
               assocName={profile.nameTh}
               logoUrl={brand.logoUrl}
               logoBgMode={brand.logoBgMode}
               disabled={!canEditBrandAndBoard}
               onChange={({ presetKey, theme: t }) =>
-                setBrand((prev) => ({ ...prev, presetKey, ...t }))
+                setBrand((prev) => ({
+                  ...prev, presetKey, ...t, textPrimary: t.textPrimary ?? prev.textPrimary,
+                  textModal: t.textModal ?? prev.textModal,
+                }))
               }
             />
           </div>
@@ -1164,7 +1174,7 @@ export function AssociationSettingsTabs({
               style={{ backgroundColor: brand.btnPrimary, color: btnTextColor }}
             >
               <Save className="h-4 w-4" />
-              {isPending ? 'กำลังบันทึก...' : 'บันทึกโลโก้และธีม 4 สี'}
+              {isPending ? 'กำลังบันทึก...' : 'บันทึกโลโก้และธีม 6 สี'}
             </button>
           )}
           {tab === 'board' && canEditBrandAndBoard && (

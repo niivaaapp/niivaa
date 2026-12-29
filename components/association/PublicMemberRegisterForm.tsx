@@ -57,13 +57,13 @@ const RELATIONSHIP_OPTIONS = [
 
 const INPUT_CLS = [
   'h-10 w-full rounded-lg border border-white/20 px-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
 ].join(' ');
 
 const TEXTAREA_CLS = [
   'w-full rounded-lg border border-white/20 p-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
 ].join(' ');
 
@@ -296,7 +296,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
         <div
           className={[
             'mx-auto mt-6 max-w-xs rounded-xl border border-white/20',
-            'bg-[var(--assoc-bg,#0a1128)] p-4',
+            'bg-[#0a1128] p-4',
           ].join(' ')}
         >
           <p className="text-xs text-slate-300">รหัสอ้างอิงใบสมัคร</p>
@@ -561,7 +561,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
           </div>
 
           {/* ข้อ 4 */}
-          <div className="sm:col-span-6 rounded-xl border border-white/15 bg-[var(--assoc-bg,#0a1128)]/50 p-3.5">
+          <div className="sm:col-span-6 rounded-xl border border-white/15 bg-[#0a1128]/50 p-3.5">
             <p className="mb-2 text-xs font-semibold" style={{ color: meta.theme.borderAccent }}>
               ข้อ 4. ที่อยู่ปัจจุบัน
             </p>
@@ -597,7 +597,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
           </div>
 
           {/* ข้อ 5 */}
-          <div className="sm:col-span-6 grid grid-cols-1 gap-4 rounded-xl border border-white/15 bg-[var(--assoc-bg,#0a1128)]/50 p-3.5 sm:grid-cols-6">
+          <div className="sm:col-span-6 grid grid-cols-1 gap-4 rounded-xl border border-white/15 bg-[#0a1128]/50 p-3.5 sm:grid-cols-6">
             <div className="sm:col-span-3">
               <p className="text-xs font-semibold" style={{ color: meta.theme.borderAccent }}>
                 ข้อ 5. ข้อความการสมัคร
@@ -643,7 +643,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
         </h2>
 
         {/* ข้อ 6: คู่สมรส */}
-        <div className="space-y-3 rounded-xl border border-white/15 bg-[var(--assoc-bg,#0a1128)]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-white/15 bg-[#0a1128]/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold" style={{ color: meta.theme.borderAccent }}>
               ข้อ 6. คู่สมรส (ถ้ามี)
@@ -712,7 +712,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
         </div>
 
         {/* ข้อ 7: บุคคลติดต่อกรณีฉุกเฉิน */}
-        <div className="space-y-3 rounded-xl border border-cyan-400/35 bg-[var(--assoc-bg,#0a1128)]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-cyan-400/35 bg-[#0a1128]/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-sm font-semibold text-cyan-200">
               <PhoneCall className="h-4 w-4" />
@@ -819,7 +819,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
         <div
           className={[
             'space-y-4 rounded-xl border p-4',
-            'border-[var(--assoc-border,#98FB98)]/50 bg-[var(--assoc-bg,#0a1128)]/60',
+            'border-[var(--assoc-border,#98FB98)]/50 bg-[#0a1128]/60',
           ].join(' ')}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -993,7 +993,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
         <div
           className={[
             'space-y-4 rounded-xl border border-amber-400/40 p-4',
-            'bg-[var(--assoc-bg,#0a1128)]/60',
+            'bg-[#0a1128]/60',
           ].join(' ')}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1170,7 +1170,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
         </div>
 
         {/* ข้อ 9: ผู้ยินดีให้สมัครสมาชิกแทนเมื่อเสียชีวิต */}
-        <div className="space-y-3 rounded-xl border border-cyan-400/35 bg-[var(--assoc-bg,#0a1128)]/60 p-4">
+        <div className="space-y-3 rounded-xl border border-cyan-400/35 bg-[#0a1128]/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-sm font-semibold text-cyan-200">
@@ -1244,7 +1244,7 @@ export function PublicMemberRegisterForm({ meta }: { meta: RegisterMeta }) {
           'bg-[var(--assoc-modal,#002B49)]/90',
         ].join(' ')}
       >
-        <div className="space-y-3 rounded-xl border border-white/10 bg-[var(--assoc-bg,#0a1128)]/45 p-4">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-[#0a1128]/45 p-4">
           <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
             <FileText className="h-4 w-4" style={{ color: meta.theme.borderAccent }} />
             ชื่อพยานสำหรับพิมพ์ลงใบสมัคร A4 (ไม่บังคับ — เว้นว่างไว้เขียนตอนลงนามได้)

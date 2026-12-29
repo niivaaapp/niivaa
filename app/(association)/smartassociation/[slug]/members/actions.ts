@@ -1,4 +1,4 @@
-// app/(association)/smartassociation/members/actions.ts
+// app/(association)/smartassociation/[slug]/members/actions.ts
 'use server';
 
 import { revalidatePath } from 'next/cache';
@@ -115,7 +115,31 @@ async function assertCanManageMembers(
   if (!member?.is_active || !allowedRoles.includes(member.role)) {
     return { ok: false as const, error: 'คุณไม่มีสิทธิ์จัดการทะเบียนสมาชิก' };
   }
-  return { ok: true as const, db };
+
+  const { data: assoc, error: assocErr } = await db
+    .from('associations')
+    .select('slug')
+    .eq('id', associationId)
+    .maybeSingle();
+
+  if (assocErr) {
+    return { ok: false as const, error: assocErr.message };
+  }
+  if (!assoc?.slug) {
+    return { ok: false as const, error: 'ไม่พบข้อมูลสมาคม' };
+  }
+
+  return { ok: true as const, db, slug: assoc.slug as string };
+}
+
+function revalidateMemberPaths(slug: string, memberId?: string) {
+  revalidatePath(`/smartassociation/${slug}/members`);
+  revalidatePath(`/smartassociation/${slug}/dashboard`);
+  revalidatePath(`/smartassociation/${slug}/print/dues-register`);
+  if (memberId) {
+    revalidatePath(`/smartassociation/${slug}/print/member-welfare/${memberId}`);
+    revalidatePath(`/smartassociation/${slug}/print/application/${memberId}`);
+  }
 }
 
 function buildAddressText(parts: {
@@ -158,11 +182,13 @@ export async function approveMemberAction(raw: z.infer<typeof approveSchema>) {
   };
   if (d.joinedDate) updatePayload.joined_date = d.joinedDate;
 
-  const { error } = await guard.db
+  const { data: updated, error } = await guard.db
     .from('members')
     .update(updatePayload)
     .eq('id', d.memberId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) {
     if (error.code === '23505') {
@@ -173,10 +199,11 @@ export async function approveMemberAction(raw: z.infer<typeof approveSchema>) {
     }
     return { ok: false as const, error: error.message };
   }
+  if (!updated) {
+    return { ok: false as const, error: 'ไม่พบข้อมูลสมาชิกในสมาคมนี้' };
+  }
 
-  revalidatePath('/smartassociation/members');
-  revalidatePath('/smartassociation/print/dues-register');
-  revalidatePath(`/smartassociation/print/member-welfare/${d.memberId}`);
+  revalidateMemberPaths(guard.slug, d.memberId);
   return { ok: true as const };
 }
 
@@ -195,16 +222,20 @@ export async function updateMemberStatusAction(
   ]);
   if (!guard.ok) return guard;
 
-  const { error } = await guard.db
+  const { data: updated, error } = await guard.db
     .from('members')
     .update({ status: d.status, updated_at: new Date().toISOString() })
     .eq('id', d.memberId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) return { ok: false as const, error: error.message };
+  if (!updated) {
+    return { ok: false as const, error: 'ไม่พบข้อมูลสมาชิกในสมาคมนี้' };
+  }
 
-  revalidatePath('/smartassociation/members');
-  revalidatePath('/smartassociation/print/dues-register');
+  revalidateMemberPaths(guard.slug, d.memberId);
   return { ok: true as const };
 }
 
@@ -225,7 +256,7 @@ export async function updateMemberProfileAction(
   ]);
   if (!guard.ok) return guard;
 
-  const { error } = await guard.db
+  const { data: updated, error } = await guard.db
     .from('members')
     .update({
       member_no: d.memberNo || null,
@@ -247,7 +278,9 @@ export async function updateMemberProfileAction(
       updated_at: new Date().toISOString(),
     })
     .eq('id', d.memberId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) {
     if (error.code === '23505') {
@@ -258,10 +291,11 @@ export async function updateMemberProfileAction(
     }
     return { ok: false as const, error: error.message };
   }
+  if (!updated) {
+    return { ok: false as const, error: 'ไม่พบข้อมูลสมาชิกในสมาคมนี้' };
+  }
 
-  revalidatePath('/smartassociation/members');
-  revalidatePath('/smartassociation/print/dues-register');
-  revalidatePath(`/smartassociation/print/member-welfare/${d.memberId}`);
+  revalidateMemberPaths(guard.slug, d.memberId);
   return { ok: true as const };
 }
 
@@ -314,6 +348,19 @@ export async function saveBeneficiariesAction(
     'REGISTRAR',
   ]);
   if (!guard.ok) return guard;
+
+  // ตรวจยืนยันว่า memberId เป็นสมาชิกของสมาคมนี้จริงก่อนบันทึกผู้รับประโยชน์
+  const { data: targetMember, error: targetErr } = await guard.db
+    .from('members')
+    .select('id')
+    .eq('id', d.memberId)
+    .eq('association_id', d.associationId)
+    .maybeSingle();
+
+  if (targetErr) return { ok: false as const, error: targetErr.message };
+  if (!targetMember) {
+    return { ok: false as const, error: 'ไม่พบข้อมูลสมาชิกในสมาคมนี้' };
+  }
 
   for (const item of entries) {
     const name = item.data.fullName?.trim() ?? '';
@@ -383,7 +430,6 @@ export async function saveBeneficiariesAction(
 
   if (syncErr) return { ok: false as const, error: syncErr.message };
 
-  revalidatePath('/smartassociation/members');
-  revalidatePath(`/smartassociation/print/member-welfare/${d.memberId}`);
+  revalidateMemberPaths(guard.slug, d.memberId);
   return { ok: true as const };
 }

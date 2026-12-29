@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   UserCheck,
   Users,
-  X,
+  X,Receipt
 } from 'lucide-react';
 import {
   approveMemberAction,
@@ -103,14 +103,14 @@ interface MembersManagerProps {
 
 const INPUT_CLS = [
   'h-10 w-full rounded-lg border border-white/20 px-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
   'disabled:cursor-not-allowed disabled:opacity-60',
 ].join(' ');
 
 const TEXTAREA_CLS = [
   'w-full rounded-lg border border-white/20 p-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
   'disabled:opacity-60',
 ].join(' ');
@@ -409,6 +409,18 @@ export function MembersManager({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/smartassociation/${encodeURIComponent(association.slug)}/finance/dues`}
+            title="บันทึกการชำระเงินค่าบำรุง"
+            className={[
+              'inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-emerald-400/70',
+              'bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold leading-none text-emerald-100',
+              'transition hover:border-emerald-300 hover:bg-emerald-500/25',
+            ].join(' ')}
+          >
+            <Receipt className="h-3 w-3 shrink-0" />
+            ชำระค่าบำรุง
+          </Link>
           <Link
             href={`/smartassociation/${association.slug}/dashboard`}
             className={[
@@ -1223,7 +1235,7 @@ export function MembersManager({
                 พิมพ์รายงาน A4 รายบุคคล
               </Link>
               <Link
-               href={`/smartassociation/${association.slug}/print/application/${editTarget.id}`}
+                href={`/smartassociation/${association.slug}/print/application/${editTarget.id}`}
                 target="_blank"
                 className="rounded-md border border-white/25 px-2 py-1 text-[11px] font-semibold text-white hover:border-[#98FB98]"
               >

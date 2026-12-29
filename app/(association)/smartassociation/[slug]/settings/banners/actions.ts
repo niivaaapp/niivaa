@@ -1,4 +1,4 @@
-// app/(association)/smartassociation/settings/banners/actions.ts
+// app/(association)/smartassociation/[slug]/settings/banners/actions.ts
 'use server';
 
 import { revalidatePath } from 'next/cache';
@@ -97,25 +97,26 @@ async function assertCanManageBanners(associationId: string) {
     return { ok: false as const, error: 'คุณไม่มีสิทธิ์จัดการแบนเนอร์ของสมาคมนี้' };
   }
 
-  return { ok: true as const, db };
-}
-
-async function revalidateBannerPaths(
-  db: ReturnType<Awaited<ReturnType<typeof createClient>>['schema']>,
-  associationId: string
-) {
-  const { data: assoc } = await db
+  const { data: assoc, error: assocErr } = await db
     .from('associations')
     .select('slug')
     .eq('id', associationId)
     .maybeSingle();
 
-  revalidatePath('/smartassociation/settings/banners');
-  revalidatePath('/smartassociation/dashboard');
-  revalidatePath('/a/[slug]', 'page');
-  if (assoc?.slug) {
-    revalidatePath(`/a/${assoc.slug}`);
+  if (assocErr) {
+    return { ok: false as const, error: assocErr.message };
   }
+  if (!assoc?.slug) {
+    return { ok: false as const, error: 'ไม่พบข้อมูลสมาคม' };
+  }
+
+  return { ok: true as const, db, slug: assoc.slug as string };
+}
+
+function revalidateBannerPaths(slug: string) {
+  revalidatePath(`/smartassociation/${slug}/settings/banners`);
+  revalidatePath(`/smartassociation/${slug}/dashboard`);
+  revalidatePath(`/a/${slug}`);
 }
 
 export async function saveBannerAction(raw: BannerPayload) {
@@ -150,8 +151,22 @@ export async function saveBannerAction(raw: BannerPayload) {
   const guard = await assertCanManageBanners(d.associationId);
   if (!guard.ok) return guard;
 
+  // ตรวจยืนยันว่า eventId (ถ้าเลือก) อยู่ในสมาคมเดียวกันจริง
+  if (d.eventId) {
+    const { data: ev, error: evErr } = await guard.db
+      .from('association_events')
+      .select('id')
+      .eq('id', d.eventId)
+      .eq('association_id', d.associationId)
+      .maybeSingle();
+
+    if (evErr) return { ok: false as const, error: evErr.message };
+    if (!ev) {
+      return { ok: false as const, error: 'ไม่พบกิจกรรมที่เลือกในสมาคมนี้' };
+    }
+  }
+
   const record = {
-    association_id: d.associationId,
     display_zone: d.displayZone,
     mode: d.mode,
     template_key:
@@ -175,18 +190,25 @@ export async function saveBannerAction(raw: BannerPayload) {
   };
 
   if (d.bannerId) {
-    const { error } = await guard.db
+    const { data: updated, error } = await guard.db
       .from('association_banners')
       .update(record)
       .eq('id', d.bannerId)
-      .eq('association_id', d.associationId);
+      .eq('association_id', d.associationId)
+      .select('id')
+      .maybeSingle();
     if (error) return { ok: false as const, error: error.message };
+    if (!updated) {
+      return { ok: false as const, error: 'ไม่พบแบนเนอร์ที่ต้องการแก้ไขในสมาคมนี้' };
+    }
   } else {
-    const { error } = await guard.db.from('association_banners').insert(record);
+    const { error } = await guard.db
+      .from('association_banners')
+      .insert({ association_id: d.associationId, ...record });
     if (error) return { ok: false as const, error: error.message };
   }
 
-  await revalidateBannerPaths(guard.db, d.associationId);
+  revalidateBannerPaths(guard.slug);
   return { ok: true as const };
 }
 
@@ -200,15 +222,20 @@ export async function toggleBannerActiveAction(raw: z.infer<typeof toggleSchema>
   const guard = await assertCanManageBanners(d.associationId);
   if (!guard.ok) return guard;
 
-  const { error } = await guard.db
+  const { data: updated, error } = await guard.db
     .from('association_banners')
     .update({ is_active: d.isActive, updated_at: new Date().toISOString() })
     .eq('id', d.bannerId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) return { ok: false as const, error: error.message };
+  if (!updated) {
+    return { ok: false as const, error: 'ไม่พบแบนเนอร์ในสมาคมนี้' };
+  }
 
-  await revalidateBannerPaths(guard.db, d.associationId);
+  revalidateBannerPaths(guard.slug);
   return { ok: true as const };
 }
 
@@ -222,14 +249,19 @@ export async function deleteBannerAction(raw: z.infer<typeof deleteSchema>) {
   const guard = await assertCanManageBanners(d.associationId);
   if (!guard.ok) return guard;
 
-  const { error } = await guard.db
+  const { data: deleted, error } = await guard.db
     .from('association_banners')
     .delete()
     .eq('id', d.bannerId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) return { ok: false as const, error: error.message };
+  if (!deleted) {
+    return { ok: false as const, error: 'ไม่พบแบนเนอร์ที่ต้องการลบในสมาคมนี้' };
+  }
 
-  await revalidateBannerPaths(guard.db, d.associationId);
+  revalidateBannerPaths(guard.slug);
   return { ok: true as const };
 }

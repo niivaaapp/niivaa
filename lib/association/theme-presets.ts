@@ -23,6 +23,8 @@ export interface ThemePreset extends AssociationTheme {
   key: string;
   labelTh: string;
   descTh: string;
+  textPrimary: string;
+  textModal: string;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -34,6 +36,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     bgModal: '#002B49',
     borderAccent: '#98FB98',
     btnPrimary: '#008080',
+    textPrimary: '#FFFFFF',
+    textModal: '#FFFFFF',
   },
   {
     key: 'royal-navy-amber',
@@ -43,6 +47,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     bgModal: '#102A43',
     borderAccent: '#F5B041',
     btnPrimary: '#0E7490',
+    textPrimary: '#FFFFFF',
+    textModal: '#FFFFFF',
   },
   {
     key: 'emerald-heritage',
@@ -52,6 +58,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     bgModal: '#0D2F2F',
     borderAccent: '#5EEAD4',
     btnPrimary: '#0F766E',
+    textPrimary: '#FFFFFF',
+    textModal: '#FFFFFF',
   },
   {
     key: 'deep-ocean-cyan',
@@ -61,6 +69,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     bgModal: '#0D253F',
     borderAccent: '#38BDF8',
     btnPrimary: '#0284C7',
+    textPrimary: '#FFFFFF',
+    textModal: '#FFFFFF',
   },
 ];
 

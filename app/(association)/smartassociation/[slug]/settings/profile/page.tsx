@@ -1,55 +1,64 @@
-// app/(association)/smartassociation/settings/profile/page.tsx
-import { redirect } from 'next/navigation';
-import { createClient } from '@/utils/supabase/server'; // ปรับพาธให้ตรงกับไฟล์อื่นในโปรเจกต์
+// app/(association)/smartassociation/[slug]/settings/profile/page.tsx
 import { AssociationSettingsTabs } from '@/components/association/AssociationSettingsTabs';
-import { buildThemeCssVars } from '@/lib/association/theme-utils';
-import { THEME_PRESETS, type AssocRole } from '@/lib/association/theme-presets';
+import { requireAssociationTenant } from '@/lib/association/tenant';
 
-export default async function AssociationSettingsProfilePage() {
-  const supabase = await createClient();
-  const { data: userRes } = await supabase.auth.getUser();
-  if (!userRes.user) redirect('/login');
+export const dynamic = 'force-dynamic';
 
-  const db = supabase.schema('assoc');
+function ErrorBox({ message }: { message: string }) {
+  return (
+    <main className="min-h-screen bg-[#0a1128] px-4 py-12 text-white">
+      <div className="mx-auto max-w-lg rounded-2xl border border-amber-400/60 bg-[#002B49] p-6">
+        <h1 className="text-lg font-bold text-amber-200">
+          ไม่สามารถโหลดหน้าตั้งค่าสมาคมได้
+        </h1>
+        <p className="mt-2 text-sm text-slate-200">{message}</p>
+      </div>
+    </main>
+  );
+}
 
-  const { data: membership } = await db
-    .from('association_memberships')
-    .select('association_id, role')
-    .eq('user_id', userRes.user.id)
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
+export default async function AssociationSettingsProfilePage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+  const ctx = await requireAssociationTenant(slug);
+  const { db, role } = ctx;
+  const assocId = ctx.association.id;
 
-  if (!membership?.association_id) redirect('/smartassociation/onboarding');
-
-  const role = membership.role as AssocRole;
-  if (role === 'MEMBER') redirect('/smartassociation/dashboard');
-
-  const [{ data: assoc }, { data: theme }, { data: boardTerm }] = await Promise.all([
-    db.from('associations').select('*').eq('id', membership.association_id).single(),
-    db.from('association_themes').select('*').eq('association_id', membership.association_id).maybeSingle(),
+  const [assocRes, themeRes, boardTermRes] = await Promise.all([
+    db.from('associations').select('*').eq('id', assocId).maybeSingle(),
+    db
+      .from('association_themes')
+      .select('*')
+      .eq('association_id', assocId)
+      .maybeSingle(),
     db
       .from('board_terms')
       .select('*')
-      .eq('association_id', membership.association_id)
+      .eq('association_id', assocId)
       .eq('is_current', true)
       .maybeSingle(),
   ]);
 
-  if (!assoc) redirect('/smartassociation/onboarding');
-
-  const fallback = THEME_PRESETS[0];
-  const cssVars = buildThemeCssVars({
-    bgPrimary: theme?.bg_primary ?? fallback.bgPrimary,
-    bgModal: theme?.bg_modal ?? fallback.bgModal,
-    borderAccent: theme?.border_accent ?? fallback.borderAccent,
-    btnPrimary: theme?.btn_primary ?? fallback.btnPrimary,
-  });
+  if (assocRes.error) return <ErrorBox message={assocRes.error.message} />;
+  if (!assocRes.data) return <ErrorBox message="ไม่พบข้อมูลสมาคม" />;
+  if (themeRes.error) return <ErrorBox message={themeRes.error.message} />;
+  if (boardTermRes.error) return <ErrorBox message={boardTermRes.error.message} />;
 
   return (
-    <main style={cssVars} className="min-h-screen bg-[var(--assoc-bg)] text-white">
+    <main
+      style={ctx.cssVars}
+      className="min-h-screen bg-[var(--assoc-bg)] text-[var(--assoc-text,#FFFFFF)]"
+    >
       <div className="mx-auto max-w-5xl space-y-6 px-4 py-6">
-        <AssociationSettingsTabs association={assoc} theme={theme} currentBoard={boardTerm} role={role} />
+        <AssociationSettingsTabs
+          association={assocRes.data}
+          theme={themeRes.data}
+          currentBoard={boardTermRes.data}
+          role={role}
+        />
       </div>
     </main>
   );

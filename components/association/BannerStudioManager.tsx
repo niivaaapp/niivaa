@@ -90,7 +90,7 @@ interface BannerStudioManagerProps {
 
 const INPUT_CLS = [
   'h-10 w-full rounded-lg border border-white/20 px-3 text-sm text-white',
-  'bg-[var(--assoc-bg,#0a1128)] placeholder:text-slate-400',
+  'bg-[#0a1128] placeholder:text-slate-400',
   'focus:border-[var(--assoc-border,#98FB98)] focus:outline-none',
   'disabled:cursor-not-allowed disabled:opacity-60',
 ].join(' ');
@@ -530,7 +530,7 @@ export function BannerStudioManager({
                       className={[
                         'rounded-xl border p-2.5 text-left text-xs transition',
                         active
-                          ? 'border-[var(--assoc-border,#98FB98)] bg-[var(--assoc-bg,#0a1128)] text-white'
+                          ? 'border-[var(--assoc-border,#98FB98)] bg-[#0a1128] text-white'
                           : 'border-white/15 bg-[#0B1528]/60 text-slate-300 hover:border-cyan-300/60',
                       ].join(' ')}
                     >

@@ -1,4 +1,4 @@
-// app/(association)/smartassociation/finance/categories/actions.ts
+// app/(association)/smartassociation/[slug]/finance/categories/actions.ts
 'use server';
 
 import { revalidatePath } from 'next/cache';
@@ -74,7 +74,23 @@ async function assertRole(associationId: string, allowed: string[]) {
   if (!mem?.is_active || !allowed.includes(mem.role)) {
     return { ok: false as const, error: 'คุณไม่มีสิทธิ์แก้ไขข้อมูลส่วนนี้' };
   }
-  return { ok: true as const, db };
+
+  const { data: assoc, error: assocErr } = await db
+    .from('associations')
+    .select('slug')
+    .eq('id', associationId)
+    .maybeSingle();
+
+  if (assocErr) return { ok: false as const, error: assocErr.message };
+  if (!assoc?.slug) return { ok: false as const, error: 'ไม่พบข้อมูลสมาคม' };
+
+  return { ok: true as const, db, slug: assoc.slug as string };
+}
+
+function revalidateCategoryPaths(slug: string) {
+  revalidatePath(`/smartassociation/${slug}/finance/categories`);
+  revalidatePath(`/smartassociation/${slug}/finance/other`);
+  revalidatePath(`/smartassociation/${slug}/dashboard`);
 }
 
 export async function saveFinanceCategoryAction(
@@ -93,7 +109,6 @@ export async function saveFinanceCategoryAction(
   if (!guard.ok) return guard;
 
   const payload = {
-    association_id: d.associationId,
     direction: d.direction,
     category_group: d.categoryGroup,
     code: d.code,
@@ -104,28 +119,46 @@ export async function saveFinanceCategoryAction(
     updated_at: new Date().toISOString(),
   };
 
-  const { error } = d.categoryId
-    ? await guard.db
-        .from('finance_categories')
-        .update(payload)
-        .eq('id', d.categoryId)
-        .eq('association_id', d.associationId)
-    : await guard.db.from('finance_categories').insert({
-        ...payload,
-        is_system: false,
-      });
+  if (d.categoryId) {
+    const { data: updated, error } = await guard.db
+      .from('finance_categories')
+      .update(payload)
+      .eq('id', d.categoryId)
+      .eq('association_id', d.associationId)
+      .select('id')
+      .maybeSingle();
 
-  if (error) {
-    if (error.code === '23505') {
-      return {
-        ok: false as const,
-        error: `รหัสหมวด "${d.code}" ซ้ำในฝั่ง${d.direction === 'INCOME' ? 'รายรับ' : 'รายจ่าย'}แล้ว`,
-      };
+    if (error) {
+      if (error.code === '23505') {
+        return {
+          ok: false as const,
+          error: `รหัสหมวด "${d.code}" ซ้ำในฝั่ง${d.direction === 'INCOME' ? 'รายรับ' : 'รายจ่าย'}แล้ว`,
+        };
+      }
+      return { ok: false as const, error: error.message };
     }
-    return { ok: false as const, error: error.message };
+    if (!updated) {
+      return { ok: false as const, error: 'ไม่พบหมวดบัญชีที่ต้องการแก้ไขในสมาคมนี้' };
+    }
+  } else {
+    const { error } = await guard.db.from('finance_categories').insert({
+      association_id: d.associationId,
+      is_system: false,
+      ...payload,
+    });
+
+    if (error) {
+      if (error.code === '23505') {
+        return {
+          ok: false as const,
+          error: `รหัสหมวด "${d.code}" ซ้ำในฝั่ง${d.direction === 'INCOME' ? 'รายรับ' : 'รายจ่าย'}แล้ว`,
+        };
+      }
+      return { ok: false as const, error: error.message };
+    }
   }
 
-  revalidatePath('/smartassociation/finance/categories');
+  revalidateCategoryPaths(guard.slug);
   return { ok: true as const };
 }
 
@@ -140,15 +173,20 @@ export async function toggleFinanceCategoryAction(
   const guard = await assertRole(d.associationId, ['ADMIN', 'TREASURER']);
   if (!guard.ok) return guard;
 
-  const { error } = await guard.db
+  const { data: updated, error } = await guard.db
     .from('finance_categories')
     .update({ is_active: d.isActive, updated_at: new Date().toISOString() })
     .eq('id', d.categoryId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) return { ok: false as const, error: error.message };
+  if (!updated) {
+    return { ok: false as const, error: 'ไม่พบหมวดบัญชีในสมาคมนี้' };
+  }
 
-  revalidatePath('/smartassociation/finance/categories');
+  revalidateCategoryPaths(guard.slug);
   return { ok: true as const };
 }
 
@@ -163,29 +201,38 @@ export async function deleteFinanceCategoryAction(
   const guard = await assertRole(d.associationId, ['ADMIN', 'TREASURER']);
   if (!guard.ok) return guard;
 
-  const { data: row } = await guard.db
+  const { data: row, error: rowErr } = await guard.db
     .from('finance_categories')
     .select('is_system')
     .eq('id', d.categoryId)
     .eq('association_id', d.associationId)
     .maybeSingle();
 
-  if (row?.is_system) {
+  if (rowErr) return { ok: false as const, error: rowErr.message };
+  if (!row) {
+    return { ok: false as const, error: 'ไม่พบหมวดบัญชีที่ต้องการลบในสมาคมนี้' };
+  }
+  if (row.is_system) {
     return {
       ok: false as const,
       error: 'ไม่สามารถลบหมวดมาตรฐานระบบได้ (สามารถปิดใช้งานหรือเปลี่ยนชื่อเรียกได้)',
     };
   }
 
-  const { error } = await guard.db
+  const { data: deleted, error } = await guard.db
     .from('finance_categories')
     .delete()
     .eq('id', d.categoryId)
-    .eq('association_id', d.associationId);
+    .eq('association_id', d.associationId)
+    .select('id')
+    .maybeSingle();
 
   if (error) return { ok: false as const, error: error.message };
+  if (!deleted) {
+    return { ok: false as const, error: 'ไม่พบหมวดบัญชีที่ต้องการลบในสมาคมนี้' };
+  }
 
-  revalidatePath('/smartassociation/finance/categories');
+  revalidateCategoryPaths(guard.slug);
   return { ok: true as const };
 }
 
@@ -219,9 +266,11 @@ export async function updateAssociationDuesConfigAction(
 
   if (error) return { ok: false as const, error: error.message };
 
-  revalidatePath('/smartassociation/finance/categories');
-  revalidatePath('/smartassociation/members');
-  revalidatePath('/smartassociation/print/dues-register');
-  revalidatePath('/a/[slug]', 'page');
+  revalidatePath(`/smartassociation/${guard.slug}/finance/categories`);
+  revalidatePath(`/smartassociation/${guard.slug}/finance/dues`);
+  revalidatePath(`/smartassociation/${guard.slug}/members`);
+  revalidatePath(`/smartassociation/${guard.slug}/print/dues-register`);
+  revalidatePath(`/smartassociation/${guard.slug}/dashboard`);
+  revalidatePath(`/a/${guard.slug}`);
   return { ok: true as const };
 }

@@ -1,7 +1,6 @@
-// app/(association)/smartassociation/print/dues-register/page.tsx
-import { redirect } from 'next/navigation';
-import { createClient } from '@/utils/supabase/server';
+// app/(association)/smartassociation/[slug]/print/dues-register/page.tsx
 import { A4PrintShell } from '@/components/association/A4PrintShell';
+import { requireAssociationTenant } from '@/lib/association/tenant';
 import {
   calcAgeYears,
   formatDigits,
@@ -34,6 +33,19 @@ interface ReceiptRow {
   status: string | null;
 }
 
+function ErrorBox({ message }: { message: string }) {
+  return (
+    <main className="min-h-screen bg-[#0a1128] px-4 py-12 text-white">
+      <div className="mx-auto max-w-lg rounded-2xl border border-amber-400/60 bg-[#002B49] p-6">
+        <h1 className="text-lg font-bold text-amber-200">
+          ไม่สามารถโหลดรายงานทะเบียนการชำระเงินได้
+        </h1>
+        <p className="mt-2 text-sm text-slate-200">{message}</p>
+      </div>
+    </main>
+  );
+}
+
 export default async function PrintDuesRegisterPage({
   params,
   searchParams,
@@ -43,24 +55,9 @@ export default async function PrintDuesRegisterPage({
 }) {
   const { slug } = await params;
   const sp = await searchParams;
-  const supabase = await createClient();
-  const { data: userRes, error: authErr } = await supabase.auth.getUser();
-  if (authErr || !userRes.user) redirect('/login');
-
-  const db = supabase.schema('assoc');
-  const { data: membership } = await db
-    .from('association_memberships')
-    .select('association_id, role')
-    .eq('user_id', userRes.user.id)
-    .eq('is_active', true)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (!membership?.association_id) redirect('/smartassociation/onboarding');
-  if (membership.role === 'MEMBER') {
-    redirect(`/smartassociation/${encodeURIComponent(slug)}/dashboard`);
-  }
+  const ctx = await requireAssociationTenant(slug);
+  const { db } = ctx;
+  const assocId = ctx.association.id;
 
   const currentYearBE = getCurrentBuddhistYear();
   const selectedYearBE =
@@ -70,31 +67,34 @@ export default async function PrintDuesRegisterPage({
     db
       .from('associations')
       .select(
-        'id, name_th, logo_url, seal_image_url, dues_label, annual_dues_rate, tracking_start_year_be, tracking_start_date, default_digit_mode'
+        'id, slug, name_th, logo_url, seal_image_url, dues_label, annual_dues_rate, tracking_start_year_be, tracking_start_date, default_digit_mode'
       )
-      .eq('id', membership.association_id)
-      .single(),
+      .eq('id', assocId)
+      .maybeSingle(),
     db
       .from('board_terms')
       .select('president_name, treasurer_name, secretary_name')
-      .eq('association_id', membership.association_id)
+      .eq('association_id', assocId)
       .eq('is_current', true)
       .maybeSingle(),
     db
       .from('members')
       .select('id, member_no, prefix, first_name, last_name, phone, birth_date, status')
-      .eq('association_id', membership.association_id)
+      .eq('association_id', assocId)
       .in('status', ['ACTIVE'])
       .order('member_no', { ascending: true }),
     db
       .from('receipts')
       .select('member_id, total_amount, receipt_date, receipt_no, coverage_year_be, status')
-      .eq('association_id', membership.association_id)
+      .eq('association_id', assocId)
       .eq('coverage_year_be', selectedYearBE),
   ]);
 
+  if (assocRes.error) return <ErrorBox message={assocRes.error.message} />;
+  if (!assocRes.data) return <ErrorBox message="ไม่พบข้อมูลสมาคม" />;
+  if (membersRes.error) return <ErrorBox message={membersRes.error.message} />;
+
   const assoc = assocRes.data;
-  if (!assoc) redirect('/smartassociation/onboarding');
 
   const digitMode: DigitMode =
     sp.digits === 'THAI' || sp.digits === 'ARABIC'
@@ -158,7 +158,7 @@ export default async function PrintDuesRegisterPage({
   return (
     <A4PrintShell
       title={`รายงานการชำระ${duesLabel} ปี พ.ศ. ${selectedYearBE}`}
-      backHref={`/smartassociation/${encodeURIComponent(slug)}/members`}
+      backHref={`/smartassociation/${encodeURIComponent(ctx.association.slug)}/members`}
       backLabel="กลับทะเบียนสมาชิก"
       digitMode={digitMode}
       yearOptions={yearOptions}
