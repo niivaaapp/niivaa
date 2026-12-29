@@ -119,13 +119,31 @@ export function EventSurveyClient(props: Props) {
   const [questionMsg, setQuestionMsg] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string; fee?: number } | null>(null);
 
+  const sortedMembers = useMemo(() => {
+    return [...members].sort((a, b) => {
+      const sa = (a.member_no ?? '').trim();
+      const sb = (b.member_no ?? '').trim();
+      if (!sa && !sb) {
+        return a.full_name.localeCompare(b.full_name, 'th');
+      }
+      if (!sa) return 1;
+      if (!sb) return -1;
+      const noCmp = sa.localeCompare(sb, 'th', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (noCmp !== 0) return noCmp;
+      return a.full_name.localeCompare(b.full_name, 'th');
+    });
+  }, [members]);
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
-    if (!q) return members.slice(0, 80);
-    return members
-      .filter((m) => `${m.member_no ?? ''} ${m.full_name}`.toLowerCase().includes(q))
-      .slice(0, 80);
-  }, [members, memberSearch]);
+    if (!q) return sortedMembers;
+    return sortedMembers.filter((m) =>
+      `${m.member_no ?? ''} ${m.full_name}`.toLowerCase().includes(q)
+    );
+  }, [sortedMembers, memberSearch]);
 
   const currentMemberHistory = useMemo(
     () =>
