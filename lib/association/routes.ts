@@ -177,6 +177,16 @@ export const ASSOC_ROUTE_GROUPS: AssocRouteGroup[] = [
         roleHint: 'ADMIN / PRESIDENT / SECRETARY',
       },
       {
+        id: 'settings-roles',
+        label: 'จัดการสิทธิ์กรรมการ & ผู้ดูแล',
+        path: '/smartassociation/[slug]/settings/roles',
+        desc: 'เพิ่ม/ระงับสิทธิ์และกำหนดบทบาท ADMIN, PRESIDENT, TREASURER, SECRETARY, REGISTRAR, AUDITOR',
+        status: 'ready',
+        requiresAssociation: true,
+        needsSlug: true,
+        roleHint: 'ADMIN (ดูรายชื่อ: กรรมการตามสิทธิ์)',
+      },
+      {
         id: 'members',
         label: 'ทะเบียนสมาชิก & ผู้รับประโยชน์',
         path: '/smartassociation/[slug]/members',

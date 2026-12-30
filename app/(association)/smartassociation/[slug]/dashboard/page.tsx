@@ -10,7 +10,7 @@ import {
   Printer,
   Settings,
   Users,
-  Wallet,
+  Wallet,Shield,
   type LucideIcon,
 } from 'lucide-react';
 import { LogoAvatar } from '@/components/association/LogoAvatar';
@@ -192,6 +192,14 @@ export default async function AssociationDashboardPage({
       desc: 'จัดการแบนเนอร์ข่าวสาร กิจกรรม และประชุมใหญ่หน้าเว็บสาธารณะ',
       href: `${basePath}/settings/banners`,
       icon: ImageIcon,
+      staffOnly: true,
+    },
+    {
+      key: 'settings-roles',
+      title: 'จัดการสิทธิ์กรรมการ',
+      desc: 'เพิ่ม/ระงับสิทธิ์และกำหนดบทบาท ADMIN, นายก, เหรัญญิก, เลขา, นายทะเบียน, ผู้ตรวจสอบ',
+      href: `${basePath}/settings/roles`,
+      icon: Shield,
       staffOnly: true,
     },
     {
