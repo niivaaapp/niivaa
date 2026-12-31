@@ -24,10 +24,10 @@ export default async function PrintEventSurveyPage({
   }
 
   const assocId = ctx.association.id;
-  const [assocRes, evRes, surveyRes] = await Promise.all([
+  const [assocRes, evRes, surveyRes, boardRes] = await Promise.all([
     ctx.db
       .from('associations')
-      .select('id, slug, name_th, logo_url')
+      .select('id, slug, name_th, short_name_th, assoc_type, logo_url')
       .eq('id', assocId)
       .maybeSingle(),
     ctx.db
@@ -38,9 +38,17 @@ export default async function PrintEventSurveyPage({
       .maybeSingle(),
     ctx.db
       .from('event_surveys')
-      .select('id, title')
+      .select('id, title, config')
       .eq('association_id', assocId)
       .eq('event_id', eventId)
+      .maybeSingle(),
+    ctx.db
+      .from('board_terms')
+      .select('term_label, president_name, president_sig_url, secretary_name, secretary_sig_url')
+      .eq('association_id', assocId)
+      .eq('is_current', true)
+      .order('updated_at', { ascending: false })
+      .limit(1)
       .maybeSingle(),
   ]);
 
@@ -54,9 +62,15 @@ export default async function PrintEventSurveyPage({
       ? `${formatThaiDateText(evRes.data.start_date)} – ${formatThaiDateText(evRes.data.end_date)}`
       : formatThaiDateText(evRes.data.start_date);
 
+  const surveyConfig =
+    surveyRes.data.config && typeof surveyRes.data.config === 'object'
+      ? (surveyRes.data.config as Record<string, unknown>)
+      : null;
+
   return (
     <EventSurveyPrintView
       associationName={assocRes.data?.name_th || 'สมาคม/ชมรม'}
+      associationType={assocRes.data?.assoc_type ?? null}
       logoUrl={assocRes.data?.logo_url ?? null}
       surveyTitle={surveyRes.data.title}
       eventDateText={eventDateText}
@@ -64,6 +78,12 @@ export default async function PrintEventSurveyPage({
       printedAtText={formatThaiDateTimeNow()}
       summary={summary}
       responses={loaded.responses}
+      surveyConfig={surveyConfig}
+      boardTermLabel={boardRes.data?.term_label ?? null}
+      secretaryName={boardRes.data?.secretary_name ?? null}
+      secretarySigUrl={boardRes.data?.secretary_sig_url ?? null}
+      leaderName={boardRes.data?.president_name ?? null}
+      leaderSigUrl={boardRes.data?.president_sig_url ?? null}
     />
   );
 }

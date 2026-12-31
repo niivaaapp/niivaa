@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 // นำเข้าไอคอน BookOpen สำหรับระบบสอบ และ Users สำหรับระบบสมาคม
-import { Music, LayoutGrid, LogOut, ArrowRight, Sparkles, GraduationCap, BookOpen, Users } from 'lucide-react';
+import { Music, LayoutGrid, LogOut, ArrowRight, Sparkles, GraduationCap, BookOpen, Users, Mic } from 'lucide-react';
 
 export default function LaunchpadPage() {
   const router = useRouter();
@@ -167,6 +167,32 @@ export default function LaunchpadPage() {
             </div>
             <div className="flex items-center gap-1.5 text-[11px] font-black text-sky-400 group-hover:translate-x-1 transition-transform mt-auto">
               เข้าสู่ระบบสมาคม <ArrowRight size={12} strokeWidth={3} />
+            </div>
+          </div>
+
+          {/* 🟡 การ์ดที่ 6: NiiVaa SmartMinutes */}
+          <div
+            onClick={() => navigateToApp('minutes')}
+            className="w-full sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)] p-6 bg-gradient-to-br from-amber-500/10 to-teal-500/5 hover:from-amber-500/20 hover:to-teal-500/10 border border-amber-500/20 hover:border-amber-400 rounded-3xl cursor-pointer flex flex-col justify-between items-start text-left gap-6 group hover:scale-[1.03] transition-all duration-300 shadow-lg shadow-amber-500/5"
+          >
+            <div className="space-y-2">
+              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-amber-400 w-fit group-hover:bg-amber-400 group-hover:text-black transition-all">
+                <Mic size={20} />
+              </div>
+              <div>
+                <h2 className="text-base font-black text-white group-hover:text-amber-300 transition-colors">
+                  NiiVaa SmartMinutes
+                </h2>
+                <p className="text-xs font-semibold text-amber-300/90 mt-0.5">
+                  ผู้ช่วย AI จัดทำรายงานการประชุมและสรุปเสียง
+                </p>
+              </div>
+              <p className="text-xs text-gray-400 leading-relaxed">
+                บันทึกเสียง ถอดความ และจัดทำรายงานการประชุม 5 วาระราชการ สัมภาษณ์ และสรุปห้องเรียน พร้อมพิมพ์ Word และสร้าง Infographic อัตโนมัติ
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] font-black text-amber-400 group-hover:translate-x-1 transition-transform mt-auto">
+              เข้าสู่ระบบจดบันทึก AI <ArrowRight size={12} strokeWidth={3} />
             </div>
           </div>
 

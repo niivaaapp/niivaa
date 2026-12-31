@@ -56,6 +56,15 @@ const APP_CONFIGS = {
     themeColor: 'from-sky-500 to-teal-500',
     trialDays: 3650,
   },
+  minutes: {
+    appId: 'f6666666-6666-6666-6666-666666666666',
+    serviceCode: 'SMART_MINUTES',
+    workspaceName: 'SmartMinutes AI',
+    title: 'NiiVaa SmartMinutes',
+    dashboardUrl: '/minutes',
+    themeColor: 'from-amber-500 to-teal-500',
+    trialDays: 30,
+  },
 };
 
 type AccessStatus = 'existing' | 'new_free' | 'error' | 'normal' | 'payment_success' | 'returning_user';
