@@ -1,5 +1,6 @@
 // app/(association)/smartassociation/[slug]/finance/categories/page.tsx
 import { redirect } from 'next/navigation';
+import { FinanceSubNav } from '@/components/association/FinanceSubNav';
 import {
   FinanceCategoriesManager,
   type FinanceCategoryRow,
@@ -80,7 +81,13 @@ export default async function FinanceCategoriesPage({
 
   return (
     <main style={cssVars} className="min-h-screen bg-[var(--assoc-bg)] text-white">
-      <div className="mx-auto max-w-5xl px-4 py-6">
+      <div className="mx-auto max-w-5xl space-y-4 px-4 py-6">
+        <FinanceSubNav
+          slug={assoc.slug || ctx.association.slug}
+          active="categories"
+          role={String(ctx.role)}
+        />
+
         <FinanceCategoriesManager
           association={{
             id: assoc.id,

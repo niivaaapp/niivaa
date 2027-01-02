@@ -138,6 +138,7 @@ interface RawMemberRow {
   last_name: string;
   gender: string | null;
   photo_url: string | null;
+  position_before_retire: string | null;
   status: string | null;
 }
 
@@ -186,7 +187,7 @@ export async function loadSurveyMembersAndResponses(
   const [memRes, respRes] = await Promise.all([
     db
       .from('members')
-      .select('id, member_no, rank_title, prefix, first_name, last_name, gender, photo_url, status')
+      .select('id, member_no, rank_title, prefix, first_name, last_name, gender, photo_url,position_before_retire, status')
       .eq('association_id', associationId)
       .order('member_no', { ascending: true, nullsFirst: false })
       .order('first_name', { ascending: true }),
@@ -217,6 +218,7 @@ export async function loadSurveyMembersAndResponses(
       full_name: formatMemberFullName(m),
       gender: safeGender,
       photo_url: m.photo_url ?? null,
+      position_before_retire: (m.position_before_retire ?? '').trim() || null,
     };
     allMemberMap.set(m.id, opt);
 
@@ -319,6 +321,7 @@ export async function loadSurveyMembersAndResponses(
         member_no: member?.member_no ?? null,
         member_name: member?.full_name ?? '(ไม่พบชื่อในทะเบียน)',
         member_gender: member?.gender ?? null,
+        position_before_retire: member?.position_before_retire ?? null,
         attendance_status: r.attendance_status,
         travel_mode: r.travel_mode,
         travel_pickup_point: r.travel_pickup_point,

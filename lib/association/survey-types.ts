@@ -36,6 +36,7 @@ export interface SurveyMemberOption {
   full_name: string;
   gender: GenderCode;
   photo_url: string | null;
+  position_before_retire?: string | null;
 }
 
 export interface SurveyCompanionDTO {
@@ -75,6 +76,7 @@ export interface SurveyResponseDTO {
   updated_at: string;
   companions: SurveyCompanionDTO[];
   messages: SurveyMessageDTO[];
+  position_before_retire?: string | null;
 }
 
 export interface GenderCountBreakdown {

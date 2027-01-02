@@ -2,18 +2,29 @@
 import Link from 'next/link';
 import {
   ArrowLeft,
+  BookOpen,
+  CalendarCheck,
   CalendarPlus,
   ClipboardList,
   ExternalLink,
+  FilePlus2,
+  FileText,
   Image as ImageIcon,
+  Landmark,
   LayoutGrid,
+  List,
   Printer,
+  Receipt,
+  Scale,
   Settings,
+  Shield,
   Users,
-  Wallet,Shield,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { LogoAvatar } from '@/components/association/LogoAvatar';
+import { RECEIPT_VIEW_ROLES } from '@/lib/association/finance-receipt-types';
+import { FINANCE_VIEW_ROLES } from '@/lib/association/finance-settings-types';
 import { requireAssociationTenant } from '@/lib/association/tenant';
 import { formatThaiDateText } from '@/lib/association/survey-data';
 
@@ -27,6 +38,7 @@ interface DashboardCard {
   icon: LucideIcon;
   external?: boolean;
   staffOnly: boolean;
+  roles?: readonly string[];
 }
 
 interface DashboardEventRow {
@@ -66,6 +78,7 @@ export default async function AssociationDashboardPage({
   const ctx = await requireAssociationTenant(slug, { allowMember: true });
   const encodedSlug = encodeURIComponent(ctx.association.slug);
   const basePath = `/smartassociation/${encodedSlug}`;
+  const roleStr = String(ctx.role);
   const isStaff = ctx.role !== 'MEMBER';
 
   let events: DashboardEventRow[] = [];
@@ -222,6 +235,87 @@ export default async function AssociationDashboardPage({
     },
   ].filter((item) => isStaff || !item.staffOnly);
 
+  const allFinanceCards: DashboardCard[] = [
+    {
+      key: 'finance-settings',
+      title: 'ตั้งค่าการเงิน & Day-0',
+      desc: 'บัญชีธนาคารหลัก ผูกบัญชีรับโอน อัตราค่าบำรุงรายปี พ.ศ. และยอดยกมาตั้งต้น',
+      href: `${basePath}/finance/settings`,
+      icon: Landmark,
+      staffOnly: true,
+      roles: FINANCE_VIEW_ROLES,
+    },
+    {
+      key: 'finance-dues',
+      title: 'รับชำระค่าบำรุงรายปี',
+      desc: 'บันทึกและติดตามการชำระค่าบำรุงสมาชิกแยกตามปี พ.ศ. และบัญชีรับโอน',
+      href: `${basePath}/finance/dues`,
+      icon: CalendarCheck,
+      staffOnly: true,
+      roles: RECEIPT_VIEW_ROLES,
+    },
+    {
+      key: 'finance-transactions-new',
+      title: 'บันทึกรับ–จ่าย / ฝาก–ถอน',
+      desc: 'รับเงิน จ่ายเงิน ฝาก–ถอนธนาคาร โอนข้ามบัญชี/กองทุน และปรับปรุงยอด',
+      href: `${basePath}/finance/transactions/new`,
+      icon: FilePlus2,
+      staffOnly: true,
+      roles: FINANCE_VIEW_ROLES,
+    },
+    {
+      key: 'finance-transactions',
+      title: 'ทะเบียนรายการรับ–จ่าย',
+      desc: 'ค้นหา กรอง ลงบัญชีฉบับร่าง ยกเลิกตาม Audit Trail และส่งออก CSV',
+      href: `${basePath}/finance/transactions`,
+      icon: List,
+      staffOnly: true,
+      roles: FINANCE_VIEW_ROLES,
+    },
+    {
+      key: 'finance-receipts',
+      title: 'ทะเบียนใบเสร็จรับเงิน (RC-)',
+      desc: 'ค้นหา พิมพ์ใบเสร็จ A4 ต้นฉบับ/สำเนา/2 ใบต่อแผ่น พร้อมตัวอักษรเงินบาทไทย',
+      href: `${basePath}/finance/receipts`,
+      icon: Receipt,
+      staffOnly: true,
+      roles: RECEIPT_VIEW_ROLES,
+    },
+    {
+      key: 'finance-vouchers',
+      title: 'ทะเบียนใบสำคัญจ่าย (PV-)',
+      desc: 'ร่างใบขอเบิก แนบรูปบิลร้านค้า อนุมัติลงบัญชีรายจ่ายอัตโนมัติ และพิมพ์ A4',
+      href: `${basePath}/finance/vouchers`,
+      icon: FileText,
+      staffOnly: true,
+      roles: FINANCE_VIEW_ROLES,
+    },
+    {
+      key: 'finance-cashbook',
+      title: 'สมุดรับ–จ่าย (Cashbook)',
+      desc: 'สมุดเงินสด 3 ช่อง เงินฝากธนาคาร สรุปแยกหมวดหมู่ และพิมพ์ A4 แนวนอน',
+      href: `${basePath}/finance/cashbook`,
+      icon: BookOpen,
+      staffOnly: true,
+      roles: FINANCE_VIEW_ROLES,
+    },
+    {
+      key: 'finance-daily-report',
+      title: 'รายงานเงินคงเหลือประจำวัน',
+      desc: 'กระทบยอด 2 ฝั่ง (Diff = 0.00) ปิดงวดล็อกวัน เทียบสมุดคู่ฝาก และพิมพ์ A4',
+      href: `${basePath}/finance/daily-report`,
+      icon: Scale,
+      staffOnly: true,
+      roles: FINANCE_VIEW_ROLES,
+    },
+  ];
+
+  const financeCards = allFinanceCards.filter(
+    (item) =>
+      (isStaff || !item.staffOnly) &&
+      (!item.roles || item.roles.includes(roleStr))
+  );
+
   return (
     <main
       style={ctx.cssVars}
@@ -318,6 +412,59 @@ export default async function AssociationDashboardPage({
             );
           })}
         </section>
+
+        {/* Smart Finance Cards (Role-filtered) */}
+        {financeCards.length > 0 && (
+          <section className="space-y-3 rounded-2xl border border-[var(--assoc-border)]/45 bg-[#0a1128]/60 p-5 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wallet className="h-5 w-5 text-[#facc15]" />
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  ระบบบัญชีและการเงิน (Smart Finance)
+                </h2>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <Link
+                  href={`${basePath}/finance/categories`}
+                  className="rounded-lg border border-white/25 bg-[#0a1128]/85 px-2.5 py-1 text-slate-100 hover:border-[var(--assoc-border)]"
+                >
+                  กองทุน & หมวดรับ–จ่าย
+                </Link>
+                <Link
+                  href={`${basePath}/finance/other`}
+                  className="rounded-lg border border-white/25 bg-[#0a1128]/85 px-2.5 py-1 text-slate-100 hover:border-[var(--assoc-border)]"
+                >
+                  รายรับอื่น ๆ / ตรวจสลิป
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {financeCards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <Link
+                    key={card.key}
+                    href={card.href}
+                    className="group flex flex-col gap-2.5 rounded-2xl border border-white/20 bg-[var(--assoc-modal)] p-4 shadow-md transition hover:border-[var(--assoc-border)] hover:brightness-110"
+                  >
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-black/20 text-[#facc15]">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white">
+                        {card.title}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-white/80">
+                        {card.desc}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Recent Event Surveys Quick List (Staff only) */}
         {isStaff && events.length > 0 && (

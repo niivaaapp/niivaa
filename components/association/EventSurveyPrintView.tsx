@@ -229,10 +229,12 @@ export function EventSurveyPrintView({
   }, [attending, summary]);
 
   // ค่าเริ่มต้นของตัวเลือกแสดง/ซ่อน: เปิดอัตโนมัติเฉพาะหัวข้อที่มีการสำรวจหรือมีข้อมูล
+  const [showPosition, setShowPosition] = useState<boolean>(false);
   const [showTravel, setShowTravel] = useState<boolean>(() => {
     const flag = readConfigBool(surveyConfig, ['survey_travel']);
     return flag === null ? dataPresence.hasTravel : flag || dataPresence.hasTravel;
   });
+ 
   const [showHotel, setShowHotel] = useState<boolean>(() => {
     const flag = readConfigBool(surveyConfig, ['survey_hotel']);
     return flag === null ? dataPresence.hasHotel : flag || dataPresence.hasHotel;
@@ -265,6 +267,7 @@ export function EventSurveyPrintView({
 
   const visibleColCount =
     4 + // ที่, เลขสมาชิก, ชื่อ-สกุล, เพศ
+    Number(showPosition) +
     Number(showTravel) +
     Number(showHotel) +
     Number(showShirt) +
@@ -273,6 +276,7 @@ export function EventSurveyPrintView({
     Number(showSignCol);
 
   const hasAnySigImage = Boolean(secretarySigUrl || leaderSigUrl);
+ 
 
   return (
     <div className="min-h-screen bg-slate-200 py-6 text-[#0a1128] print:bg-white print:py-0">
@@ -309,6 +313,7 @@ export function EventSurveyPrintView({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-white/15 bg-[#0a1128]/70 px-3.5 py-2.5 text-xs">
           <span className="font-semibold text-cyan-200">แสดงข้อมูลในรายงาน:</span>
           {[
+            { label: 'ตำแหน่งก่อนเกษียณ', checked: showPosition, onChange: setShowPosition},
             { label: 'การเดินทาง', checked: showTravel, onChange: setShowTravel },
             { label: 'ห้องพัก/ที่พัก', checked: showHotel, onChange: setShowHotel },
             { label: 'ขนาดเสื้อ', checked: showShirt, onChange: setShowShirt },
@@ -532,6 +537,11 @@ export function EventSurveyPrintView({
                 <th className="border border-slate-400 px-1.5 py-1 text-left">
                   ชื่อ–สกุล / ผู้ติดตาม
                 </th>
+                {showPosition && (
+                  <th className="border border-slate-400 px-1.5 py-1 text-left">
+                    ตำแหน่งก่อนเกษียณ
+                  </th>
+                )}
                 <th className="w-10 border border-slate-400 px-1.5 py-1 text-center">เพศ</th>
                 {showTravel && (
                   <th className="border border-slate-400 px-1.5 py-1 text-center">เดินทาง</th>
@@ -598,6 +608,11 @@ export function EventSurveyPrintView({
                           </div>
                         )}
                       </td>
+                      {showPosition && (
+                        <td className="border border-slate-400 px-1.5 py-1 text-[10px] leading-snug">
+                          {(r.position_before_retire ?? '').trim() || '-'}
+                        </td>
+                      )}
                       <td className="border border-slate-400 px-1.5 py-1 text-center">
                         {g === 'M' ? 'ช' : g === 'F' ? 'ญ' : '-'}
                       </td>

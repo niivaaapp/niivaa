@@ -1,5 +1,6 @@
 // app/(association)/smartassociation/[slug]/finance/other/page.tsx
 import { redirect } from 'next/navigation';
+import { FinanceSubNav } from '@/components/association/FinanceSubNav';
 import { requireAssociationTenant } from '@/lib/association/tenant';
 import { buildThemeCssVars } from '@/lib/association/theme-utils';
 import { THEME_PRESETS, type AssocRole } from '@/lib/association/theme-presets';
@@ -303,7 +304,13 @@ export default async function OtherFinanceAdminPage({
 
   return (
     <main style={cssVars} className="min-h-screen bg-[var(--assoc-bg,#0a1128)] text-white">
-      <div className="mx-auto max-w-6xl px-4 py-6">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-6">
+        <FinanceSubNav
+          slug={assocRes.data?.slug || ctx.association.slug}
+          active="other"
+          role={String(ctx.role)}
+        />
+
         <OtherPaymentAdminPanel
           association={{
             id: assocId,

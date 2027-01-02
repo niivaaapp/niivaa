@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import LogoutButton from './LogoutButton';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/utils/supabase/server'; // ปรับ path ตามโปรเจกต์ของคุณ
 import { Mic, Plus, FileText, Users, GraduationCap, Clock, ArrowRight, Settings } from 'lucide-react';
@@ -94,12 +95,22 @@ export default async function SmartMinutesDashboard() {
             >
               <Settings size={16} /> แม่แบบเอกสาร
             </Link>
+            
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/minutes/settings"
+              className="px-4 py-2.5 border border-slate-700 hover:border-slate-500 text-slate-300 rounded-xl text-sm font-semibold flex items-center gap-2 transition"
+            >
+              <Settings size={16} /> ตั้งค่าหน่วยงาน
+            </Link>
             <Link
               href="/minutes/new"
               className="px-5 py-2.5 bg-gradient-to-r from-amber-500 to-teal-500 hover:opacity-90 text-slate-950 font-black rounded-xl text-sm flex items-center gap-2 shadow-lg shadow-amber-500/20 transition"
             >
               <Plus size={18} strokeWidth={3} /> เริ่มบันทึกใหม่ (New Session)
             </Link>
+            <LogoutButton />
           </div>
         </div>
 
